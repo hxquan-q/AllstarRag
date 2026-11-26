@@ -20,6 +20,17 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// protocolSameTenantACL 只放行同租户读，模拟生产 T03 middleware 注入的解析器。
+// 本用例的 endpoint 与 KB 都属于租户 1；跨租户读取在 ResolveKB 的 tenant 分支
+// 先于解析器拒绝，因此它不会放行越权 KB。
+type protocolSameTenantACL struct{}
+
+func (protocolSameTenantACL) EffectiveAccess(
+	context.Context, types.Caller,
+) (types.EffectiveAccess, error) {
+	return types.EffectiveAccess{AllowAll: true}, nil
+}
+
 type protocolEndpointService struct{ interfaces.MCPEndpointService }
 
 func (*protocolEndpointService) Authenticate(_ context.Context, id, token string) (*types.MCPEndpoint, error) {
@@ -104,6 +115,9 @@ func TestPublishedMCPRouteProtocolAndAuthorization(t *testing.T) {
 	r := NewRouter(RouterParams{
 		Config: &config.Config{Tenant: &config.TenantConfig{}}, SystemHandler: &handler.SystemHandler{},
 		MCPServer: srv, MCPEndpointService: &protocolEndpointService{}, TenantService: &protocolTenantService{},
+		// 本用例验证 MCP 协议与授权，不验证 KB 读 ACL；补生产同款解析器，
+		// 否则 list_knowledge_bases 的同租户读路径会 fail-closed 返回空列表。
+		KBReadACL: protocolSameTenantACL{},
 	})
 	for _, version := range []string{"2025-11-25", "2026-07-28"} {
 		t.Run(version, func(t *testing.T) {
