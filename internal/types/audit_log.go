@@ -137,13 +137,13 @@ const (
 	// 权限组管理端动作。均为系统管理员操作，TenantID 写目标租户（不是 0），
 	// ScopeType=permission_group / ScopeID=组 ID（个人例外为 user / user_id）。
 	// Details 带动作对应的增删项，便于事后追溯权限扩大来源。
-	AuditActionPermissionGroupCreated          AuditAction = "permission.group_created"
-	AuditActionPermissionGroupRenamed          AuditAction = "permission.group_renamed"
-	AuditActionPermissionGroupDeleted          AuditAction = "permission.group_deleted"
-	AuditActionPermissionGroupMembersReplaced  AuditAction = "permission.members_replaced"
-	AuditActionPermissionGroupAgentsReplaced   AuditAction = "permission.agents_replaced"
-	AuditActionPermissionGroupKBsReplaced      AuditAction = "permission.knowledge_bases_replaced"
-	AuditActionPermissionUserGrantsReplaced    AuditAction = "permission.user_grants_replaced"
+	AuditActionPermissionGroupCreated         AuditAction = "permission.group_created"
+	AuditActionPermissionGroupRenamed         AuditAction = "permission.group_renamed"
+	AuditActionPermissionGroupDeleted         AuditAction = "permission.group_deleted"
+	AuditActionPermissionGroupMembersReplaced AuditAction = "permission.members_replaced"
+	AuditActionPermissionGroupAgentsReplaced  AuditAction = "permission.agents_replaced"
+	AuditActionPermissionGroupKBsReplaced     AuditAction = "permission.knowledge_bases_replaced"
+	AuditActionPermissionUserGrantsReplaced   AuditAction = "permission.user_grants_replaced"
 
 	// AuditActionSystemAdminPromoted fires when a SystemAdmin grants
 	// system-administrator privileges to another user via
