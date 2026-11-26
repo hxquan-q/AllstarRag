@@ -182,6 +182,35 @@ definitions:
           no per-variable timestamp to report.
         type: string
     type: object
+  github_com_Tencent_WeKnora_internal_application_service.PermissionGroupDetail:
+    properties:
+      agent_ids:
+        items:
+          type: string
+        type: array
+      created_at:
+        type: string
+      department_key:
+        type: string
+      id:
+        type: string
+      is_all_members:
+        type: boolean
+      knowledge_base_ids:
+        items:
+          type: string
+        type: array
+      member_count:
+        type: integer
+      member_ids:
+        items:
+          type: string
+        type: array
+      name:
+        type: string
+      updated_at:
+        type: string
+    type: object
   github_com_Tencent_WeKnora_internal_application_service.SandboxInventory:
     properties:
       agent_names:
@@ -1761,6 +1790,13 @@ definitions:
     - system.setting_changed
     - system.yunzhijia_sync_triggered
     - system.yunzhijia_unblocked
+    - permission.group_created
+    - permission.group_renamed
+    - permission.group_deleted
+    - permission.members_replaced
+    - permission.agents_replaced
+    - permission.knowledge_bases_replaced
+    - permission.user_grants_replaced
     - system.admin_promoted
     - system.admin_revoked
     - system.user_password_reset
@@ -1834,6 +1870,13 @@ definitions:
     - AuditActionSystemSettingChanged
     - AuditActionSystemYunzhijiaSyncTriggered
     - AuditActionSystemYunzhijiaUnblocked
+    - AuditActionPermissionGroupCreated
+    - AuditActionPermissionGroupRenamed
+    - AuditActionPermissionGroupDeleted
+    - AuditActionPermissionGroupMembersReplaced
+    - AuditActionPermissionGroupAgentsReplaced
+    - AuditActionPermissionGroupKBsReplaced
+    - AuditActionPermissionUserGrantsReplaced
     - AuditActionSystemAdminPromoted
     - AuditActionSystemAdminRevoked
     - AuditActionSystemUserPasswordReset
@@ -7233,6 +7276,13 @@ definitions:
       status:
         type: string
       tool_call_id:
+        type: string
+    type: object
+  github_com_Tencent_WeKnora_internal_types.PermissionGrantRef:
+    properties:
+      resource_id:
+        type: string
+      resource_type:
         type: string
     type: object
   github_com_Tencent_WeKnora_internal_types.PromptCacheStatus:
@@ -14256,6 +14306,15 @@ definitions:
     - role
     - username
     type: object
+  internal_handler.createPermissionGroupRequest:
+    properties:
+      department_key:
+        type: string
+      is_all_members:
+        type: boolean
+      name:
+        type: string
+    type: object
   internal_handler.createTenantRequest:
     properties:
       description:
@@ -14399,6 +14458,45 @@ definitions:
     - password
     - token
     - username
+    type: object
+  internal_handler.renamePermissionGroupRequest:
+    properties:
+      department_key:
+        type: string
+      is_all_members:
+        type: boolean
+      name:
+        type: string
+    type: object
+  internal_handler.replaceAgentsRequest:
+    properties:
+      agent_ids:
+        items:
+          type: string
+        type: array
+    type: object
+  internal_handler.replaceKnowledgeBasesRequest:
+    properties:
+      kb_ids:
+        items:
+          type: string
+        type: array
+    type: object
+  internal_handler.replaceMembersRequest:
+    properties:
+      user_ids:
+        items:
+          type: string
+        type: array
+    type: object
+  internal_handler.replaceUserGrantsRequest:
+    properties:
+      grants:
+        items:
+          $ref: '#/definitions/github_com_Tencent_WeKnora_internal_types.PermissionGrantRef'
+        type: array
+      user_id:
+        type: string
     type: object
   internal_handler.resetMemberPasswordRequest:
     properties:
@@ -28362,6 +28460,421 @@ paths:
       summary: Preview a model catalog overlay
       tags:
       - 系统管理
+  /system/admin/permission-groups:
+    get:
+      description: |-
+        返回组详情：成员/agent/知识库集合与成员数。全员组成员动态展开，
+        member_ids 恒为空，前端以 is_all_members 判断。
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            items:
+              $ref: '#/definitions/github_com_Tencent_WeKnora_internal_application_service.PermissionGroupDetail'
+            type: array
+        "400":
+          description: 请求缺少租户信息
+          schema:
+            additionalProperties: true
+            type: object
+        "403":
+          description: 非系统管理员
+          schema:
+            additionalProperties: true
+            type: object
+        "500":
+          description: 内部错误
+          schema:
+            additionalProperties: true
+            type: object
+      summary: 列出当前租户的权限组
+      tags:
+      - 系统管理-权限组
+    post:
+      consumes:
+      - application/json
+      description: |-
+        department_key 非空创建部门组；is_all_members=true 创建全员组。
+        两者不能同时提供，也不能都为空。同部门键/同租户全员组已存在返回 409。
+      parameters:
+      - description: 建组参数
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.createPermissionGroupRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/github_com_Tencent_WeKnora_internal_application_service.PermissionGroupDetail'
+        "400":
+          description: 参数不合法
+          schema:
+            additionalProperties: true
+            type: object
+        "403":
+          description: 非系统管理员
+          schema:
+            additionalProperties: true
+            type: object
+        "409":
+          description: 组已存在
+          schema:
+            additionalProperties: true
+            type: object
+        "500":
+          description: 内部错误
+          schema:
+            additionalProperties: true
+            type: object
+      summary: 创建权限组
+      tags:
+      - 系统管理-权限组
+  /system/admin/permission-groups/{id}:
+    delete:
+      description: 删除部门组及其成员/agent/KB 绑定。全员组不允许删除，返回 400。
+      parameters:
+      - description: 权限组 ID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+        "400":
+          description: 试图删除全员组
+          schema:
+            additionalProperties: true
+            type: object
+        "403":
+          description: 非系统管理员
+          schema:
+            additionalProperties: true
+            type: object
+        "404":
+          description: 组不存在或不属于当前租户
+          schema:
+            additionalProperties: true
+            type: object
+        "500":
+          description: 内部错误
+          schema:
+            additionalProperties: true
+            type: object
+      summary: 删除权限组
+      tags:
+      - 系统管理-权限组
+    get:
+      parameters:
+      - description: 权限组 ID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Tencent_WeKnora_internal_application_service.PermissionGroupDetail'
+        "401":
+          description: 未登录
+          schema:
+            additionalProperties: true
+            type: object
+        "403":
+          description: 非系统管理员
+          schema:
+            additionalProperties: true
+            type: object
+        "404":
+          description: 组不存在或不属于当前租户
+          schema:
+            additionalProperties: true
+            type: object
+        "500":
+          description: 内部错误
+          schema:
+            additionalProperties: true
+            type: object
+      summary: 权限组详情
+      tags:
+      - 系统管理-权限组
+    patch:
+      consumes:
+      - application/json
+      description: 只修改 name；department_key / is_all_members 不可变，出现即 400。
+      parameters:
+      - description: 权限组 ID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: 新组名
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.renamePermissionGroupRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Tencent_WeKnora_internal_application_service.PermissionGroupDetail'
+        "400":
+          description: 参数不合法或试图修改不可变字段
+          schema:
+            additionalProperties: true
+            type: object
+        "403":
+          description: 非系统管理员
+          schema:
+            additionalProperties: true
+            type: object
+        "404":
+          description: 组不存在或不属于当前租户
+          schema:
+            additionalProperties: true
+            type: object
+        "500":
+          description: 内部错误
+          schema:
+            additionalProperties: true
+            type: object
+      summary: 重命名权限组
+      tags:
+      - 系统管理-权限组
+  /system/admin/permission-groups/{id}/agents:
+    put:
+      consumes:
+      - application/json
+      description: agent_ids 是生效后的完整集合；重复调用结果一致（先清后设）。
+      parameters:
+      - description: 权限组 ID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: agent ID 集合
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.replaceAgentsRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Tencent_WeKnora_internal_application_service.PermissionGroupDetail'
+        "400":
+          description: 参数不合法
+          schema:
+            additionalProperties: true
+            type: object
+        "403":
+          description: 非系统管理员
+          schema:
+            additionalProperties: true
+            type: object
+        "404":
+          description: 组不存在或不属于当前租户
+          schema:
+            additionalProperties: true
+            type: object
+        "500":
+          description: 内部错误
+          schema:
+            additionalProperties: true
+            type: object
+      summary: 批量覆盖组绑定的 agent
+      tags:
+      - 系统管理-权限组
+  /system/admin/permission-groups/{id}/knowledge-bases:
+    put:
+      consumes:
+      - application/json
+      description: kb_ids 是生效后的完整集合；重复调用结果一致（先清后设）。
+      parameters:
+      - description: 权限组 ID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: 知识库 ID 集合
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.replaceKnowledgeBasesRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Tencent_WeKnora_internal_application_service.PermissionGroupDetail'
+        "400":
+          description: 参数不合法
+          schema:
+            additionalProperties: true
+            type: object
+        "403":
+          description: 非系统管理员
+          schema:
+            additionalProperties: true
+            type: object
+        "404":
+          description: 组不存在或不属于当前租户
+          schema:
+            additionalProperties: true
+            type: object
+        "500":
+          description: 内部错误
+          schema:
+            additionalProperties: true
+            type: object
+      summary: 批量覆盖组绑定的知识库
+      tags:
+      - 系统管理-权限组
+  /system/admin/permission-groups/{id}/members:
+    put:
+      consumes:
+      - application/json
+      description: |-
+        请求体 user_ids 是生效后的完整成员集合；重复调用结果一致（先清后设）。
+        全员组不写显式成员，调用返回 400。
+      parameters:
+      - description: 权限组 ID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: 成员 ID 集合
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.replaceMembersRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Tencent_WeKnora_internal_application_service.PermissionGroupDetail'
+        "400":
+          description: 参数不合法或全员组不可写成员
+          schema:
+            additionalProperties: true
+            type: object
+        "403":
+          description: 非系统管理员
+          schema:
+            additionalProperties: true
+            type: object
+        "404":
+          description: 组不存在或不属于当前租户
+          schema:
+            additionalProperties: true
+            type: object
+        "500":
+          description: 内部错误
+          schema:
+            additionalProperties: true
+            type: object
+      summary: 批量覆盖组成员
+      tags:
+      - 系统管理-权限组
+  /system/admin/permission-groups/user-grants:
+    get:
+      description: 个人例外是用户级（不属于某个组），只读展示某用户在当前租户的 allow 集合。
+      parameters:
+      - description: 用户 ID
+        in: query
+        name: user_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+        "400":
+          description: user_id 不合法
+          schema:
+            additionalProperties: true
+            type: object
+        "403":
+          description: 非系统管理员
+          schema:
+            additionalProperties: true
+            type: object
+        "500":
+          description: 内部错误
+          schema:
+            additionalProperties: true
+            type: object
+      summary: 查询用户个人例外
+      tags:
+      - 系统管理-权限组
+    put:
+      consumes:
+      - application/json
+      description: |-
+        grants 是生效后的完整 allow 集合（resource_type 只能是 kb/agent）；
+        重复调用结果一致。个人例外是用户级，响应返回生效后的集合。
+      parameters:
+      - description: 用户与例外集合
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.replaceUserGrantsRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+        "400":
+          description: 参数不合法（含非法资源类型）
+          schema:
+            additionalProperties: true
+            type: object
+        "403":
+          description: 非系统管理员
+          schema:
+            additionalProperties: true
+            type: object
+        "500":
+          description: 内部错误
+          schema:
+            additionalProperties: true
+            type: object
+      summary: 批量覆盖用户个人例外
+      tags:
+      - 系统管理-权限组
   /system/admin/promote:
     post:
       consumes:
