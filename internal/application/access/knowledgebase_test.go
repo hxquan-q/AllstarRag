@@ -236,7 +236,12 @@ func TestResolveKBPermissionMatrix(t *testing.T) {
 				AgentID:             tt.agentID,
 				AgentSourceTenantID: tt.source,
 			}
-			grant, err := ResolveKB(context.Background(), request, kb, tt.required, shares, agents)
+			ctx := context.Background()
+			if tt.own {
+				// 同租户读由 T03 的 ACL 决定；本条验证 own grant 优先级，注入放行解析器。
+				ctx = WithKBReadACL(ctx, allowAllTestACL{})
+			}
+			grant, err := ResolveKB(ctx, request, kb, tt.required, shares, agents)
 			if tt.wantErr != nil {
 				require.ErrorIs(t, err, tt.wantErr)
 				require.Nil(t, grant)

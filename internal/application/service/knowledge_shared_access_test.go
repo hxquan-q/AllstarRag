@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Tencent/WeKnora/internal/application/access"
 	"github.com/Tencent/WeKnora/internal/application/repository"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
@@ -106,7 +107,9 @@ func newKnowledgeSharedAccessService(t *testing.T, kbShare interfaces.KBShareSer
 func newSharedAccessContext() context.Context {
 	ctx := context.WithValue(context.Background(), types.TenantIDContextKey, uint64(1))
 	ctx = context.WithValue(ctx, types.UserIDContextKey, "user-1")
-	return ctx
+	// 本组用例验证跨租户共享；本租户 KB 的读取由放行解析器兜底，
+	// 避免 T03 fail-closed 契约改变既有用例意图。
+	return access.WithKBReadACL(ctx, allowAllServiceTestACL{})
 }
 
 func seedKnowledge(t *testing.T, db *gorm.DB, knowledge *types.Knowledge) {

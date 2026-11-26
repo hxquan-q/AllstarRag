@@ -12,7 +12,10 @@ import (
 func callerContext() context.Context {
 	ctx := context.WithValue(context.Background(), types.TenantIDContextKey, uint64(1))
 	ctx = context.WithValue(ctx, types.UserIDContextKey, "user")
-	return context.WithValue(ctx, types.TenantRoleContextKey, types.TenantRoleContributor)
+	ctx = context.WithValue(ctx, types.TenantRoleContextKey, types.TenantRoleContributor)
+	// 这些用例验证 grant/共享语义，不验证租户 ACL 本身；注入显式放行的
+	// 测试解析器后，同租户隐式读才不会因 T03 的 fail-closed 契约被拒绝。
+	return WithKBReadACL(ctx, allowAllTestACL{})
 }
 
 func TestKBGrantSurvivesExecutionSwitchAndDetachWithoutWidening(t *testing.T) {

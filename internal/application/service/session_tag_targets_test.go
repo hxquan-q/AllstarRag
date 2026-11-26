@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/Tencent/WeKnora/internal/application/access"
 	"github.com/Tencent/WeKnora/internal/config"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
@@ -148,7 +149,10 @@ func TestBuildAgentConfig_TagOnlyScopePreservesRetrievalTarget(t *testing.T) {
 }
 
 func tagTargetContext() context.Context {
-	return context.WithValue(context.Background(), types.TenantIDContextKey, uint64(100))
+	ctx := context.WithValue(context.Background(), types.TenantIDContextKey, uint64(100))
+	// 这些用例验证标签/目标构造，不验证租户 ACL；注入放行解析器避免
+	// T03 的 fail-closed 契约干扰。
+	return access.WithKBReadACL(ctx, allowAllServiceTestACL{})
 }
 
 func TestBuildSearchTargets_DocumentTagScopeResolvesKnowledgeIDs(t *testing.T) {
