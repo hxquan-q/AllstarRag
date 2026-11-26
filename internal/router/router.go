@@ -32,7 +32,7 @@ import (
 type RouterParams struct {
 	dig.In
 
-	Config                       *config.Config
+	Config *config.Config
 	// KBReadACL 是知识库读权限解析器，由 container 注入并在认证后挂到请求 context。
 	KBReadACL                    access.KBReadACL
 	FileService                  interfaces.FileService
