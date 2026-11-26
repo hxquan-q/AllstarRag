@@ -284,8 +284,8 @@ func TestListKnowledgeBasesFiltersByACL(t *testing.T) {
 		{ID: "kb-denied", TenantID: testTenantID, Type: types.KnowledgeBaseTypeDocument},
 	}}
 	svc := &knowledgeBaseService{
-		repo:    repo,
-		kgRepo:  aclCountKnowledgeRepo{},
+		repo:      repo,
+		kgRepo:    aclCountKnowledgeRepo{},
 		chunkRepo: nil,
 	}
 	ctx := access.WithKBReadACL(
