@@ -119,10 +119,6 @@ type CustomAgentRepository interface {
 	//   - Possible errors such as database errors, etc.
 	ListAgentsByTenantID(ctx context.Context, tenantID uint64) ([]*types.CustomAgent, error)
 
-	// ListAgentIDsByCreator lists custom agent IDs created by one user in a tenant
-	// (D13 创建者可见)。查询必须同时按 tenant_id 与 created_by 过滤。
-	ListAgentIDsByCreator(ctx context.Context, tenantID uint64, creatorID string) ([]string, error)
-
 	// UpdateAgent updates an agent record
 	// Parameters:
 	//   - ctx: Context information

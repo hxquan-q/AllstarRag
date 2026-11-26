@@ -209,12 +209,6 @@ type KnowledgeBaseRepository interface {
 	//   - Possible errors such as database errors, etc.
 	ListKnowledgeBasesByTenantID(ctx context.Context, tenantID uint64) ([]*types.KnowledgeBase, error)
 
-	// ListKnowledgeBaseIDsByCreator lists KB IDs created by one user in a tenant
-	// (D13 创建者可见)。查询必须同时按 tenant_id 与 creator_id 过滤。
-	ListKnowledgeBaseIDsByCreator(
-		ctx context.Context, tenantID uint64, creatorID string,
-	) ([]string, error)
-
 	// UpdateKnowledgeBase updates a knowledge base record
 	// Parameters:
 	//   - ctx: Context information

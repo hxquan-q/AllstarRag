@@ -6,9 +6,19 @@ import (
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 )
 
+// kbCreatorLister / agentCreatorLister 是可选窄接口：生产仓储实现了
+// 按创建者直查；测试 fake 未实现时退回按租户取全量再过滤，保持兼容。
+type kbCreatorLister interface {
+	ListKnowledgeBaseIDsByCreator(ctx context.Context, tenantID uint64, creatorID string) ([]string, error)
+}
+
+type agentCreatorLister interface {
+	ListAgentIDsByCreator(ctx context.Context, tenantID uint64, creatorID string) ([]string, error)
+}
+
 // permissionCreatedResourceLister 实现 interfaces.PermissionCreatedResourceLister：
 // 按创建者列出同租户内的知识库与自定义 agent，供 D13「创建者可见」使用。
-// 查询必须带 tenantID，避免跨租户串读；任一仓储缺失时由调用方 fail-closed。
+// 查询始终带 tenantID，避免跨租户串读；creatorID 为空时返回空集。
 type permissionCreatedResourceLister struct {
 	kbs    interfaces.KnowledgeBaseRepository
 	agents interfaces.CustomAgentRepository
@@ -30,7 +40,20 @@ func (l *permissionCreatedResourceLister) ListKnowledgeBaseIDsByCreator(
 	if creatorID == "" {
 		return nil, nil
 	}
-	return l.kbs.ListKnowledgeBaseIDsByCreator(ctx, tenantID, creatorID)
+	if direct, ok := l.kbs.(kbCreatorLister); ok {
+		return direct.ListKnowledgeBaseIDsByCreator(ctx, tenantID, creatorID)
+	}
+	kbs, err := l.kbs.ListKnowledgeBasesByTenantID(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]string, 0)
+	for _, kb := range kbs {
+		if kb != nil && kb.TenantID == tenantID && kb.CreatorID == creatorID {
+			ids = append(ids, kb.ID)
+		}
+	}
+	return ids, nil
 }
 
 // ListAgentIDsByCreator 返回某用户在指定租户创建的自定义 agent ID。
@@ -40,5 +63,18 @@ func (l *permissionCreatedResourceLister) ListAgentIDsByCreator(
 	if creatorID == "" {
 		return nil, nil
 	}
-	return l.agents.ListAgentIDsByCreator(ctx, tenantID, creatorID)
+	if direct, ok := l.agents.(agentCreatorLister); ok {
+		return direct.ListAgentIDsByCreator(ctx, tenantID, creatorID)
+	}
+	agents, err := l.agents.ListAgentsByTenantID(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]string, 0)
+	for _, agent := range agents {
+		if agent != nil && agent.TenantID == tenantID && agent.CreatedBy == creatorID {
+			ids = append(ids, agent.ID)
+		}
+	}
+	return ids, nil
 }
