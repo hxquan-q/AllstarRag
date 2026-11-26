@@ -93,7 +93,7 @@ func (e EffectiveAccess) AllowsKB(kbID string) bool {
 // AllowsAgent 报告 agent 是否可见。内置 agent 恒可见（不写入 AgentIDs）；
 // AllowAll 时全部可见。
 func (e EffectiveAccess) AllowsAgent(agentID string) bool {
-	if IsBuiltinAgentID(agentID) {
+	if isAlwaysVisibleAgent(agentID) {
 		return true
 	}
 	if e.AllowAll {
@@ -101,6 +101,26 @@ func (e EffectiveAccess) AllowsAgent(agentID string) bool {
 	}
 	_, ok := e.AgentIDs[agentID]
 	return ok
+}
+
+// isAlwaysVisibleAgent 判断是否为内置 agent。BuiltinAgentRegistry 只在
+// 启动加载配置后才有内容，权限判定不能依赖它，因此用静态清单兜底，
+// 保证「内置 agent 恒可见」在未加载配置时也成立。
+func isAlwaysVisibleAgent(agentID string) bool {
+	if IsBuiltinAgentID(agentID) {
+		return true
+	}
+	for _, builtinID := range builtinAgentIDsOrdered {
+		if builtinID == agentID {
+			return true
+		}
+	}
+	switch agentID {
+	case BuiltinWikiFixerID, BuiltinSkillInstallerID, BuiltinWeKnoraAssistantID:
+		return true
+	default:
+		return false
+	}
 }
 
 // IsEmpty 报告是否为受限空集：未 AllowAll 且两个显式集合都为空。
