@@ -72,7 +72,7 @@ type PermissionGrantRef struct {
 // 因此刻意没有 Effect / Deny / Action 字段。
 type PermissionUserGrant struct {
 	UserID       string `gorm:"column:user_id;primaryKey"`
-	TenantID     uint64 `gorm:"column:tenant_id;not null"`
+	TenantID     uint64 `gorm:"column:tenant_id;primaryKey;not null"`
 	ResourceType string `gorm:"column:resource_type;primaryKey;type:varchar(16)"`
 	ResourceID   string `gorm:"column:resource_id;primaryKey"`
 }

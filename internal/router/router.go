@@ -199,10 +199,9 @@ func NewRouter(params RouterParams) *gin.Engine {
 		params.ResourceCatalog,
 	)
 
-	// Workspace MCP server surface (/mcp/:endpoint_id): bearer-token auth per
-	// endpoint, so it must precede the global Auth middleware. The KB read
-	// resolver is attached per-route (after that auth) inside the registrar,
-	// because the global KBReadACL registered later does not reach it.
+	// 工作区 MCP server 面（/mcp/:endpoint_id）使用每个端点自己的 bearer token
+	// 鉴权，因此必须注册在全局 Auth 中间件之前。KB 读解析器由注册函数在该
+	// 鉴权之后按路由挂上，因为后注册的全局 KBReadACL 覆盖不到这里。
 	RegisterMCPServerRoutes(r, params.MCPServer, params.MCPEndpointService, params.TenantService, params.KBReadACL)
 
 	// Short-lived capability URLs for IM and other clients that cannot attach

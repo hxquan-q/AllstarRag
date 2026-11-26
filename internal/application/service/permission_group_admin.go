@@ -4,12 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/Tencent/WeKnora/internal/application/repository"
+	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 )
@@ -203,6 +203,9 @@ func (s *PermissionGroupAdminService) ReplaceMembers(
 	if err != nil {
 		return nil, err
 	}
+	if err := s.ensureUsersExist(ctx, tenantID, cleanIDs); err != nil {
+		return nil, err
+	}
 	oldIDs, err := s.repo.ListMemberIDs(ctx, tenantID, group.ID)
 	if err != nil {
 		return nil, err
@@ -233,6 +236,9 @@ func (s *PermissionGroupAdminService) ReplaceAgents(
 	if err != nil {
 		return nil, err
 	}
+	if err := s.ensureAgentsExist(ctx, tenantID, cleanIDs); err != nil {
+		return nil, err
+	}
 	oldIDs, err := s.repo.ListAgentIDsByGroups(ctx, tenantID, []string{group.ID})
 	if err != nil {
 		return nil, err
@@ -261,6 +267,9 @@ func (s *PermissionGroupAdminService) ReplaceKnowledgeBases(
 	}
 	cleanIDs, err := normalizePermissionIDs(kbIDs)
 	if err != nil {
+		return nil, err
+	}
+	if err := s.ensureKnowledgeBasesExist(ctx, tenantID, cleanIDs); err != nil {
 		return nil, err
 	}
 	oldIDs, err := s.repo.ListKnowledgeBaseIDsByGroups(ctx, tenantID, []string{group.ID})
@@ -304,6 +313,12 @@ func (s *PermissionGroupAdminService) ReplaceUserGrants(
 	if err != nil {
 		return nil, err
 	}
+	if err := s.ensureUsersExist(ctx, tenantID, []string{cleanUserID}); err != nil {
+		return nil, err
+	}
+	if err := s.ensureGrantResourcesExist(ctx, tenantID, cleanGrants); err != nil {
+		return nil, err
+	}
 	oldGrants, err := s.repo.ListUserGrants(ctx, tenantID, cleanUserID)
 	if err != nil {
 		return nil, err
@@ -312,6 +327,7 @@ func (s *PermissionGroupAdminService) ReplaceUserGrants(
 		return nil, err
 	}
 	added, removed := diffGrantList(oldGrants, cleanGrants)
+	// 审计先于回读：变更已落库，不能因为后续读失败而丢失审计。
 	s.logAudit(ctx, tenantID, types.AuditActionPermissionUserGrantsReplaced, "user",
 		cleanUserID, cleanUserID, map[string]any{
 			"user_id": cleanUserID,
@@ -319,7 +335,8 @@ func (s *PermissionGroupAdminService) ReplaceUserGrants(
 			"removed": removed,
 			"total":   len(cleanGrants),
 		})
-	return cleanGrants, nil
+	// 返回库里真实生效的集合，而不是入参，避免写入被吞掉时谎报成功。
+	return s.repo.ListUserGrants(ctx, tenantID, cleanUserID)
 }
 
 // getOwnedGroup 取组并校验租户归属；不匹配按不存在处理。
@@ -337,7 +354,7 @@ func (s *PermissionGroupAdminService) getOwnedGroup(
 		}
 		return nil, err
 	}
-	if group == nil || group.TenantID != tenantID {
+	if group.TenantID != tenantID {
 		return nil, ErrAdminPermissionGroupNotFound
 	}
 	return group, nil
@@ -359,9 +376,6 @@ func (s *PermissionGroupAdminService) buildDetail(
 	if err != nil {
 		return nil, err
 	}
-	sort.Strings(memberIDs)
-	sort.Strings(agentIDs)
-	sort.Strings(kbIDs)
 	if memberIDs == nil {
 		memberIDs = []string{}
 	}
@@ -394,15 +408,13 @@ func (s *PermissionGroupAdminService) logAudit(
 	scopeType, scopeID, targetUserID string,
 	details map[string]any,
 ) {
-	if s.audit == nil {
-		return
-	}
 	payload, err := json.Marshal(details)
 	if err != nil {
+		logger.Warnf(ctx, "[PermissionGroup] 审计详情序列化失败: %v", err)
 		return
 	}
 	actorID, _ := types.UserIDFromContext(ctx)
-	_ = s.audit.Log(ctx, &types.AuditLog{
+	if err := s.audit.Log(ctx, &types.AuditLog{
 		TenantID:     tenantID,
 		ActorUserID:  actorID,
 		ActorRole:    "system_admin",
@@ -414,5 +426,7 @@ func (s *PermissionGroupAdminService) logAudit(
 		TargetUserID: targetUserID,
 		Outcome:      types.AuditOutcomeSuccess,
 		Details:      types.JSON(payload),
-	})
+	}); err != nil {
+		logger.Warnf(ctx, "[PermissionGroup] 审计写入失败: %v", err)
+	}
 }

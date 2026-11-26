@@ -56,5 +56,7 @@ CREATE TABLE IF NOT EXISTS permission_user_grants (
     tenant_id     BIGINT NOT NULL,
     resource_type VARCHAR(16) NOT NULL,
     resource_id   TEXT NOT NULL,
-    PRIMARY KEY (user_id, resource_type, resource_id)
+    -- 租户必须在主键内：不同租户可以给同一用户授权同一资源，
+    -- 主键缺 tenant_id 会让后写入的租户被唯一约束吞掉。
+    PRIMARY KEY (tenant_id, user_id, resource_type, resource_id)
 );

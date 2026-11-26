@@ -415,7 +415,7 @@ func (s *kbShareService) ListSharedKnowledgeBasesInOrganization(ctx context.Cont
 		}
 		result = append(result, item)
 	}
-	return result, nil
+	return filterMineOrganizationKnowledgeBases(ctx, result)
 }
 
 // ListSharedKnowledgeBaseIDsByOrganizations returns per-org direct shared KB

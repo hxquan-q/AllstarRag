@@ -4,6 +4,7 @@ package service
 // 单独成文件，避免主服务文件超过 500 行红线。
 
 import (
+	"context"
 	"errors"
 	"sort"
 	"strings"
@@ -13,9 +14,9 @@ import (
 	"github.com/Tencent/WeKnora/internal/types"
 )
 
-// 管理端列表项的 ID 长度上限：本项目的组/用户/agent/KB 主键都是 36 位 UUID，
-// 放宽到 128 仍能拦住明显异常的超长输入。
-const adminPermissionIDMaxLen = 128
+// 管理端 ID 长度上限：本项目主键是 36 位 UUID；与审计表
+// scope_id / target_id 的 varchar(64) 对齐，避免授权成功但审计写不进去。
+const adminPermissionIDMaxLen = 64
 
 func validateGroupName(name string) (string, error) {
 	cleanName := strings.TrimSpace(name)
@@ -139,6 +140,85 @@ func diffGrantList(
 	sort.Strings(added)
 	sort.Strings(removed)
 	return added, removed
+}
+
+// ensureUsersExist 校验用户 ID 都属于当前租户；一次 IN 查询。
+// 不存在或跨租户的 ID 按请求不合法返回 400，避免响应声称已授权却不生效。
+func (s *PermissionGroupAdminService) ensureUsersExist(
+	ctx context.Context, tenantID uint64, userIDs []string,
+) error {
+	if len(userIDs) == 0 {
+		return nil
+	}
+	existing, err := s.repo.ListExistingUserIDs(ctx, tenantID, userIDs)
+	if err != nil {
+		return err
+	}
+	if len(existing) != len(userIDs) {
+		return ErrAdminPermissionGroupInvalid
+	}
+	return nil
+}
+
+// ensureAgentsExist 校验自定义 agent ID 属于当前租户。内置 agent 不在库中，
+// 但按 ACL 口径恒可见，因此跳过存在性查询直接视为合法。
+func (s *PermissionGroupAdminService) ensureAgentsExist(
+	ctx context.Context, tenantID uint64, agentIDs []string,
+) error {
+	customIDs := make([]string, 0, len(agentIDs))
+	for _, agentID := range agentIDs {
+		if !types.IsBuiltinAgentID(agentID) {
+			customIDs = append(customIDs, agentID)
+		}
+	}
+	if len(customIDs) == 0 {
+		return nil
+	}
+	existing, err := s.repo.ListExistingAgentIDs(ctx, tenantID, customIDs)
+	if err != nil {
+		return err
+	}
+	if len(existing) != len(customIDs) {
+		return ErrAdminPermissionGroupInvalid
+	}
+	return nil
+}
+
+// ensureKnowledgeBasesExist 校验知识库 ID 属于当前租户；一次 IN 查询。
+func (s *PermissionGroupAdminService) ensureKnowledgeBasesExist(
+	ctx context.Context, tenantID uint64, kbIDs []string,
+) error {
+	if len(kbIDs) == 0 {
+		return nil
+	}
+	existing, err := s.repo.ListExistingKnowledgeBaseIDs(ctx, tenantID, kbIDs)
+	if err != nil {
+		return err
+	}
+	if len(existing) != len(kbIDs) {
+		return ErrAdminPermissionGroupInvalid
+	}
+	return nil
+}
+
+// ensureGrantResourcesExist 按资源类型分别做一次存在性查询。
+func (s *PermissionGroupAdminService) ensureGrantResourcesExist(
+	ctx context.Context, tenantID uint64, grants []types.PermissionGrantRef,
+) error {
+	kbIDs := make([]string, 0, len(grants))
+	agentIDs := make([]string, 0, len(grants))
+	for _, grant := range grants {
+		switch grant.ResourceType {
+		case types.PermissionResourceKB:
+			kbIDs = append(kbIDs, grant.ResourceID)
+		case types.PermissionResourceAgent:
+			agentIDs = append(agentIDs, grant.ResourceID)
+		}
+	}
+	if err := s.ensureKnowledgeBasesExist(ctx, tenantID, kbIDs); err != nil {
+		return err
+	}
+	return s.ensureAgentsExist(ctx, tenantID, agentIDs)
 }
 
 // mapRepositoryGroupError 把仓储哨兵错误翻译为服务层错误。

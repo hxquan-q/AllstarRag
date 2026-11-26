@@ -46,7 +46,7 @@ func NewYunzhijiaAdminHandler(
 // @Failure      500  {object}  map[string]interface{}  "内部错误"
 // @Router       /system/admin/yunzhijia/sync [get]
 func (h *YunzhijiaAdminHandler) GetSyncStatus(c *gin.Context) {
-	if !requireYunzhijiaSystemAdmin(c) {
+	if !requireSystemAdmin(c) {
 		return
 	}
 	status, err := h.svc.Status(c.Request.Context())
@@ -69,7 +69,7 @@ func (h *YunzhijiaAdminHandler) GetSyncStatus(c *gin.Context) {
 // @Failure      500  {object}  map[string]interface{}  "内部错误"
 // @Router       /system/admin/yunzhijia/sync/preview [post]
 func (h *YunzhijiaAdminHandler) PreviewSync(c *gin.Context) {
-	if !requireYunzhijiaSystemAdmin(c) {
+	if !requireSystemAdmin(c) {
 		return
 	}
 	result, err := h.svc.Preview(c.Request.Context())
@@ -91,7 +91,7 @@ func (h *YunzhijiaAdminHandler) PreviewSync(c *gin.Context) {
 // @Failure      500  {object}  map[string]interface{}  "内部错误"
 // @Router       /system/admin/yunzhijia/sync [post]
 func (h *YunzhijiaAdminHandler) TriggerSync(c *gin.Context) {
-	if !requireYunzhijiaSystemAdmin(c) {
+	if !requireSystemAdmin(c) {
 		return
 	}
 	run, err := h.svc.ManualSync(c.Request.Context())
@@ -115,7 +115,7 @@ func (h *YunzhijiaAdminHandler) TriggerSync(c *gin.Context) {
 // @Failure      500      {object}  map[string]interface{}  "内部错误"
 // @Router       /system/admin/yunzhijia/employees/{open_id}/unblock [post]
 func (h *YunzhijiaAdminHandler) UnblockEmployee(c *gin.Context) {
-	if !requireYunzhijiaSystemAdmin(c) {
+	if !requireSystemAdmin(c) {
 		return
 	}
 	openID := strings.TrimSpace(c.Param("open_id"))
@@ -137,15 +137,6 @@ func (h *YunzhijiaAdminHandler) UnblockEmployee(c *gin.Context) {
 		"success": true,
 		"message": "已解除，账号将由下一轮同步重建",
 	})
-}
-
-// requireYunzhijiaSystemAdmin 在 handler 内再校验一次系统管理员身份。
-func requireYunzhijiaSystemAdmin(c *gin.Context) bool {
-	if types.IsSystemAdminFromContext(c.Request.Context()) {
-		return true
-	}
-	c.JSON(http.StatusForbidden, gin.H{"error": "需要系统管理员权限"})
-	return false
 }
 
 // respondSyncError 把单运行互斥映射为 409，其余错误按 500 处理。

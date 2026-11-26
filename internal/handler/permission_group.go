@@ -45,21 +45,25 @@ type renamePermissionGroupRequest struct {
 	IsAllMembers  *bool   `json:"is_all_members"`
 }
 
+// 以下是批量覆盖请求体。集合字段用指针区分「键缺失」和「显式空数组」：
+// 缺失或 null 返回 400，显式 [] 才表示清空，避免把详情对象原样回传时
+// 因字段名不同（请求 user_ids / kb_ids，响应 member_ids / knowledge_base_ids）
+// 误清空整组成员或绑定。
 type replaceMembersRequest struct {
-	UserIDs []string `json:"user_ids"`
+	UserIDs *[]string `json:"user_ids"`
 }
 
 type replaceAgentsRequest struct {
-	AgentIDs []string `json:"agent_ids"`
+	AgentIDs *[]string `json:"agent_ids"`
 }
 
 type replaceKnowledgeBasesRequest struct {
-	KBIDs []string `json:"kb_ids"`
+	KBIDs *[]string `json:"kb_ids"`
 }
 
 type replaceUserGrantsRequest struct {
-	UserID string                     `json:"user_id"`
-	Grants []types.PermissionGrantRef `json:"grants"`
+	UserID string                      `json:"user_id"`
+	Grants *[]types.PermissionGrantRef `json:"grants"`
 }
 
 // ListGroups godoc
@@ -69,12 +73,12 @@ type replaceUserGrantsRequest struct {
 // @Tags         系统管理-权限组
 // @Produce      json
 // @Success      200  {array}   service.PermissionGroupDetail
-// @Failure      400  {object}  map[string]interface{}  "缺少当前空间"
+// @Failure      400  {object}  map[string]interface{}  "请求缺少租户信息"
 // @Failure      403  {object}  map[string]interface{}  "非系统管理员"
 // @Failure      500  {object}  map[string]interface{}  "内部错误"
 // @Router       /system/admin/permission-groups [get]
 func (h *PermissionGroupHandler) ListGroups(c *gin.Context) {
-	if !requirePermissionGroupSystemAdmin(c) {
+	if !requireSystemAdmin(c) {
 		return
 	}
 	tenantID, ok := permissionGroupTenantID(c)
@@ -101,7 +105,7 @@ func (h *PermissionGroupHandler) ListGroups(c *gin.Context) {
 // @Failure      500  {object}  map[string]interface{}  "内部错误"
 // @Router       /system/admin/permission-groups/{id} [get]
 func (h *PermissionGroupHandler) GetGroup(c *gin.Context) {
-	if !requirePermissionGroupSystemAdmin(c) {
+	if !requireSystemAdmin(c) {
 		return
 	}
 	tenantID, ok := permissionGroupTenantID(c)
@@ -131,7 +135,7 @@ func (h *PermissionGroupHandler) GetGroup(c *gin.Context) {
 // @Failure      500   {object}  map[string]interface{}  "内部错误"
 // @Router       /system/admin/permission-groups [post]
 func (h *PermissionGroupHandler) CreateGroup(c *gin.Context) {
-	if !requirePermissionGroupSystemAdmin(c) {
+	if !requireSystemAdmin(c) {
 		return
 	}
 	tenantID, ok := permissionGroupTenantID(c)
@@ -170,7 +174,7 @@ func (h *PermissionGroupHandler) CreateGroup(c *gin.Context) {
 // @Failure      500   {object}  map[string]interface{}  "内部错误"
 // @Router       /system/admin/permission-groups/{id} [patch]
 func (h *PermissionGroupHandler) RenameGroup(c *gin.Context) {
-	if !requirePermissionGroupSystemAdmin(c) {
+	if !requireSystemAdmin(c) {
 		return
 	}
 	tenantID, ok := permissionGroupTenantID(c)
@@ -207,7 +211,7 @@ func (h *PermissionGroupHandler) RenameGroup(c *gin.Context) {
 // @Failure      500  {object}  map[string]interface{}  "内部错误"
 // @Router       /system/admin/permission-groups/{id} [delete]
 func (h *PermissionGroupHandler) DeleteGroup(c *gin.Context) {
-	if !requirePermissionGroupSystemAdmin(c) {
+	if !requireSystemAdmin(c) {
 		return
 	}
 	tenantID, ok := permissionGroupTenantID(c)
@@ -237,7 +241,7 @@ func (h *PermissionGroupHandler) DeleteGroup(c *gin.Context) {
 // @Failure      500   {object}  map[string]interface{}  "内部错误"
 // @Router       /system/admin/permission-groups/{id}/members [put]
 func (h *PermissionGroupHandler) ReplaceMembers(c *gin.Context) {
-	if !requirePermissionGroupSystemAdmin(c) {
+	if !requireSystemAdmin(c) {
 		return
 	}
 	tenantID, ok := permissionGroupTenantID(c)
@@ -249,7 +253,11 @@ func (h *PermissionGroupHandler) ReplaceMembers(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "请求体格式错误"})
 		return
 	}
-	detail, err := h.svc.ReplaceMembers(c.Request.Context(), tenantID, c.Param("id"), req.UserIDs)
+	if req.UserIDs == nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "缺少 user_ids（显式传 [] 表示清空）"})
+		return
+	}
+	detail, err := h.svc.ReplaceMembers(c.Request.Context(), tenantID, c.Param("id"), *req.UserIDs)
 	if err != nil {
 		respondPermissionGroupError(c, err)
 		return
@@ -272,7 +280,7 @@ func (h *PermissionGroupHandler) ReplaceMembers(c *gin.Context) {
 // @Failure      500   {object}  map[string]interface{}  "内部错误"
 // @Router       /system/admin/permission-groups/{id}/agents [put]
 func (h *PermissionGroupHandler) ReplaceAgents(c *gin.Context) {
-	if !requirePermissionGroupSystemAdmin(c) {
+	if !requireSystemAdmin(c) {
 		return
 	}
 	tenantID, ok := permissionGroupTenantID(c)
@@ -284,7 +292,11 @@ func (h *PermissionGroupHandler) ReplaceAgents(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "请求体格式错误"})
 		return
 	}
-	detail, err := h.svc.ReplaceAgents(c.Request.Context(), tenantID, c.Param("id"), req.AgentIDs)
+	if req.AgentIDs == nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "缺少 agent_ids（显式传 [] 表示清空）"})
+		return
+	}
+	detail, err := h.svc.ReplaceAgents(c.Request.Context(), tenantID, c.Param("id"), *req.AgentIDs)
 	if err != nil {
 		respondPermissionGroupError(c, err)
 		return
@@ -307,7 +319,7 @@ func (h *PermissionGroupHandler) ReplaceAgents(c *gin.Context) {
 // @Failure      500   {object}  map[string]interface{}  "内部错误"
 // @Router       /system/admin/permission-groups/{id}/knowledge-bases [put]
 func (h *PermissionGroupHandler) ReplaceKnowledgeBases(c *gin.Context) {
-	if !requirePermissionGroupSystemAdmin(c) {
+	if !requireSystemAdmin(c) {
 		return
 	}
 	tenantID, ok := permissionGroupTenantID(c)
@@ -319,7 +331,11 @@ func (h *PermissionGroupHandler) ReplaceKnowledgeBases(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "请求体格式错误"})
 		return
 	}
-	detail, err := h.svc.ReplaceKnowledgeBases(c.Request.Context(), tenantID, c.Param("id"), req.KBIDs)
+	if req.KBIDs == nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "缺少 kb_ids（显式传 [] 表示清空）"})
+		return
+	}
+	detail, err := h.svc.ReplaceKnowledgeBases(c.Request.Context(), tenantID, c.Param("id"), *req.KBIDs)
 	if err != nil {
 		respondPermissionGroupError(c, err)
 		return
@@ -339,7 +355,7 @@ func (h *PermissionGroupHandler) ReplaceKnowledgeBases(c *gin.Context) {
 // @Failure      500      {object}  map[string]interface{}  "内部错误"
 // @Router       /system/admin/permission-groups/user-grants [get]
 func (h *PermissionGroupHandler) GetUserGrants(c *gin.Context) {
-	if !requirePermissionGroupSystemAdmin(c) {
+	if !requireSystemAdmin(c) {
 		return
 	}
 	tenantID, ok := permissionGroupTenantID(c)
@@ -369,7 +385,7 @@ func (h *PermissionGroupHandler) GetUserGrants(c *gin.Context) {
 // @Failure      500   {object}  map[string]interface{}  "内部错误"
 // @Router       /system/admin/permission-groups/user-grants [put]
 func (h *PermissionGroupHandler) ReplaceUserGrants(c *gin.Context) {
-	if !requirePermissionGroupSystemAdmin(c) {
+	if !requireSystemAdmin(c) {
 		return
 	}
 	tenantID, ok := permissionGroupTenantID(c)
@@ -381,8 +397,16 @@ func (h *PermissionGroupHandler) ReplaceUserGrants(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "请求体格式错误"})
 		return
 	}
+	if strings.TrimSpace(req.UserID) == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "缺少 user_id"})
+		return
+	}
+	if req.Grants == nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "缺少 grants（显式传 [] 表示清空）"})
+		return
+	}
 	grants, err := h.svc.ReplaceUserGrants(
-		c.Request.Context(), tenantID, req.UserID, req.Grants,
+		c.Request.Context(), tenantID, req.UserID, *req.Grants,
 	)
 	if err != nil {
 		respondPermissionGroupError(c, err)
@@ -391,20 +415,11 @@ func (h *PermissionGroupHandler) ReplaceUserGrants(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"user_id": strings.TrimSpace(req.UserID), "grants": grants})
 }
 
-// requirePermissionGroupSystemAdmin 在 handler 内再校验一次系统管理员身份。
-func requirePermissionGroupSystemAdmin(c *gin.Context) bool {
-	if types.IsSystemAdminFromContext(c.Request.Context()) {
-		return true
-	}
-	c.JSON(http.StatusForbidden, gin.H{"error": "需要系统管理员权限"})
-	return false
-}
-
-// permissionGroupTenantID 取当前空间 ID；系统管理员操作必须落在明确租户内。
+// permissionGroupTenantID 取当前租户 ID；系统管理员操作必须落在明确租户内。
 func permissionGroupTenantID(c *gin.Context) (uint64, bool) {
 	tenantID, ok := types.TenantIDFromContext(c.Request.Context())
 	if !ok || tenantID == 0 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "缺少当前空间上下文"})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "请求缺少租户信息，请重新登录"})
 		return 0, false
 	}
 	return tenantID, true

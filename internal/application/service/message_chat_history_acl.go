@@ -14,7 +14,7 @@ import (
 // 仍由 restrictToOwnedSessions 按 OwnerID 复核归属，因此只对这个库放行
 // 一次读授权，不对 is_temporary 做整体豁免。
 func withChatHistoryKBGrant(ctx context.Context, cfg *types.ChatHistoryConfig) context.Context {
-	if cfg == nil || cfg.KnowledgeBaseID == "" {
+	if cfg == nil || !cfg.Enabled || cfg.KnowledgeBaseID == "" {
 		return ctx
 	}
 	caller := types.CallerFromContext(ctx)

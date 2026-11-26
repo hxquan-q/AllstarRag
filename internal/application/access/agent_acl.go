@@ -21,11 +21,6 @@ func WithAgentReadACL(ctx context.Context, acl AgentReadACL) context.Context {
 	return WithKBReadACL(ctx, acl)
 }
 
-// AgentReadACLFromContext 返回请求携带的解析器；未注入时 ok=false。
-func AgentReadACLFromContext(ctx context.Context) (AgentReadACL, bool) {
-	return KBReadACLFromContext(ctx)
-}
-
 // CheckAgentRead 判定 caller 能否读取同租户的某个 agent。
 // 跨租户、空 id、零租户直接拒绝且不触发解析器（不泄露存在性）；
 // 解析器缺失或报错一律 fail-closed，连 admin/系统管理员与内置 agent 也不放行。

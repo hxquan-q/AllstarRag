@@ -10,7 +10,6 @@ import (
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 )
 
 // ErrPermissionGroupAlreadyExists 表示同租户已存在同名约束的权限组：
@@ -47,11 +46,11 @@ func (r *permissionGroupRepository) CreateDepartmentGroup(
 	if departmentKey == "" {
 		return nil, ErrDepartmentKeyRequired
 	}
-	exists, err := r.departmentGroupExists(ctx, tenantID, departmentKey)
+	existing, err := r.findDepartmentGroup(ctx, tenantID, departmentKey)
 	if err != nil {
 		return nil, err
 	}
-	if exists {
+	if existing != nil {
 		return nil, ErrPermissionGroupAlreadyExists
 	}
 	group := &types.PermissionGroup{
@@ -62,7 +61,7 @@ func (r *permissionGroupRepository) CreateDepartmentGroup(
 	}
 	if err := r.db.WithContext(ctx).Create(group).Error; err != nil {
 		// 并发插入撞唯一索引时，重查确认后返回业务错误而不是 500。
-		if exists, checkErr := r.departmentGroupExists(ctx, tenantID, departmentKey); checkErr == nil && exists {
+		if existing, checkErr := r.findDepartmentGroup(ctx, tenantID, departmentKey); checkErr == nil && existing != nil {
 			return nil, ErrPermissionGroupAlreadyExists
 		}
 		return nil, fmt.Errorf("create department permission group: %w", err)
@@ -74,11 +73,11 @@ func (r *permissionGroupRepository) CreateDepartmentGroup(
 func (r *permissionGroupRepository) CreateAllMembersGroup(
 	ctx context.Context, tenantID uint64, name string,
 ) (*types.PermissionGroup, error) {
-	exists, err := r.allMembersGroupExists(ctx, tenantID)
+	existing, err := r.findFirstAllMembersGroup(ctx, tenantID)
 	if err != nil {
 		return nil, err
 	}
-	if exists {
+	if existing != nil {
 		return nil, ErrPermissionGroupAlreadyExists
 	}
 	group := &types.PermissionGroup{
@@ -88,40 +87,12 @@ func (r *permissionGroupRepository) CreateAllMembersGroup(
 		IsAllMembers: true,
 	}
 	if err := r.db.WithContext(ctx).Create(group).Error; err != nil {
-		if exists, checkErr := r.allMembersGroupExists(ctx, tenantID); checkErr == nil && exists {
+		if existing, checkErr := r.findFirstAllMembersGroup(ctx, tenantID); checkErr == nil && existing != nil {
 			return nil, ErrPermissionGroupAlreadyExists
 		}
 		return nil, fmt.Errorf("create all-members permission group: %w", err)
 	}
 	return group, nil
-}
-
-func (r *permissionGroupRepository) departmentGroupExists(
-	ctx context.Context, tenantID uint64, departmentKey string,
-) (bool, error) {
-	var count int64
-	err := r.db.WithContext(ctx).
-		Model(&types.PermissionGroup{}).
-		Where("tenant_id = ? AND department_key = ? AND is_all_members = ?", tenantID, departmentKey, false).
-		Count(&count).Error
-	if err != nil {
-		return false, fmt.Errorf("count department permission groups: %w", err)
-	}
-	return count > 0, nil
-}
-
-func (r *permissionGroupRepository) allMembersGroupExists(
-	ctx context.Context, tenantID uint64,
-) (bool, error) {
-	var count int64
-	err := r.db.WithContext(ctx).
-		Model(&types.PermissionGroup{}).
-		Where("tenant_id = ? AND is_all_members = ?", tenantID, true).
-		Count(&count).Error
-	if err != nil {
-		return false, fmt.Errorf("count all-members permission groups: %w", err)
-	}
-	return count > 0, nil
 }
 
 // RenameGroup 改组名。只允许改名，不动 department_key / is_all_members。
@@ -208,7 +179,7 @@ func (r *permissionGroupRepository) ReplaceMembers(
 				GroupID: groupID, UserID: userID, TenantID: tenantID,
 			})
 		}
-		return tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&rows).Error
+		return tx.Create(&rows).Error
 	})
 }
 
@@ -234,7 +205,7 @@ func (r *permissionGroupRepository) ReplaceAgents(
 				GroupID: groupID, AgentID: agentID, TenantID: tenantID,
 			})
 		}
-		return tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&rows).Error
+		return tx.Create(&rows).Error
 	})
 }
 
@@ -260,7 +231,7 @@ func (r *permissionGroupRepository) ReplaceKnowledgeBases(
 				GroupID: groupID, KBID: kbID, TenantID: tenantID,
 			})
 		}
-		return tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&rows).Error
+		return tx.Create(&rows).Error
 	})
 }
 
@@ -308,7 +279,7 @@ func (r *permissionGroupRepository) ReplaceUserGrants(
 				ResourceID:   grant.ResourceID,
 			})
 		}
-		return tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&rows).Error
+		return tx.Create(&rows).Error
 	})
 }
 
@@ -326,4 +297,43 @@ func ensureGroupOwnedByTenant(tx *gorm.DB, tenantID uint64, groupID string) erro
 		return ErrPermissionGroupNotFound
 	}
 	return nil
+}
+
+// ListExistingUserIDs 返回 ids 中属于当前租户的用户 ID；一次 IN 查询。
+func (r *permissionGroupRepository) ListExistingUserIDs(
+	ctx context.Context, tenantID uint64, ids []string,
+) ([]string, error) {
+	return r.listExistingIDs(ctx, tenantID, &types.User{}, ids)
+}
+
+// ListExistingAgentIDs 返回 ids 中属于当前租户的自定义 agent ID。
+func (r *permissionGroupRepository) ListExistingAgentIDs(
+	ctx context.Context, tenantID uint64, ids []string,
+) ([]string, error) {
+	return r.listExistingIDs(ctx, tenantID, &types.CustomAgent{}, ids)
+}
+
+// ListExistingKnowledgeBaseIDs 返回 ids 中属于当前租户的知识库 ID。
+func (r *permissionGroupRepository) ListExistingKnowledgeBaseIDs(
+	ctx context.Context, tenantID uint64, ids []string,
+) ([]string, error) {
+	return r.listExistingIDs(ctx, tenantID, &types.KnowledgeBase{}, ids)
+}
+
+// listExistingIDs 按 id + tenant_id 批量确认存在性。空输入不查库。
+func (r *permissionGroupRepository) listExistingIDs(
+	ctx context.Context, tenantID uint64, model any, ids []string,
+) ([]string, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	var existing []string
+	err := r.db.WithContext(ctx).
+		Model(model).
+		Where("tenant_id = ? AND id IN ?", tenantID, ids).
+		Pluck("id", &existing).Error
+	if err != nil {
+		return nil, fmt.Errorf("list existing permission resource ids: %w", err)
+	}
+	return existing, nil
 }

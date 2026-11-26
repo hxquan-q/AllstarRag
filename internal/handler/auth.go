@@ -754,12 +754,9 @@ func (h *AuthHandler) GetCurrentUser(c *gin.Context) {
 	userInfo.CanAccessAllTenants = user.CanAccessAllTenants && h.configInfo.Tenant.EnableCrossTenantAccess
 	// 只过滤当前活动工作区的历史 agent 绑定，其他工作区的键原样返回；
 	// 解析器缺失/报错时当前工作区不回显，但页面仍可打开（AC-29/D41）。
-	boundTenantID := activeTenantID
-	if boundTenantID == 0 {
-		boundTenantID = types.CallerFromContext(ctx).TenantID
-	}
+	// 认证中间件总会同时写入租户上下文和 Caller.TenantID，这里不再做回退。
 	userInfo.Preferences = filterActiveTenantBoundAgents(
-		ctx, userInfo.Preferences, boundTenantID)
+		ctx, userInfo.Preferences, activeTenantID)
 	// 同步返回当前用户的 memberships，让前端在页面刷新（仅命中 /auth/me）
 	// 后也能恢复 currentTenantRole，避免角色信息只在 login 那一刻可用。
 	memberships := h.userService.BuildLoginMemberships(ctx, user, tenant)

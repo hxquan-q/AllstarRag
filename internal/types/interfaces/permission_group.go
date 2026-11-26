@@ -30,10 +30,10 @@ type PermissionGroupRepository interface {
 }
 
 // PermissionGroupAdminRepository 是管理端专用仓储，嵌入基础接口以复用
-// 有效集合计算所需的读方法。之所以单独定义而不是给 PermissionGroupRepository
-// 加方法：T02 的服务层测试 fake 实现了基础接口，扩基础接口会让 fake 编译失败，
-// 而测试文件禁止在实现轮修改。生产实现由同一个 permissionGroupRepository
-// 提供（第二个构造器），因此不产生两套存储逻辑。
+// 有效集合计算所需的读方法。之所以独立成接口而不是并进基础接口：
+// 基础接口被有效集合服务及其测试 fake 使用，扩接口会连带扩大 fake 的实现面。
+// 生产实现由同一个 permissionGroupRepository 提供（第二个构造器），
+// 因此不产生两套存储逻辑。
 type PermissionGroupAdminRepository interface {
 	PermissionGroupRepository
 	// ListGroups 列出租户内全部组（含全员组），按创建时间排序。
@@ -66,6 +66,12 @@ type PermissionGroupAdminRepository interface {
 	ReplaceUserGrants(
 		ctx context.Context, tenantID uint64, userID string, grants []types.PermissionGrantRef,
 	) error
+	// ListExistingUserIDs 返回 ids 中确实属于当前租户的用户 ID。
+	ListExistingUserIDs(ctx context.Context, tenantID uint64, ids []string) ([]string, error)
+	// ListExistingAgentIDs 返回 ids 中确实属于当前租户的自定义 agent ID。
+	ListExistingAgentIDs(ctx context.Context, tenantID uint64, ids []string) ([]string, error)
+	// ListExistingKnowledgeBaseIDs 返回 ids 中确实属于当前租户的知识库 ID。
+	ListExistingKnowledgeBaseIDs(ctx context.Context, tenantID uint64, ids []string) ([]string, error)
 }
 
 // PermissionCreatedResourceLister 按创建者列出资源（D13 创建者可见的窄接口）；
