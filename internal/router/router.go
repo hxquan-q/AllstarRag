@@ -194,12 +194,15 @@ func NewRouter(params RouterParams) *gin.Engine {
 		params.RedisClient,
 		params.FileService,
 		params.StorageBackendResolver,
+		params.KBReadACL,
 		params.ResourceCatalog,
 	)
 
 	// Workspace MCP server surface (/mcp/:endpoint_id): bearer-token auth per
-	// endpoint, so it must precede the global Auth middleware.
-	RegisterMCPServerRoutes(r, params.MCPServer, params.MCPEndpointService, params.TenantService)
+	// endpoint, so it must precede the global Auth middleware. The KB read
+	// resolver is attached per-route (after that auth) inside the registrar,
+	// because the global KBReadACL registered later does not reach it.
+	RegisterMCPServerRoutes(r, params.MCPServer, params.MCPEndpointService, params.TenantService, params.KBReadACL)
 
 	// Short-lived capability URLs for IM and other clients that cannot attach
 	// WeKnora authentication headers.

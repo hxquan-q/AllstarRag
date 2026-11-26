@@ -182,6 +182,9 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(repository.NewAuthTokenRepository))
 	must(container.Provide(repository.NewYunzhijiaEmployeeRepository))
 	must(container.Provide(repository.NewYunzhijiaSyncRunRepository))
+	// T03/T04：权限组仓储是 PermissionGroupService 的构造依赖（KB/agent 读 ACL）。
+	// 漏注册会让 BuildContainer 解析失败，应用无法启动。
+	must(container.Provide(repository.NewPermissionGroupRepository))
 	must(container.Provide(repository.NewSystemSettingRepository))
 	must(container.Provide(repository.NewModelCatalogRepository))
 	must(container.Provide(neo4jRepo.NewNeo4jRepository))
