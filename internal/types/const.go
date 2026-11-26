@@ -93,6 +93,10 @@ const (
 	LangfuseTraceContextKey ContextKey = "LangfuseTrace"
 	// SystemAdminContextKey is the context key indicating whether the user is a system administrator
 	SystemAdminContextKey ContextKey = "SystemAdmin"
+	// KBReadACLContextKey 携带知识库读权限解析器（access.KBReadACL）。
+	// 声明在 types 是为了让 logger.CloneContext 的 clone 决策表能命名它；
+	// 解析器本身按 caller 记忆化，不跨请求复用。
+	KBReadACLContextKey ContextKey = "KBReadACL"
 	// BackgroundTaskContextKey marks a context whose model calls originate from
 	// an asynq background worker (document parse / summary / question / graph /
 	// multimodal enrichment) rather than a user-facing HTTP request. The chat

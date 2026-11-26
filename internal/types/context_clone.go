@@ -30,6 +30,9 @@ var contextCloneAcrossDetach = map[ContextKey]bool{
 	KBGrantsContextKey:         true,
 	KBTransferContextKey:       true,
 	SharedAgentGrantContextKey: true,
+	// 知识库读权限解析器：detached 的后台检索仍以同一 caller 判定，
+	// 丢掉它只会让读路径 fail-closed，但会把正常的会话后台任务误杀。
+	KBReadACLContextKey: true,
 	TenantInfoContextKey:       true,
 	UserContextKey:             true,
 	UserIDContextKey:           true,

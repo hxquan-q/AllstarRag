@@ -19,9 +19,6 @@ type KBReadACL interface {
 	EffectiveAccess(ctx context.Context, caller types.Caller) (types.EffectiveAccess, error)
 }
 
-// kbACLKey 只在本包内使用，避免与其它 context key 冲突。
-type kbACLKey struct{}
-
 // kbACLHolder 挂在请求 context 上，按 caller 记忆化解析结果。
 // 同一请求会同时做列表过滤与详情/检索判定，重复查库没有必要；
 // 授权变更不跨请求缓存。
@@ -41,12 +38,12 @@ func WithKBReadACL(ctx context.Context, acl KBReadACL) context.Context {
 	if acl == nil {
 		return ctx
 	}
-	return context.WithValue(ctx, kbACLKey{}, &kbACLHolder{acl: acl})
+	return context.WithValue(ctx, types.KBReadACLContextKey, &kbACLHolder{acl: acl})
 }
 
 // KBReadACLFromContext 返回请求携带的解析器；未注入时 ok=false。
 func KBReadACLFromContext(ctx context.Context) (KBReadACL, bool) {
-	holder, ok := ctx.Value(kbACLKey{}).(*kbACLHolder)
+	holder, ok := ctx.Value(types.KBReadACLContextKey).(*kbACLHolder)
 	if !ok || holder == nil || holder.acl == nil {
 		return nil, false
 	}
@@ -81,7 +78,7 @@ func checkKBRead(
 	if kbID == "" || ownerTenantID == 0 || caller.TenantID != ownerTenantID {
 		return false, nil
 	}
-	holder, ok := ctx.Value(kbACLKey{}).(*kbACLHolder)
+	holder, ok := ctx.Value(types.KBReadACLContextKey).(*kbACLHolder)
 	if !ok || holder == nil || holder.acl == nil {
 		return false, ErrKBACLUnavailable
 	}
@@ -101,7 +98,7 @@ func FilterReadableKBs(
 		return kbs, nil
 	}
 	caller := types.CallerFromContext(ctx)
-	holder, ok := ctx.Value(kbACLKey{}).(*kbACLHolder)
+	holder, ok := ctx.Value(types.KBReadACLContextKey).(*kbACLHolder)
 	if !ok || holder == nil || holder.acl == nil {
 		return nil, ErrKBACLUnavailable
 	}
