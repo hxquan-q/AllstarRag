@@ -59,7 +59,7 @@ func t04CallerOnlyContext(userID string, tenantID uint64, acl access.KBReadACL) 
 }
 
 func putPreferencesWithContext(
-	t *testing.T, h *AuthHandler, ctx context.Context, body string,
+	ctx context.Context, t *testing.T, h *AuthHandler, body string,
 ) *httptest.ResponseRecorder {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
@@ -156,7 +156,7 @@ func TestUpdateMyPreferencesT04RejectsUnauthorizedBinding(t *testing.T) {
 		AgentIDs: map[string]struct{}{"agent-a": {}},
 	}})
 
-	w := putPreferencesWithContext(t, h, ctx,
+	w := putPreferencesWithContext(ctx, t, h,
 		`{"bound_agent_ids":["agent-a","agent-secret"]}`)
 
 	require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
@@ -194,7 +194,7 @@ type t04AuthMeBody struct {
 	} `json:"data"`
 }
 
-func serveT04AuthMe(t *testing.T, h *AuthHandler, ctx context.Context) *httptest.ResponseRecorder {
+func serveT04AuthMe(ctx context.Context, t *testing.T, h *AuthHandler) *httptest.ResponseRecorder {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
@@ -227,7 +227,7 @@ func TestAuthMeT04DropsHistoricUnauthorizedBoundAgents(t *testing.T) {
 		AgentIDs: map[string]struct{}{"agent-a": {}},
 	}})
 
-	w := serveT04AuthMe(t, h, ctx)
+	w := serveT04AuthMe(ctx, t, h)
 
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	require.NotContains(t, w.Body.String(), "stale-agent", "越权历史值不得回显")
@@ -245,7 +245,7 @@ func TestAuthMeT04FailsClosedWhenACLMissing(t *testing.T) {
 	h := newT04AuthMeHandler(t04HistoricBindings())
 	ctx := t04CallerOnlyContext("u-1", 7, nil)
 
-	w := serveT04AuthMe(t, h, ctx)
+	w := serveT04AuthMe(ctx, t, h)
 
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	require.NotContains(t, w.Body.String(), "stale-agent")
