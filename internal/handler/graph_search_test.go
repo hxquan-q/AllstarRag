@@ -48,6 +48,9 @@ func graphSearchHandlerRouter(
 	r.Use(middleware.ErrorHandler(), func(c *gin.Context) {
 		c.Set(types.TenantIDContextKey.String(), caller)
 		c.Set(types.UserIDContextKey.String(), "reader")
+		// 本组用例验证入参校验与共享访问，不验证 KB 读 ACL；补请求解析器。
+		// 跨租户（KB 7 / caller 1）走 share 分支，不会读该解析器。
+		withSameTenantAllowACL(c)
 		if scope != nil {
 			c.Request = c.Request.WithContext(types.WithTenantAPIKeyScope(c.Request.Context(), *scope))
 		}
