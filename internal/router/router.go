@@ -72,6 +72,7 @@ type RouterParams struct {
 	AuthHandler                  *handler.AuthHandler
 	YunzhijiaAuthHandler         *handler.YunzhijiaAuthHandler
 	YunzhijiaAdminHandler        *handler.YunzhijiaAdminHandler
+	PermissionGroupHandler       *handler.PermissionGroupHandler
 	InitializationHandler        *handler.InitializationHandler
 	SystemHandler                *handler.SystemHandler
 	MCPServiceHandler            *handler.MCPServiceHandler
@@ -332,6 +333,7 @@ func NewRouter(params RouterParams) *gin.Engine {
 		RegisterSystemRoutes(v1, params.SystemHandler, rbacGuards)
 		RegisterSystemAdminRoutes(v1, params.SystemHandler, params.AuditLogHandler, rbacGuards)
 		RegisterYunzhijiaAdminRoutes(v1, params.YunzhijiaAdminHandler, rbacGuards)
+		RegisterPermissionGroupRoutes(v1, params.PermissionGroupHandler, rbacGuards)
 		RegisterMCPServiceRoutes(v1, params.MCPServiceHandler, params.MCPCredentialsHandler, params.MCPOAuthHandler, rbacGuards)
 		RegisterWebSearchRoutes(v1, params.WebSearchHandler, rbacGuards)
 		RegisterWebSearchProviderRoutes(v1, params.WebSearchProviderHandler, params.WebSearchCredentialsHandler, rbacGuards)

@@ -61,6 +61,13 @@ type PermissionGroupKnowledgeBase struct {
 // TableName returns the physical table name.
 func (PermissionGroupKnowledgeBase) TableName() string { return "permission_group_knowledge_bases" }
 
+// PermissionGrantRef 是一次个人例外的资源引用，供管理端批量覆盖接口使用。
+// ResourceType 只能是 kb 或 agent，语义与 PermissionUserGrant 一致。
+type PermissionGrantRef struct {
+	ResourceType string `json:"resource_type"`
+	ResourceID   string `json:"resource_id"`
+}
+
 // PermissionUserGrant 是组之外的个人例外。只有 allow 语义，
 // 因此刻意没有 Effect / Deny / Action 字段。
 type PermissionUserGrant struct {

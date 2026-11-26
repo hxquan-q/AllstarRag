@@ -185,6 +185,9 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	// T03/T04：权限组仓储是 PermissionGroupService 的构造依赖（KB/agent 读 ACL）。
 	// 漏注册会让 BuildContainer 解析失败，应用无法启动。
 	must(container.Provide(repository.NewPermissionGroupRepository))
+	// T05：管理端使用同一实现的宽接口（第二个构造器）。单独注册是为了
+	// 不扩展 T02 的基础接口，避免既有服务层测试 fake 编译失败。
+	must(container.Provide(repository.NewPermissionGroupAdminRepository))
 	must(container.Provide(repository.NewSystemSettingRepository))
 	must(container.Provide(repository.NewModelCatalogRepository))
 	must(container.Provide(neo4jRepo.NewNeo4jRepository))
@@ -314,6 +317,8 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	// 否则 EffectiveAccess 会 fail-closed 导致全站读不可用（接线红线）。
 	must(container.Provide(service.NewPermissionCreatedResourceLister))
 	must(container.Provide(service.NewPermissionGroupService))
+	// T05：管理端权限组服务（CRUD + 批量覆盖 + 审计）。
+	must(container.Provide(service.NewPermissionGroupAdminService))
 	must(container.Provide(func(svc *service.PermissionGroupService) access.KBReadACL {
 		return svc
 	}))
@@ -849,6 +854,7 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(handler.NewAuthHandler))
 	must(container.Provide(handler.NewYunzhijiaAuthHandler))
 	must(container.Provide(handler.NewYunzhijiaAdminHandler))
+	must(container.Provide(handler.NewPermissionGroupHandler))
 	must(container.Provide(handler.NewSystemHandler))
 	// Dig resolves exact types; adapt the registered service to the handler's
 	// narrower SharedAgentLookup interface at the composition boundary.
