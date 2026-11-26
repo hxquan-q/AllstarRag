@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Tencent/WeKnora/internal/application/access"
 	"github.com/Tencent/WeKnora/internal/application/service/retriever"
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/models/embedding"
@@ -804,6 +805,12 @@ func ctxWithTenantForAuth(tenantID uint64) context.Context {
 	return context.WithValue(context.Background(), types.TenantIDContextKey, tenantID)
 }
 
+// ctxWithTenantForAuthACL 只给「同租户 KB 应放行」的授权用例补同租户放行解析器；
+// 跨租户拒绝用例仍用无 ACL 的 ctxWithTenantForAuth，避免掩盖原有拒绝断言。
+func ctxWithTenantForAuthACL(tenantID uint64) context.Context {
+	return access.WithKBReadACL(ctxWithTenantForAuth(tenantID), sameTenantAllowACL{})
+}
+
 func TestAuthorizeKBAccess_SameTenantAllPass(t *testing.T) {
 	t.Parallel()
 	s := &knowledgeBaseService{kbShareService: &fakeKBShareForAuth{}}
@@ -811,7 +818,7 @@ func TestAuthorizeKBAccess_SameTenantAllPass(t *testing.T) {
 		{ID: "kb-1", TenantID: 7},
 		{ID: "kb-2", TenantID: 7},
 	}
-	err := s.authorizeKBAccess(ctxWithTenantForAuth(7), kbs)
+	err := s.authorizeKBAccess(ctxWithTenantForAuthACL(7), kbs)
 	require.NoError(t, err)
 }
 
@@ -827,7 +834,7 @@ func TestAuthorizeKBAccess_ForeignTenantWithShare_OK(t *testing.T) {
 		{ID: "kb-own", TenantID: 7},
 		{ID: "kb-foreign", TenantID: 99},
 	}
-	err := s.authorizeKBAccess(ctxWithTenantForAuth(7), kbs)
+	err := s.authorizeKBAccess(ctxWithTenantForAuthACL(7), kbs)
 	require.NoError(t, err)
 }
 

@@ -193,6 +193,9 @@ func TestReadableSuggestionKnowledgeIDs(t *testing.T) {
 	}}}
 	caller := types.WithCaller(context.Background(),
 		types.Caller{TenantID: 7, UserID: "u", Role: types.TenantRoleAdmin})
+	// 本用例验证 agent 授权对 suggestion 的收窄，不验证 ACL；
+	// 同租户自有文档用同租户放行解析器，跨租户仍由 share/agent 授权决定。
+	caller = access.WithKBReadACL(caller, sameTenantAllowACL{})
 	ids := []string{"own-doc", "scoped-doc", "unscoped-doc", "missing-doc"}
 
 	assert.Equal(t, []string{"own-doc"}, svc.readableSuggestionKnowledgeIDs(caller, ids))
@@ -208,6 +211,8 @@ func TestReadableSuggestionKnowledgeIDs(t *testing.T) {
 	followUp := types.WithExecutionTenant(sharedRun, 84)
 	assert.Equal(t, []string{"own-doc", "scoped-doc"}, svc.readableSuggestionKnowledgeIDs(followUp, ids))
 	uncaptured := context.WithValue(context.Background(), types.TenantIDContextKey, uint64(7))
+	// 无显式 Caller 的服务上下文同样只补同租户读解析器。
+	uncaptured = access.WithKBReadACL(uncaptured, sameTenantAllowACL{})
 	assert.Equal(t, []string{"own-doc"},
 		svc.readableSuggestionKnowledgeIDs(types.WithExecutionTenant(uncaptured, 84), ids),
 		"execution in the agent's workspace does not make its documents the caller's")

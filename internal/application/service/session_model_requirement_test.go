@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/Tencent/WeKnora/internal/application/access"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -175,6 +176,8 @@ func TestResolveChatModelIDWikiFixerFallsBackToKnowledgeBaseModel(t *testing.T) 
 	}
 
 	ctx := context.WithValue(context.Background(), types.TenantIDContextKey, uint64(1))
+	// 本用例验证 KB 模型回退，不验证 ACL；同租户 KB 读用同租户放行解析器。
+	ctx = access.WithKBReadACL(ctx, sameTenantAllowACL{})
 	modelID, _, err := svc.resolveChatModelID(ctx, req, []string{"wiki-kb"}, nil)
 
 	require.NoError(t, err)

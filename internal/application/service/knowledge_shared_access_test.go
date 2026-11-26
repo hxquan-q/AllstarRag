@@ -225,6 +225,9 @@ func TestResolveKBReadTenantPreservesServiceBoundary(t *testing.T) {
 	_, err = resolveKBReadTenant(newSharedAccessContext(), kb, nil)
 	require.Error(t, err, "a missing share service cannot grant access")
 	ctx := context.WithValue(context.Background(), types.TenantIDContextKey, uint64(2))
+	// 服务域内、与 KB 同租户的执行上下文：只补同租户读解析器，
+	// 不改变前面对「跨租户仍须 share/身份」的断言。
+	ctx = access.WithKBReadACL(ctx, sameTenantAllowACL{})
 	tenant, err = resolveKBReadTenant(ctx, kb, nil)
 	require.NoError(t, err, "a service execution context already scoped to the KB remains usable")
 	require.Equal(t, uint64(2), tenant)

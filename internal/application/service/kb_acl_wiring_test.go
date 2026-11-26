@@ -40,6 +40,16 @@ func (allowAllServiceTestACL) EffectiveAccess(context.Context, types.Caller) (ty
 	return types.EffectiveAccess{AllowAll: true}, nil
 }
 
+// sameTenantAllowACL 只放行同租户读：checkKBRead 在 caller.TenantID != ownerTenantID
+// 时先于解析器直接返回 false，因此该 ACL 无法放行跨租户读取，恰好等价于
+// 「同租户内隐式 Viewer 读」这条路径。用于与本票 ACL 语义无关的既有用例，
+// 不改变这些用例原本断言的租户隔离/share/grant 行为。
+type sameTenantAllowACL struct{}
+
+func (sameTenantAllowACL) EffectiveAccess(context.Context, types.Caller) (types.EffectiveAccess, error) {
+	return types.EffectiveAccess{AllowAll: true}, nil
+}
+
 func aclServiceViewerContext(userID string) context.Context {
 	return viewerContext(viewer(userID))
 }
@@ -49,7 +59,9 @@ func aclServiceCallerContext(userID string, role types.TenantRole) context.Conte
 }
 
 // newACLIntegrationService 构造真实 T02 服务 + fake 仓储，作为 ACL 解析器使用。
-func newACLIntegrationService(t *testing.T) (*PermissionGroupService, *fakePermissionGroupRepo, *fakeCreatedResourceLister) {
+func newACLIntegrationService(
+	t *testing.T,
+) (*PermissionGroupService, *fakePermissionGroupRepo, *fakeCreatedResourceLister) {
 	t.Helper()
 	repo := newFakePermissionGroupRepo()
 	created := &fakeCreatedResourceLister{
@@ -213,16 +225,6 @@ func (s *aclSearchKBService) GetKnowledgeBasesByIDsOnly(
 		}
 	}
 	return out, nil
-}
-
-type aclSearchKnowledgeService struct {
-	interfaces.KnowledgeService
-}
-
-func (aclSearchKnowledgeService) ListKnowledgeIDsByTagIDs(
-	_ context.Context, _ uint64, _ string, _ []string,
-) ([]string, error) {
-	return []string{"doc-1"}, nil
 }
 
 // TestBuildSearchTargetsRejectsKBLookupFailure 覆盖 M7：

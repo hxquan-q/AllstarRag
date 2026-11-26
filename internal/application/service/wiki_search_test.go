@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Tencent/WeKnora/internal/application/access"
 	"github.com/Tencent/WeKnora/internal/application/repository"
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/types"
@@ -76,6 +77,8 @@ func TestSearchPagesAcross_RanksAcrossEnabledKBs(t *testing.T) {
 		"kb-a": makeWikiSearchKB("kb-a", 1),
 		"kb-b": makeWikiSearchKB("kb-b", 1),
 	}, nil)
+	// 同租户 wiki KB 的读取需要解析器；本用例只验排序。
+	ctx = access.WithKBReadACL(ctx, sameTenantAllowACL{})
 
 	titleHit := &types.WikiPage{
 		ID: "p-title", TenantID: 1, KnowledgeBaseID: "kb-b",
@@ -107,6 +110,8 @@ func TestSearchPagesAcross_RejectsNonWikiKB(t *testing.T) {
 			IndexingStrategy: types.IndexingStrategy{VectorEnabled: true},
 		},
 	}, nil)
+	// 本用例断言的是 wiki 开关（BadRequest），同租户读解析器不改变该判定。
+	ctx = access.WithKBReadACL(ctx, sameTenantAllowACL{})
 
 	_, err := svc.SearchPagesAcross(ctx, []string{"kb-wiki", "kb-doc"}, "q", 10)
 	require.Error(t, err)
