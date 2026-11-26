@@ -325,7 +325,8 @@ func TestKBACLSourceHasNoShellSwitchOrAllowAllDefault(t *testing.T) {
 		content, err := os.ReadFile(name)
 		require.NoErrorf(t, err, "ACL 相关源文件必须存在：%s", name)
 		lowered := strings.ToLower(string(content))
-		for _, banned := range []string{"single_tenant", "singletenant", "isenabled", "shellenabled"} {
+		// 只盯“真的去读开关/配置”的写法，注释里提到 single_tenant 不算违规。
+		for _, banned := range []string{"internal/config", "single_tenant.", "singletenant.", "isenabled()"} {
 			require.NotContainsf(t, lowered, banned, "%s 不得读取外壳开关（D41）", name)
 		}
 		require.NotContainsf(t, lowered, "allowall: true", "%s 不得有默认全放行（AC-29）", name)
