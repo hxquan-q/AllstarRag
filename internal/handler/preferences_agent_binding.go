@@ -4,7 +4,9 @@ import (
 	"context"
 	stderrors "errors"
 	"fmt"
+	"strconv"
 
+	"github.com/Tencent/WeKnora/internal/application/access"
 	"github.com/Tencent/WeKnora/internal/application/service"
 	"github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/logger"
@@ -98,6 +100,19 @@ func (h *AuthHandler) validateBoundAgentIDs(
 			return nil, errors.NewValidationError(fmt.Sprintf(
 				"agent %q is internal and cannot be bound", id)).WithDetails("bound_agent_internal")
 		}
+		// 绑定 ID 必须落在当前主体的有效 agent 集合内（内置恒可见）。
+		// 解析器缺失或报错按 500 fail-closed；越权与不存在给同一句 400，不泄露存在性。
+		allowed, err := access.CheckAgentRead(ctx, id, tenantID)
+		if err != nil {
+			logger.Errorf(ctx,
+				"Failed to resolve agent read ACL for workspace %d: %v", tenantID, err)
+			return nil, errors.NewInternalServerError("Failed to validate bound agents")
+		}
+		if !allowed {
+			return nil, errors.NewValidationError(fmt.Sprintf(
+				"agent %q does not exist or cannot be bound in this workspace",
+				id)).WithDetails("bound_agent_not_found")
+		}
 		if _, err := h.customAgentService.GetAgentByID(agentCtx, id); err != nil {
 			if stderrors.Is(err, service.ErrAgentNotFound) {
 				// 不存在与跨工作区给同一句话，不泄露别的租户有没有这个 agent。
@@ -117,4 +132,33 @@ func (h *AuthHandler) validateBoundAgentIDs(
 	}
 
 	return unique, nil
+}
+
+// filterActiveTenantBoundAgents 只过滤当前活动工作区的历史 agent 绑定，
+// 其他工作区的键原样保留。非法历史值静默丢弃；解析器缺失或报错时当前
+// 工作区整体不回显（fail-closed），但不阻断 /auth/me 打开。
+func filterActiveTenantBoundAgents(
+	ctx context.Context, prefs types.UserPreferences, tenantID uint64,
+) types.UserPreferences {
+	if tenantID == 0 || len(prefs.BoundAgentIDsByTenant) == 0 {
+		return prefs
+	}
+	key := strconv.FormatUint(tenantID, 10)
+	ids, ok := prefs.BoundAgentIDsByTenant[key]
+	if !ok {
+		return prefs
+	}
+	filtered, err := access.FilterReadableAgentIDs(ctx, ids)
+	if err != nil {
+		logger.Warnf(ctx,
+			"Failed to filter bound agents for workspace %d: %v", tenantID, err)
+		filtered = nil
+	}
+	cloned := make(map[string][]string, len(prefs.BoundAgentIDsByTenant))
+	for k, v := range prefs.BoundAgentIDsByTenant {
+		cloned[k] = v
+	}
+	cloned[key] = filtered
+	prefs.BoundAgentIDsByTenant = cloned
+	return prefs
 }

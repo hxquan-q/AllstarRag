@@ -203,6 +203,16 @@ func (s *customAgentService) ListAgents(ctx context.Context) ([]*types.CustomAge
 		return nil, err
 	}
 
+	// viewer 只保留有效集合内的 agent；admin/owner/系统管理员由 EffectiveAccess
+	// 返回全量。解析器缺失或报错一律上抛，绝不回退为未过滤列表（AC-29/D41）。
+	allAgents, err = access.FilterReadableAgents(ctx, allAgents)
+	if err != nil {
+		logger.ErrorWithFields(ctx, err, map[string]interface{}{
+			"tenant_id": tenantID,
+		})
+		return nil, err
+	}
+
 	// Track which built-in agents exist in database
 	builtinInDB := make(map[string]bool)
 	for _, agent := range allAgents {
