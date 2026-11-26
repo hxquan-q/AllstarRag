@@ -51,6 +51,7 @@ import (
 	sqliteRetrieverRepo "github.com/Tencent/WeKnora/internal/application/repository/retriever/sqlite"
 	tencentVectorDBRepo "github.com/Tencent/WeKnora/internal/application/repository/retriever/tencentvectordb"
 	weaviateRepo "github.com/Tencent/WeKnora/internal/application/repository/retriever/weaviate"
+	"github.com/Tencent/WeKnora/internal/application/access"
 	"github.com/Tencent/WeKnora/internal/application/service"
 	chatpipeline "github.com/Tencent/WeKnora/internal/application/service/chat_pipeline"
 	"github.com/Tencent/WeKnora/internal/application/service/file"
@@ -306,6 +307,13 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(service.NewAuditLogService))
 	must(container.Provide(service.NewAuditLogRetentionRunner))
 	must(container.Provide(service.NewKnowledgeBaseService))
+	// T03：权限组服务作为 KB 读 ACL 解析器。创建者查询器必须非 nil，
+	// 否则 EffectiveAccess 会 fail-closed 导致全站读不可用（接线红线）。
+	must(container.Provide(service.NewPermissionCreatedResourceLister))
+	must(container.Provide(service.NewPermissionGroupService))
+	must(container.Provide(func(svc *service.PermissionGroupService) access.KBReadACL {
+		return svc
+	}))
 	must(container.Provide(service.NewGraphSearchService))
 	must(container.Provide(service.NewOrganizationService))
 	must(

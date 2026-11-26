@@ -387,6 +387,18 @@ func (s *knowledgeBaseService) ListKnowledgeBases(ctx context.Context) ([]*types
 		return nil, err
 	}
 
+	// 在计数/回填之前按租户 ACL 过滤：viewer 只看有效集合，
+	// 管理员/owner 的解析器返回 AllowAll，仍是全量。解析器缺失或报错
+	// 一律拒绝，绝不静默退回全量（AC-10/AC-29）。
+	kbs, err = access.FilterReadableKBs(ctx, kbs)
+	if err != nil {
+		logger.ErrorWithFields(ctx, err, map[string]interface{}{
+			"tenant_id": tenantID,
+			"stage":     "kb_acl_filter",
+		})
+		return nil, err
+	}
+
 	// Query knowledge count and chunk count for each knowledge base
 	for _, kb := range kbs {
 		kb.EnsureDefaults()

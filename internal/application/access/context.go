@@ -83,11 +83,18 @@ func (p *KBPermissions) Check(kbID string, ownerTenantID uint64, required types.
 	if err := types.AuthorizeTenantAPIKeyKnowledgeBases(p.ctx, kbID); err != nil {
 		return false, err
 	}
-	if (p.caller.TenantID == ownerTenantID && required == types.OrgRoleViewer) ||
-		HasKBGrant(p.ctx, kbID, ownerTenantID, required) {
+	// 显式 grant（ResolveKB/共享 agent/写任务）优先，ACL 只替换同租户
+	// Viewer 的隐式放行，不得误杀已解析的授权。
+	if HasKBGrant(p.ctx, kbID, ownerTenantID, required) {
 		return true, nil
 	}
-	if p.caller.TenantID == 0 || p.caller.TenantID == ownerTenantID {
+	if p.caller.TenantID == ownerTenantID {
+		if required != types.OrgRoleViewer {
+			return false, nil
+		}
+		return CheckKBRead(p.ctx, kbID, ownerTenantID)
+	}
+	if p.caller.TenantID == 0 {
 		return false, nil
 	}
 	return p.shares.Check(kbID, required)

@@ -115,6 +115,18 @@ func ResolveKB(ctx context.Context, request KBRequest, kb *types.KnowledgeBase, 
 		}, nil
 	}
 	if kb.TenantID == request.Caller.TenantID {
+		// 显式 grant 优先；读路径（Viewer）在同租户内改由 ACL 决定，
+		// 写路径（Editor+）保持原语义不动。
+		if required == types.OrgRoleViewer &&
+			!HasKBGrant(ctx, kb.ID, kb.TenantID, required) {
+			allowed, err := checkKBRead(ctx, request.Caller, kb.ID, kb.TenantID)
+			if err != nil {
+				return nil, err
+			}
+			if !allowed {
+				return nil, ErrForbidden
+			}
+		}
 		return grant(types.OrgRoleAdmin)
 	}
 	if shares != nil {
