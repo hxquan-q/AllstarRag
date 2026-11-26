@@ -30,16 +30,51 @@ type pgHandlerFakeRepo struct {
 	agents  map[string][]string
 	kbs     map[string][]string
 	grants  map[string][]types.PermissionGrantRef
+	// M4：默认入参全部存在；用例把 ID 放进 missing* 模拟不存在/跨租户。
+	missingUsers  map[string]struct{}
+	missingAgents map[string]struct{}
+	missingKBs    map[string]struct{}
 }
 
 func newPGHandlerFakeRepo() *pgHandlerFakeRepo {
 	return &pgHandlerFakeRepo{
-		groups:  map[string]*types.PermissionGroup{},
-		members: map[string][]string{},
-		agents:  map[string][]string{},
-		kbs:     map[string][]string{},
-		grants:  map[string][]types.PermissionGrantRef{},
+		groups:        map[string]*types.PermissionGroup{},
+		members:       map[string][]string{},
+		agents:        map[string][]string{},
+		kbs:           map[string][]string{},
+		grants:        map[string][]types.PermissionGrantRef{},
+		missingUsers:  map[string]struct{}{},
+		missingAgents: map[string]struct{}{},
+		missingKBs:    map[string]struct{}{},
 	}
+}
+
+func (f *pgHandlerFakeRepo) existing(ids []string, missing map[string]struct{}) []string {
+	out := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if _, absent := missing[id]; !absent {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+func (f *pgHandlerFakeRepo) ListExistingUserIDs(
+	_ context.Context, _ uint64, ids []string,
+) ([]string, error) {
+	return f.existing(ids, f.missingUsers), nil
+}
+
+func (f *pgHandlerFakeRepo) ListExistingAgentIDs(
+	_ context.Context, _ uint64, ids []string,
+) ([]string, error) {
+	return f.existing(ids, f.missingAgents), nil
+}
+
+func (f *pgHandlerFakeRepo) ListExistingKnowledgeBaseIDs(
+	_ context.Context, _ uint64, ids []string,
+) ([]string, error) {
+	return f.existing(ids, f.missingKBs), nil
 }
 
 func (f *pgHandlerFakeRepo) seed(group *types.PermissionGroup) *types.PermissionGroup {
@@ -207,7 +242,9 @@ func newPGHandlerTestContext(
 }
 
 func newPGHandlerTestService(repo *pgHandlerFakeRepo) *PermissionGroupHandler {
-	return NewPermissionGroupHandler(service.NewPermissionGroupAdminService(repo, nil))
+	// M8：服务层不再容忍 nil 审计，DI 保证非 nil；测试同样注入记录器。
+	return NewPermissionGroupHandler(
+		service.NewPermissionGroupAdminService(repo, &capturingAuditService{}))
 }
 
 // TestPermissionGroupHandlerSecondCheckRejectsNonSystemAdmin 覆盖票内 AC-8.2：
@@ -267,7 +304,7 @@ func TestPermissionGroupHandlerRequiresTenantContext(t *testing.T) {
 			)
 			tc.call(c)
 			assert.Equal(t, http.StatusBadRequest, w.Code)
-			assert.Contains(t, w.Body.String(), "缺少当前空间上下文")
+			assert.Contains(t, w.Body.String(), "请求缺少租户信息，请重新登录")
 		})
 	}
 }

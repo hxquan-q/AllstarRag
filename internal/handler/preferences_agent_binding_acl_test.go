@@ -50,7 +50,10 @@ func t04BindingContext(tenantID uint64, userID string, acl access.KBReadACL) con
 }
 
 func t04CallerOnlyContext(userID string, tenantID uint64, acl access.KBReadACL) context.Context {
-	ctx := types.WithCaller(context.Background(), types.Caller{
+	// M8：/auth/me 不再从 Caller.TenantID 回退推导活动租户，测试必须同时
+	// 写入租户上下文（生产认证中间件两者都写）。
+	ctx := context.WithValue(context.Background(), types.TenantIDContextKey, tenantID)
+	ctx = types.WithCaller(ctx, types.Caller{
 		TenantID: tenantID, UserID: userID, Role: types.TenantRoleViewer,
 	})
 	if acl != nil {
@@ -183,10 +186,21 @@ func (s *t04AuthUserService) BuildLoginMemberships(
 	return nil
 }
 
+// t04TenantService 只实现 /auth/me 读取活动租户所需的方法。
+// 写入租户上下文后 GetCurrentUser 会查租户信息，nil 服务会 panic。
+type t04TenantService struct {
+	interfaces.TenantService
+}
+
+func (t04TenantService) GetTenantByID(_ context.Context, id uint64) (*types.Tenant, error) {
+	return &types.Tenant{ID: id}, nil
+}
+
 func newT04AuthMeHandler(user *types.User) *AuthHandler {
 	return &AuthHandler{
-		userService: &t04AuthUserService{user: user},
-		configInfo:  &config.Config{Tenant: &config.TenantConfig{}},
+		userService:   &t04AuthUserService{user: user},
+		tenantService: t04TenantService{},
+		configInfo:    &config.Config{Tenant: &config.TenantConfig{}},
 	}
 }
 
@@ -259,6 +273,31 @@ func TestAuthMeT04FailsClosedWhenACLMissing(t *testing.T) {
 	prefs := body.Data.User.Preferences.BoundAgentIDsByTenant
 	require.Empty(t, prefs["7"], "解析器缺失时当前工作区不得回显任何绑定")
 	require.Equal(t, []string{"other-tenant-agent"}, prefs["8"])
+}
+
+// TestAuthMeT04NoLongerFallsBackToCallerTenant 覆盖 M8：
+// 活动租户只认 TenantIDContextKey，缺失时不再用 Caller.TenantID 兜底。
+// 认证中间件生产路径两者都写；这里构造「只有 Caller」证明回退已删除。
+func TestAuthMeT04NoLongerFallsBackToCallerTenant(t *testing.T) {
+	h := newT04AuthMeHandler(t04HistoricBindings())
+	ctx := types.WithCaller(context.Background(), types.Caller{
+		TenantID: 7, UserID: "u-1", Role: types.TenantRoleViewer,
+	})
+	ctx = access.WithKBReadACL(ctx, &t04HandlerACL{access: types.EffectiveAccess{
+		AgentIDs: map[string]struct{}{"agent-a": {}},
+	}})
+
+	w := serveT04AuthMe(ctx, t, h)
+
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	// 旧行为会回退到 Caller.TenantID=7 并把 stale-agent 过滤掉；新行为不
+	// 确定活动租户就不做过滤，历史值保持原样（页面刷新后可被后续列表纠正）。
+	require.Contains(t, w.Body.String(), "stale-agent",
+		"缺少租户上下文时不得用 Caller.TenantID 回退过滤")
+	var body t04AuthMeBody
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
+	prefs := body.Data.User.Preferences.BoundAgentIDsByTenant
+	require.Equal(t, []string{"agent-a", "stale-agent"}, prefs["7"])
 }
 
 // TestBoundAgentBindingSourceHasNoShellSwitch 覆盖 D41 源码面：

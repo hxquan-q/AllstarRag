@@ -113,6 +113,15 @@ func TestSQLiteSingleTenantPermissionSchema(t *testing.T) {
 		`INSERT INTO permission_user_grants (user_id, tenant_id, resource_type, resource_id)
 		 VALUES (?, ?, ?, ?)`, "u-1", singleTenantTestTenantA, "kb", "kb-1"),
 		"个人例外重复行必须被复合主键拒绝")
+	// 主键必须含 tenant_id：不同租户给同一用户授权同一资源不得互相吞掉（M3）。
+	require.NoError(t, execInsert(db,
+		`INSERT INTO permission_user_grants (user_id, tenant_id, resource_type, resource_id)
+		 VALUES (?, ?, ?, ?)`, "u-1", singleTenantTestTenantB, "kb", "kb-1"),
+		"跨租户同 (user_id, resource_type, resource_id) 不得冲突")
+	var grantCount int64
+	require.NoError(t, db.QueryRow(
+		`SELECT COUNT(*) FROM permission_user_grants`).Scan(&grantCount))
+	require.EqualValues(t, 2, grantCount, "两个租户的个人例外都必须真实落库")
 
 	// up SQL 不改既有表、不回填数据：只允许 CREATE 语句。
 	upSQL := readMigrationSQL(t, repoRoot, "sqlite", "000056_single_tenant_permissions.up.sql")

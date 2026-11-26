@@ -37,16 +37,66 @@ type adminFakeRepo struct {
 	kbs     map[string]map[string]struct{}
 	grants  map[string]map[string]struct{} // key: "<tenantID>/<userID>"
 	nextID  int
+
+	// 存在性校验（M4）的缺省行为：入参全部视为属于当前租户；
+	// 用例把 ID 放进 missing* 即可模拟「不存在或跨租户」。
+	// existenceQueries 记录实际查询过的 ID，用于断言内置 agent 不查库。
+	missingUsers     map[string]struct{}
+	missingAgents    map[string]struct{}
+	missingKBs       map[string]struct{}
+	existenceQueries []string
 }
 
 func newAdminFakeRepo() *adminFakeRepo {
 	return &adminFakeRepo{
-		groups:  map[string]*types.PermissionGroup{},
-		members: map[string]map[string]struct{}{},
-		agents:  map[string]map[string]struct{}{},
-		kbs:     map[string]map[string]struct{}{},
-		grants:  map[string]map[string]struct{}{},
+		groups:        map[string]*types.PermissionGroup{},
+		members:       map[string]map[string]struct{}{},
+		agents:        map[string]map[string]struct{}{},
+		kbs:           map[string]map[string]struct{}{},
+		grants:        map[string]map[string]struct{}{},
+		missingUsers:  map[string]struct{}{},
+		missingAgents: map[string]struct{}{},
+		missingKBs:    map[string]struct{}{},
 	}
+}
+
+// existingIDs 是 ListExisting* 的共享实现：返回 ids 中不在 missing 里的项。
+func (f *adminFakeRepo) existingIDs(ids []string, missing map[string]struct{}) []string {
+	out := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if _, absent := missing[id]; absent {
+			continue
+		}
+		out = append(out, id)
+	}
+	return out
+}
+
+func (f *adminFakeRepo) recordExistenceQuery(kind string, ids []string) {
+	sorted := append([]string{}, ids...)
+	sort.Strings(sorted)
+	f.existenceQueries = append(f.existenceQueries, kind+":"+strings.Join(sorted, ","))
+}
+
+func (f *adminFakeRepo) ListExistingUserIDs(
+	_ context.Context, _ uint64, ids []string,
+) ([]string, error) {
+	f.recordExistenceQuery("user", ids)
+	return f.existingIDs(ids, f.missingUsers), nil
+}
+
+func (f *adminFakeRepo) ListExistingAgentIDs(
+	_ context.Context, _ uint64, ids []string,
+) ([]string, error) {
+	f.recordExistenceQuery("agent", ids)
+	return f.existingIDs(ids, f.missingAgents), nil
+}
+
+func (f *adminFakeRepo) ListExistingKnowledgeBaseIDs(
+	_ context.Context, _ uint64, ids []string,
+) ([]string, error) {
+	f.recordExistenceQuery("kb", ids)
+	return f.existingIDs(ids, f.missingKBs), nil
 }
 
 func (f *adminFakeRepo) seedGroup(

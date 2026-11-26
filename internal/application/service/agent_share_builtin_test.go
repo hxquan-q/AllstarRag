@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/Tencent/WeKnora/internal/application/access"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 	"github.com/stretchr/testify/require"
@@ -114,7 +115,11 @@ func TestSharedAgentListsWithholdPromptsFromReceivers(t *testing.T) {
 		}},
 	}
 
-	items, err := svc.ListSharedAgentsInOrganization(context.Background(), "org", 7, types.TenantRoleAdmin)
+	ctx := types.WithCaller(context.Background(), types.Caller{
+		TenantID: 7, UserID: "u-receiver", Role: types.TenantRoleAdmin,
+	})
+	ctx = access.WithKBReadACL(ctx, allowAllServiceTestACL{})
+	items, err := svc.ListSharedAgentsInOrganization(ctx, "org", 7, types.TenantRoleAdmin)
 	require.NoError(t, err)
 	require.Len(t, items, 2)
 	for _, item := range items {

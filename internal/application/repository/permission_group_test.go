@@ -58,7 +58,7 @@ CREATE TABLE IF NOT EXISTS permission_user_grants (
     tenant_id     BIGINT NOT NULL,
     resource_type VARCHAR(16) NOT NULL,
     resource_id   TEXT NOT NULL,
-    PRIMARY KEY (user_id, resource_type, resource_id)
+    PRIMARY KEY (tenant_id, user_id, resource_type, resource_id)
 );
 `
 
