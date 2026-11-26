@@ -92,6 +92,11 @@ func TestSingleTenantValidateRejectsInvalidConfig(t *testing.T) {
 		{"platform tenant id zero", func(c *SingleTenantConfig) { c.PlatformTenantID = 0 }, true},
 		{"ids equal", func(c *SingleTenantConfig) { c.PlatformTenantID = c.DefaultTenantID }, true},
 		{"invalid role", func(c *SingleTenantConfig) { c.DefaultRole = "superuser" }, true},
+		{"admin role rejected", func(c *SingleTenantConfig) { c.DefaultRole = string(types.TenantRoleAdmin) }, true},
+		{"owner role rejected", func(c *SingleTenantConfig) { c.DefaultRole = string(types.TenantRoleOwner) }, true},
+		{"contributor role allowed", func(c *SingleTenantConfig) {
+			c.DefaultRole = string(types.TenantRoleContributor)
+		}, false},
 		{"empty role allowed", func(c *SingleTenantConfig) { c.DefaultRole = "" }, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

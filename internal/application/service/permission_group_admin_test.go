@@ -617,3 +617,47 @@ func TestPermissionGroupAdminUserGrantsOnlyAllow(t *testing.T) {
 	assert.Equal(t, "ResourceType", refType.Field(0).Name)
 	assert.Equal(t, "ResourceID", refType.Field(1).Name)
 }
+
+// detailFailingRepo 让 buildDetail 的第一步读成员失败，用于验证
+// 「审计先于 buildDetail」的修复：变更已落库时不能因为回读详情失败而丢审计。
+type detailFailingRepo struct {
+	*adminFakeRepo
+}
+
+func (detailFailingRepo) ListMemberIDs(
+	context.Context, uint64, string,
+) ([]string, error) {
+	return nil, errors.New("detail read failed")
+}
+
+// TestPermissionGroupAdminAuditsBeforeBuildDetailFailure 覆盖 REVIEW-FIX O1：
+// 建组落库后 buildDetail 失败，业务返回错误，但审计必须已经写入。
+func TestPermissionGroupAdminAuditsBeforeBuildDetailFailure(t *testing.T) {
+	repo := newAdminFakeRepo()
+	audit := &recordingAuditLog{}
+	svc := NewPermissionGroupAdminService(detailFailingRepo{repo}, audit)
+
+	_, err := svc.CreateGroup(adminTestContext("sysadmin-1"), adminTestTenantID,
+		CreatePermissionGroupInput{Name: "人力部", DepartmentKey: "dept-hr"})
+	require.Error(t, err, "detail 读取失败必须上抛")
+
+	require.Len(t, audit.entries, 1, "变更已落库，审计不能因 detail 失败而丢失")
+	assert.Equal(t, types.AuditActionPermissionGroupCreated, audit.entries[0].Action)
+	assert.Equal(t, adminTestTenantID, audit.entries[0].TenantID)
+}
+
+// TestPermissionGroupAdminUserGrantAuditTargetsUser 覆盖 REVIEW-FIX O3：
+// 个人例外审计必须带 TargetUserID，便于按被授权用户检索。
+func TestPermissionGroupAdminUserGrantAuditTargetsUser(t *testing.T) {
+	svc, _, audit := newAdminTestService(t)
+	_, err := svc.ReplaceUserGrants(adminTestContext("sysadmin-1"), adminTestTenantID, "user-42",
+		[]types.PermissionGrantRef{{ResourceType: types.PermissionResourceKB, ResourceID: "kb-1"}})
+	require.NoError(t, err)
+
+	require.Len(t, audit.entries, 1)
+	entry := audit.entries[0]
+	assert.Equal(t, types.AuditActionPermissionUserGrantsReplaced, entry.Action)
+	assert.Equal(t, "user-42", entry.TargetUserID)
+	assert.Equal(t, "user", entry.ScopeType)
+	assert.Equal(t, "user-42", entry.ScopeID)
+}

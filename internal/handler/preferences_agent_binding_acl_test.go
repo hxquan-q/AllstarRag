@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -103,6 +104,9 @@ func TestValidateBoundAgentIDsT04RejectsOutOfEffectiveSet(t *testing.T) {
 // TestValidateBoundAgentIDsT04AllowsEffectiveAndBuiltin 是防过拦守卫：
 // 有效集合内的 agent 与内置 agent 仍可绑定（内置恒可见）。
 func TestValidateBoundAgentIDsT04AllowsEffectiveAndBuiltin(t *testing.T) {
+	// 内置 agent 的唯一事实源：生产启动时 LoadConfig 会加载 YAML 注册表；
+	// 裸单测进程需显式加载，否则内置 ID 会被误判为不存在。
+	require.NoError(t, types.LoadBuiltinAgentsConfig(filepath.Join("..", "..", "config")))
 	h, _, _ := newBindingHandler(
 		map[uint64][]string{7: {"agent-a", types.BuiltinQuickAnswerID}},
 		nil, types.UserPreferences{})

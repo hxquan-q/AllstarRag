@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -20,6 +21,13 @@ import (
 //     连 admin/系统管理员与内置 agent 都不放行。
 //   - 内置 agent 的「恒可见」只在解析器可用且允许的 EffectiveAccess 上生效。
 //   - access 包不得依赖 service，也不得读取 single_tenant 开关。
+
+// loadBuiltinAgentsForTest 填充内置 agent 注册表。生产启动时由 LoadConfig
+// 完成；裸测试进程没有这一步，依赖「内置恒可见」的用例必须显式加载。
+func loadBuiltinAgentsForTest(t *testing.T) {
+	t.Helper()
+	require.NoError(t, types.LoadBuiltinAgentsConfig(filepath.Join("..", "..", "..", "config")))
+}
 
 // TestFilterReadableAgentsFailsClosedWithoutResolver 覆盖 AC-29/D41：
 // 未注入解析器时一律报错且返回空集，admin/owner/系统管理员也不例外。
@@ -56,6 +64,7 @@ func TestFilterReadableAgentsEmptyInputNeedsNoResolver(t *testing.T) {
 // 内置 agent 恒可见；自定义 agent 只保留有效集合内、且属于 caller 租户的项；
 // 保持输入顺序，跳过 nil。
 func TestFilterReadableAgentsKeepsBuiltinAndAuthorizedOnly(t *testing.T) {
+	loadBuiltinAgentsForTest(t)
 	acl := &stubKBReadACL{access: types.EffectiveAccess{
 		AgentIDs: map[string]struct{}{"custom-allowed": {}},
 	}}
@@ -158,6 +167,7 @@ func TestCheckAgentReadFailsClosedWithoutResolver(t *testing.T) {
 // TestCheckAgentReadBuiltinAlwaysVisible 覆盖 AC-11：
 // 解析器可用但显式集合为空时，内置 agent 仍可见。
 func TestCheckAgentReadBuiltinAlwaysVisible(t *testing.T) {
+	loadBuiltinAgentsForTest(t)
 	ctx := WithAgentReadACL(aclViewerContext("viewer-1"), denyAllTestACL{})
 
 	allowed, err := CheckAgentRead(ctx, types.BuiltinQuickAnswerID, aclTestTenant)
@@ -168,6 +178,7 @@ func TestCheckAgentReadBuiltinAlwaysVisible(t *testing.T) {
 // TestFilterReadableAgentIDsDropsHistoricUnauthorized 覆盖 AC-11 的读取侧：
 // 历史绑定里的非法/越权 id 被静默丢弃（不报错、不泄露），保留顺序并去重。
 func TestFilterReadableAgentIDsDropsHistoricUnauthorized(t *testing.T) {
+	loadBuiltinAgentsForTest(t)
 	acl := &stubKBReadACL{access: types.EffectiveAccess{
 		AgentIDs: map[string]struct{}{"allowed-a": {}, "allowed-c": {}},
 	}}

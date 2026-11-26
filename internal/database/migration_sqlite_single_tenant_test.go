@@ -50,6 +50,8 @@ func TestSQLiteSingleTenantPermissionSchema(t *testing.T) {
 	}
 	require.True(t, sqliteIndexExists(t, db, "uq_permission_groups_dept"))
 	require.True(t, sqliteIndexExists(t, db, "uq_permission_groups_all"))
+	// REVIEW-FIX L8：成员表 (tenant_id, user_id) 索引，支撑按租户+用户反查。
+	require.True(t, sqliteIndexExists(t, db, "idx_permission_group_members_tenant_user"))
 
 	// 个人例外只支持 allow：不得有 effect/deny 列。
 	for _, column := range []string{"effect", "deny", "denied"} {

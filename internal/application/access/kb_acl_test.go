@@ -332,3 +332,111 @@ func TestKBACLSourceHasNoShellSwitchOrAllowAllDefault(t *testing.T) {
 		require.NotContainsf(t, lowered, "allowall: true", "%s 不得有默认全放行（AC-29）", name)
 	}
 }
+
+// TestFilterReadableKBsKeepsSharedAgentCrossTenant 覆盖 REVIEW-FIX M1：
+// 跨租户共享 agent 的显式 grant 必须保留源租户 KB（selected/all 两种选择模式），
+// 没有 grant 的外租户 KB 仍剔除，同租户仍只按有效集合判定。
+func TestFilterReadableKBsKeepsSharedAgentCrossTenant(t *testing.T) {
+	const sourceTenant = uint64(8)
+
+	cases := []struct {
+		name   string
+		config types.CustomAgentConfig
+		want   []string
+	}{
+		{
+			name: "selected mode keeps only selected source KB",
+			config: types.CustomAgentConfig{
+				KBSelectionMode: "selected",
+				KnowledgeBases:  []string{"kb-shared"},
+			},
+			want: []string{"kb-same", "kb-shared"},
+		},
+		{
+			name: "all mode keeps every source tenant KB",
+			config: types.CustomAgentConfig{
+				KBSelectionMode: "all",
+			},
+			want: []string{"kb-same", "kb-shared", "kb-foreign-unselected"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			acl := &stubKBReadACL{access: types.EffectiveAccess{
+				KBIDs: map[string]struct{}{"kb-same": {}},
+			}}
+			agent := &types.CustomAgent{
+				ID:       "agent-b",
+				TenantID: sourceTenant,
+				Config:   tc.config,
+			}
+			ctx := WithSharedAgent(WithKBReadACL(aclViewerContext("viewer-1"), acl), agent)
+
+			kbs := []*types.KnowledgeBase{
+				{ID: "kb-same", TenantID: aclTestTenant},
+				{ID: "kb-shared", TenantID: sourceTenant},
+				{ID: "kb-foreign-unselected", TenantID: sourceTenant},
+				{ID: "kb-other-tenant", TenantID: aclTestTenant + 1},
+			}
+
+			visible, err := FilterReadableKBs(ctx, kbs)
+			require.NoError(t, err)
+
+			got := make([]string, 0, len(visible))
+			for _, kb := range visible {
+				got = append(got, kb.ID)
+			}
+			require.Equal(t, tc.want, got)
+		})
+	}
+}
+
+// TestFilterReadableKBsCrossTenantWithoutGrantDropped 是 M1 的反面守卫：
+// 只带同租户 ACL、没有任何共享 agent 时，外租户 KB 一律剔除。
+func TestFilterReadableKBsCrossTenantWithoutGrantDropped(t *testing.T) {
+	acl := &stubKBReadACL{access: types.EffectiveAccess{
+		KBIDs: map[string]struct{}{"kb-same": {}},
+	}}
+	ctx := WithKBReadACL(aclViewerContext("viewer-1"), acl)
+	kbs := []*types.KnowledgeBase{
+		{ID: "kb-same", TenantID: aclTestTenant},
+		{ID: "kb-foreign", TenantID: 8},
+	}
+
+	visible, err := FilterReadableKBs(ctx, kbs)
+	require.NoError(t, err)
+	require.Len(t, visible, 1)
+	require.Equal(t, "kb-same", visible[0].ID)
+}
+
+// flakyOnceACL 第一次解析失败，第二次成功，用于验证 holder 不缓存错误。
+type flakyOnceACL struct {
+	calls int
+}
+
+func (f *flakyOnceACL) EffectiveAccess(
+	context.Context, types.Caller,
+) (types.EffectiveAccess, error) {
+	f.calls++
+	if f.calls == 1 {
+		return types.EffectiveAccess{}, errors.New("transient permission store error")
+	}
+	return types.EffectiveAccess{KBIDs: map[string]struct{}{"kb-1": {}}}, nil
+}
+
+// TestKBACLHolderDoesNotCacheErrors 覆盖 REVIEW-FIX L4：
+// 解析失败不得落缓存；同一请求内重试必须重新解析并允许成功。
+func TestKBACLHolderDoesNotCacheErrors(t *testing.T) {
+	acl := &flakyOnceACL{}
+	ctx := WithKBReadACL(aclViewerContext("viewer-1"), acl)
+
+	allowed, err := CheckKBRead(ctx, "kb-1", aclTestTenant)
+	require.Error(t, err)
+	require.False(t, allowed)
+
+	allowed, err = CheckKBRead(ctx, "kb-1", aclTestTenant)
+	require.NoError(t, err)
+	require.True(t, allowed)
+	require.Equal(t, 2, acl.calls, "失败后必须重新解析，而不是命中旧错误")
+}

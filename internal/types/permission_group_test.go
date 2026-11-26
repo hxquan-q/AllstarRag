@@ -1,13 +1,20 @@
 package types
 
 import (
+	"path/filepath"
 	"reflect"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 )
 
 // T02 / AC-13 / §4.6 AC-32：零值 EffectiveAccess 必须 fail-closed。
 // 除内置 agent 恒可见外，不得放行任何 KB / 自定义 agent。
 func TestEffectiveAccessZeroValueFailsClosed(t *testing.T) {
+	// 内置 agent 的唯一事实源是启动时从 config/builtin_agents.yaml 填好的注册表；
+	// 裸单测进程不会经过 LoadConfig，这里显式加载（与 service 包既有用法一致）。
+	require.NoError(t, LoadBuiltinAgentsConfig(filepath.Join("..", "..", "config")))
+
 	var access EffectiveAccess
 
 	if access.AllowAll {

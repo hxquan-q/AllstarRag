@@ -198,7 +198,9 @@ func TestPermissionGroupRepository_MembersAndBindingsRoundTrip(t *testing.T) {
 }
 
 // TestPermissionGroupRepository_UserGrantAllowOnly 覆盖 T02 AC-5 / M4：
-// 个人例外只有 allow（无 effect/deny 列），重复写幂等，非法资源类型被拒绝。
+// 个人例外只有 allow（无 effect/deny 列），重复写幂等。资源类型校验属于服务层
+// 契约（见 service 包 TestPermissionGroupService_AddUserGrantOnlyAllows），
+// 仓储层只落库，不再重复拒绝。
 func TestPermissionGroupRepository_UserGrantAllowOnly(t *testing.T) {
 	repo, db := setupPermissionGroupRepoTest(t)
 	ctx := context.Background()
@@ -214,9 +216,6 @@ func TestPermissionGroupRepository_UserGrantAllowOnly(t *testing.T) {
 	agentIDs, err := repo.ListUserGrantIDs(ctx, 10024, "user-2", types.PermissionResourceAgent)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"agent-1"}, agentIDs)
-
-	err = repo.AddUserGrant(ctx, 10024, "user-1", "deny", "kb-2")
-	require.Error(t, err, "非法资源类型（如 deny）不得写入个人例外")
 
 	var grantCount int64
 	require.NoError(t, db.Model(&types.PermissionUserGrant{}).Count(&grantCount).Error)

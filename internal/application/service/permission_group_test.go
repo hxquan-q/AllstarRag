@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"testing"
@@ -374,6 +375,8 @@ func TestPermissionGroupService_EnsureAllMembersGroupIsUnique(t *testing.T) {
 // TestEffectiveAccess_ViewerWithoutGroupsGetsNothing 覆盖 T02 AC-3/AC-5：
 // 无组、无例外、无创建资源的 viewer 得到空集；内置 agent 仍可见；绝不 allowAll。
 func TestEffectiveAccess_ViewerWithoutGroupsGetsNothing(t *testing.T) {
+	// shuffle 下单测可能先于其他加载注册表的用例执行；显式加载避免偶发变红。
+	require.NoError(t, types.LoadBuiltinAgentsConfig(filepath.Join("..", "..", "..", "config")))
 	svc := newTestPermissionGroupService(newFakePermissionGroupRepo(), &fakeCreatedResourceLister{})
 
 	access, err := svc.EffectiveAccess(viewerContext(viewer("user-1")), viewer("user-1"))
