@@ -42,6 +42,8 @@ func TestPreviewKnowledgeFileForcesActiveContentDownload(t *testing.T) {
 	router.Use(middleware.ErrorHandler())
 	router.Use(func(c *gin.Context) {
 		c.Set(types.TenantIDContextKey.String(), uint64(42))
+		// 本用例验证预览强制下载头，不验证 KB 读 ACL；补请求解析器。
+		withSameTenantAllowACL(c)
 		c.Next()
 	})
 
