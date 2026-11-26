@@ -61,7 +61,9 @@ func (r *permissionGroupRepository) CreateDepartmentGroup(
 	}
 	if err := r.db.WithContext(ctx).Create(group).Error; err != nil {
 		// 并发插入撞唯一索引时，重查确认后返回业务错误而不是 500。
-		if existing, checkErr := r.findDepartmentGroup(ctx, tenantID, departmentKey); checkErr == nil && existing != nil {
+		if existing, checkErr := r.findDepartmentGroup(
+			ctx, tenantID, departmentKey,
+		); checkErr == nil && existing != nil {
 			return nil, ErrPermissionGroupAlreadyExists
 		}
 		return nil, fmt.Errorf("create department permission group: %w", err)
