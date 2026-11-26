@@ -299,11 +299,25 @@ func ensureGroupOwnedByTenant(tx *gorm.DB, tenantID uint64, groupID string) erro
 	return nil
 }
 
-// ListExistingUserIDs 返回 ids 中属于当前租户的用户 ID；一次 IN 查询。
+// ListExistingUserIDs 返回 ids 中当前租户的有效成员用户 ID；一次 IN 查询。
+// 以 tenant_members 的活动成员为准（users.tenant_id 只是用户主空间，
+// 不能代表用户是否属于当前租户）。
 func (r *permissionGroupRepository) ListExistingUserIDs(
 	ctx context.Context, tenantID uint64, ids []string,
 ) ([]string, error) {
-	return r.listExistingIDs(ctx, tenantID, &types.User{}, ids)
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	var existing []string
+	err := r.db.WithContext(ctx).
+		Model(&types.TenantMember{}).
+		Where("tenant_id = ? AND status = ? AND user_id IN ?",
+			tenantID, types.TenantMemberStatusActive, ids).
+		Pluck("user_id", &existing).Error
+	if err != nil {
+		return nil, fmt.Errorf("list existing tenant member ids: %w", err)
+	}
+	return existing, nil
 }
 
 // ListExistingAgentIDs 返回 ids 中属于当前租户的自定义 agent ID。
