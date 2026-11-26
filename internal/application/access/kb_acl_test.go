@@ -375,6 +375,7 @@ func TestFilterReadableKBsKeepsSharedAgentCrossTenant(t *testing.T) {
 
 			kbs := []*types.KnowledgeBase{
 				{ID: "kb-same", TenantID: aclTestTenant},
+				{ID: "kb-same-denied", TenantID: aclTestTenant},
 				{ID: "kb-shared", TenantID: sourceTenant},
 				{ID: "kb-foreign-unselected", TenantID: sourceTenant},
 				{ID: "kb-other-tenant", TenantID: aclTestTenant + 1},
