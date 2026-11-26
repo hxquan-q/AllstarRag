@@ -31,6 +31,10 @@ CREATE TABLE IF NOT EXISTS permission_group_members (
     PRIMARY KEY (group_id, user_id)
 );
 
+-- 有效集合按 (tenant_id, user_id) 反查用户所属组，补一条覆盖索引。
+CREATE INDEX IF NOT EXISTS idx_permission_group_members_tenant_user
+    ON permission_group_members (tenant_id, user_id);
+
 -- 组 ↔ agent / 知识库绑定。
 CREATE TABLE IF NOT EXISTS permission_group_agents (
     group_id  TEXT NOT NULL,

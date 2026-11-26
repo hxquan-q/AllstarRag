@@ -27,7 +27,7 @@ type PermissionGroup struct {
 	UpdatedAt     time.Time `gorm:"column:updated_at"`
 }
 
-// TableName returns the physical table name.
+// TableName 返回物理表名。
 func (PermissionGroup) TableName() string { return "permission_groups" }
 
 // PermissionGroupMember 是组的显式成员行；全员组不写这张表。
@@ -38,7 +38,7 @@ type PermissionGroupMember struct {
 	CreatedAt time.Time `gorm:"column:created_at"`
 }
 
-// TableName returns the physical table name.
+// TableName 返回物理表名。
 func (PermissionGroupMember) TableName() string { return "permission_group_members" }
 
 // PermissionGroupAgent 是组与自定义 agent 的绑定行。
@@ -48,7 +48,7 @@ type PermissionGroupAgent struct {
 	TenantID uint64 `gorm:"column:tenant_id;not null"`
 }
 
-// TableName returns the physical table name.
+// TableName 返回物理表名。
 func (PermissionGroupAgent) TableName() string { return "permission_group_agents" }
 
 // PermissionGroupKnowledgeBase 是组与知识库的绑定行。
@@ -58,7 +58,7 @@ type PermissionGroupKnowledgeBase struct {
 	TenantID uint64 `gorm:"column:tenant_id;not null"`
 }
 
-// TableName returns the physical table name.
+// TableName 返回物理表名。
 func (PermissionGroupKnowledgeBase) TableName() string { return "permission_group_knowledge_bases" }
 
 // PermissionGrantRef 是一次个人例外的资源引用，供管理端批量覆盖接口使用。
@@ -77,7 +77,7 @@ type PermissionUserGrant struct {
 	ResourceID   string `gorm:"column:resource_id;primaryKey"`
 }
 
-// TableName returns the physical table name.
+// TableName 返回物理表名。
 func (PermissionUserGrant) TableName() string { return "permission_user_grants" }
 
 // EffectiveAccess 是某主体在某租户内的有效资源集合。
@@ -97,10 +97,10 @@ func (e EffectiveAccess) AllowsKB(kbID string) bool {
 	return ok
 }
 
-// AllowsAgent 报告 agent 是否可见。内置 agent 恒可见（不写入 AgentIDs）；
-// AllowAll 时全部可见。
+// AllowsAgent 报告 agent 是否可见。内置 agent 恒可见（不写入 AgentIDs），
+// 判定统一走 IsBuiltinAgentID 这一处真源；AllowAll 时全部可见。
 func (e EffectiveAccess) AllowsAgent(agentID string) bool {
-	if isAlwaysVisibleAgent(agentID) {
+	if IsBuiltinAgentID(agentID) {
 		return true
 	}
 	if e.AllowAll {
@@ -108,26 +108,6 @@ func (e EffectiveAccess) AllowsAgent(agentID string) bool {
 	}
 	_, ok := e.AgentIDs[agentID]
 	return ok
-}
-
-// isAlwaysVisibleAgent 判断是否为内置 agent。BuiltinAgentRegistry 只在
-// 启动加载配置后才有内容，权限判定不能依赖它，因此用静态清单兜底，
-// 保证「内置 agent 恒可见」在未加载配置时也成立。
-func isAlwaysVisibleAgent(agentID string) bool {
-	if IsBuiltinAgentID(agentID) {
-		return true
-	}
-	for _, builtinID := range builtinAgentIDsOrdered {
-		if builtinID == agentID {
-			return true
-		}
-	}
-	switch agentID {
-	case BuiltinWikiFixerID, BuiltinSkillInstallerID, BuiltinWeKnoraAssistantID:
-		return true
-	default:
-		return false
-	}
 }
 
 // IsEmpty 报告是否为受限空集：未 AllowAll 且两个显式集合都为空。

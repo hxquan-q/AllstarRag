@@ -122,18 +122,15 @@ func (s *PermissionGroupAdminService) CreateGroup(
 	if err != nil {
 		return nil, mapRepositoryGroupError(err)
 	}
-	detail, err := s.buildDetail(ctx, tenantID, group)
-	if err != nil {
-		return nil, err
-	}
+	// 审计先于 buildDetail：变更已落库，不能因为后续读详情失败而丢失审计。
 	s.logAudit(ctx, tenantID, types.AuditActionPermissionGroupCreated, "permission_group",
-		group.ID, map[string]any{
+		group.ID, "", map[string]any{
 			"group_id":       group.ID,
 			"name":           group.Name,
 			"department_key": group.DepartmentKey,
 			"is_all_members": group.IsAllMembers,
 		})
-	return detail, nil
+	return s.buildDetail(ctx, tenantID, group)
 }
 
 // RenameGroup 只改组名；department_key 与 is_all_members 不可变。
@@ -152,22 +149,19 @@ func (s *PermissionGroupAdminService) RenameGroup(
 	if err := s.repo.RenameGroup(ctx, tenantID, group.ID, cleanName); err != nil {
 		return nil, mapRepositoryGroupError(err)
 	}
+	// 审计先于重新读取/详情：变更已落库，不能因为后续读失败而丢失审计。
+	s.logAudit(ctx, tenantID, types.AuditActionPermissionGroupRenamed, "permission_group",
+		group.ID, "", map[string]any{
+			"group_id": group.ID,
+			"old_name": oldName,
+			"new_name": cleanName,
+		})
 	// 重新读取以取到数据库刷新后的 updated_at。
 	group, err = s.getOwnedGroup(ctx, tenantID, group.ID)
 	if err != nil {
 		return nil, err
 	}
-	detail, err := s.buildDetail(ctx, tenantID, group)
-	if err != nil {
-		return nil, err
-	}
-	s.logAudit(ctx, tenantID, types.AuditActionPermissionGroupRenamed, "permission_group",
-		group.ID, map[string]any{
-			"group_id": group.ID,
-			"old_name": oldName,
-			"new_name": cleanName,
-		})
-	return detail, nil
+	return s.buildDetail(ctx, tenantID, group)
 }
 
 // DeleteGroup 删除部门组。全员组不允许删除，避免租户失去兜底成员集合。
@@ -185,7 +179,7 @@ func (s *PermissionGroupAdminService) DeleteGroup(
 		return mapRepositoryGroupError(err)
 	}
 	s.logAudit(ctx, tenantID, types.AuditActionPermissionGroupDeleted, "permission_group",
-		group.ID, map[string]any{
+		group.ID, "", map[string]any{
 			"group_id":       group.ID,
 			"name":           group.Name,
 			"department_key": group.DepartmentKey,
@@ -216,19 +210,15 @@ func (s *PermissionGroupAdminService) ReplaceMembers(
 	if err := s.repo.ReplaceMembers(ctx, tenantID, group.ID, cleanIDs); err != nil {
 		return nil, mapRepositoryGroupError(err)
 	}
-	detail, err := s.buildDetail(ctx, tenantID, group)
-	if err != nil {
-		return nil, err
-	}
 	added, removed := diffIDList(oldIDs, cleanIDs)
 	s.logAudit(ctx, tenantID, types.AuditActionPermissionGroupMembersReplaced, "permission_group",
-		group.ID, map[string]any{
+		group.ID, "", map[string]any{
 			"group_id": group.ID,
 			"added":    added,
 			"removed":  removed,
 			"total":    len(cleanIDs),
 		})
-	return detail, nil
+	return s.buildDetail(ctx, tenantID, group)
 }
 
 // ReplaceAgents 幂等覆盖组绑定的 agent，返回生效后的组详情。
@@ -250,19 +240,15 @@ func (s *PermissionGroupAdminService) ReplaceAgents(
 	if err := s.repo.ReplaceAgents(ctx, tenantID, group.ID, cleanIDs); err != nil {
 		return nil, mapRepositoryGroupError(err)
 	}
-	detail, err := s.buildDetail(ctx, tenantID, group)
-	if err != nil {
-		return nil, err
-	}
 	added, removed := diffIDList(oldIDs, cleanIDs)
 	s.logAudit(ctx, tenantID, types.AuditActionPermissionGroupAgentsReplaced, "permission_group",
-		group.ID, map[string]any{
+		group.ID, "", map[string]any{
 			"group_id": group.ID,
 			"added":    added,
 			"removed":  removed,
 			"total":    len(cleanIDs),
 		})
-	return detail, nil
+	return s.buildDetail(ctx, tenantID, group)
 }
 
 // ReplaceKnowledgeBases 幂等覆盖组绑定的知识库，返回生效后的组详情。
@@ -284,19 +270,15 @@ func (s *PermissionGroupAdminService) ReplaceKnowledgeBases(
 	if err := s.repo.ReplaceKnowledgeBases(ctx, tenantID, group.ID, cleanIDs); err != nil {
 		return nil, mapRepositoryGroupError(err)
 	}
-	detail, err := s.buildDetail(ctx, tenantID, group)
-	if err != nil {
-		return nil, err
-	}
 	added, removed := diffIDList(oldIDs, cleanIDs)
 	s.logAudit(ctx, tenantID, types.AuditActionPermissionGroupKBsReplaced, "permission_group",
-		group.ID, map[string]any{
+		group.ID, "", map[string]any{
 			"group_id": group.ID,
 			"added":    added,
 			"removed":  removed,
 			"total":    len(cleanIDs),
 		})
-	return detail, nil
+	return s.buildDetail(ctx, tenantID, group)
 }
 
 // GetUserGrants 返回某用户在当前租户的个人例外（只有 allow）。
@@ -331,7 +313,7 @@ func (s *PermissionGroupAdminService) ReplaceUserGrants(
 	}
 	added, removed := diffGrantList(oldGrants, cleanGrants)
 	s.logAudit(ctx, tenantID, types.AuditActionPermissionUserGrantsReplaced, "user",
-		cleanUserID, map[string]any{
+		cleanUserID, cleanUserID, map[string]any{
 			"user_id": cleanUserID,
 			"added":   added,
 			"removed": removed,
@@ -404,11 +386,12 @@ func (s *PermissionGroupAdminService) buildDetail(
 }
 
 // logAudit 写权限组变更审计。审计失败不影响业务结果（与现有审计调用一致）。
+// targetUserID 只在个人例外（scopeType=user）时填写，便于按被授权用户检索。
 func (s *PermissionGroupAdminService) logAudit(
 	ctx context.Context,
 	tenantID uint64,
 	action types.AuditAction,
-	scopeType, scopeID string,
+	scopeType, scopeID, targetUserID string,
 	details map[string]any,
 ) {
 	if s.audit == nil {
@@ -420,15 +403,16 @@ func (s *PermissionGroupAdminService) logAudit(
 	}
 	actorID, _ := types.UserIDFromContext(ctx)
 	_ = s.audit.Log(ctx, &types.AuditLog{
-		TenantID:    tenantID,
-		ActorUserID: actorID,
-		ActorRole:   "system_admin",
-		Action:      action,
-		ScopeType:   scopeType,
-		ScopeID:     scopeID,
-		TargetType:  scopeType,
-		TargetID:    scopeID,
-		Outcome:     types.AuditOutcomeSuccess,
-		Details:     types.JSON(payload),
+		TenantID:     tenantID,
+		ActorUserID:  actorID,
+		ActorRole:    "system_admin",
+		Action:       action,
+		ScopeType:    scopeType,
+		ScopeID:      scopeID,
+		TargetType:   scopeType,
+		TargetID:     scopeID,
+		TargetUserID: targetUserID,
+		Outcome:      types.AuditOutcomeSuccess,
+		Details:      types.JSON(payload),
 	})
 }

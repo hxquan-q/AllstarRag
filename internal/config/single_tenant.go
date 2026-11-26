@@ -46,7 +46,8 @@ func (c *SingleTenantConfig) IsEnabled() bool {
 //
 // 整段缺失（nil）视为合法：LoadConfig 已在 applySingleTenantDefaults 里填入
 // 代码默认值；直接构造 Config 的调用方不经过校验也不应被阻断。出现该段时
-// 要求租户 ID 均 > 0 且互不相同；default_role 非空时必须是合法 TenantRole。
+// 要求租户 ID 均 > 0 且互不相同；default_role 非空时只允许自助注册的
+// viewer / contributor，拒绝 admin / owner（D18）。
 func (c *SingleTenantConfig) Validate() error {
 	if c == nil {
 		return nil
@@ -62,8 +63,10 @@ func (c *SingleTenantConfig) Validate() error {
 	if c.DefaultTenantID != 0 && c.DefaultTenantID == c.PlatformTenantID {
 		errs = append(errs, "single_tenant.default_tenant_id 与 platform_tenant_id 不能相同")
 	}
-	if role := strings.TrimSpace(c.DefaultRole); role != "" && !types.TenantRole(role).IsValid() {
-		errs = append(errs, fmt.Sprintf("single_tenant.default_role 非法: %q", role))
+	if role := strings.TrimSpace(c.DefaultRole); role != "" &&
+		role != string(types.TenantRoleViewer) && role != string(types.TenantRoleContributor) {
+		errs = append(errs, fmt.Sprintf(
+			"single_tenant.default_role 只允许 viewer 或 contributor: %q", role))
 	}
 
 	if len(errs) > 0 {
@@ -77,9 +80,7 @@ func (c *SingleTenantConfig) Validate() error {
 // 整段缺失时创建完整默认段（enabled=true、10024、10000、viewer）；
 // 段存在时只补 default_role，不补租户 ID——显式写 0 仍要由 Validate 拦下。
 func applySingleTenantDefaults(cfg *Config) {
-	if cfg == nil {
-		return
-	}
+	// 唯一的调用方 LoadConfig 传的是 &cfg，入口已保证非 nil。
 	if cfg.SingleTenant == nil {
 		enabled := true
 		cfg.SingleTenant = &SingleTenantConfig{

@@ -29,7 +29,13 @@ type kbACLHolder struct {
 	resolved bool
 	caller   types.Caller
 	access   types.EffectiveAccess
-	err      error
+}
+
+// kbACLHolderFromContext 取请求携带的共享 holder。同一 context key 只在
+// 这里做一次类型断言；缺失即视为未注入，所有调用方必须 fail-closed。
+func kbACLHolderFromContext(ctx context.Context) (*kbACLHolder, bool) {
+	holder, ok := ctx.Value(types.KBReadACLContextKey).(*kbACLHolder)
+	return holder, ok
 }
 
 // WithKBReadACL 把解析器挂到请求 context。传入 nil 视为未注入，
@@ -43,26 +49,30 @@ func WithKBReadACL(ctx context.Context, acl KBReadACL) context.Context {
 
 // KBReadACLFromContext 返回请求携带的解析器；未注入时 ok=false。
 func KBReadACLFromContext(ctx context.Context) (KBReadACL, bool) {
-	holder, ok := ctx.Value(types.KBReadACLContextKey).(*kbACLHolder)
-	if !ok || holder == nil || holder.acl == nil {
+	holder, ok := kbACLHolderFromContext(ctx)
+	if !ok {
 		return nil, false
 	}
 	return holder.acl, true
 }
 
-// effectiveAccess 返回并缓存 caller 的有效集合。解析器报错同样被缓存，
-// 避免同一请求内反复打到故障依赖上。
+// effectiveAccess 返回并记忆化 caller 的有效集合。只缓存成功结果：
+// 解析失败可能来自请求取消等瞬时故障，同请求重试（例如 detach 后的
+// 后台任务）不应命中旧错误。
 func (h *kbACLHolder) effectiveAccess(
 	ctx context.Context, caller types.Caller,
 ) (types.EffectiveAccess, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.resolved && h.caller == caller {
-		return h.access, h.err
+		return h.access, nil
 	}
 	effective, err := h.acl.EffectiveAccess(ctx, caller)
-	h.resolved, h.caller, h.access, h.err = true, caller, effective, err
-	return effective, err
+	if err != nil {
+		return types.EffectiveAccess{}, err
+	}
+	h.resolved, h.caller, h.access = true, caller, effective
+	return effective, nil
 }
 
 // CheckKBRead 判定 caller 能否读取同租户的某个知识库。
@@ -78,8 +88,8 @@ func checkKBRead(
 	if kbID == "" || ownerTenantID == 0 || caller.TenantID != ownerTenantID {
 		return false, nil
 	}
-	holder, ok := ctx.Value(types.KBReadACLContextKey).(*kbACLHolder)
-	if !ok || holder == nil || holder.acl == nil {
+	holder, ok := kbACLHolderFromContext(ctx)
+	if !ok {
 		return false, ErrKBACLUnavailable
 	}
 	effective, err := holder.effectiveAccess(ctx, caller)
@@ -89,8 +99,9 @@ func checkKBRead(
 	return effective.AllowsKB(kbID), nil
 }
 
-// FilterReadableKBs 只保留 caller 同租户且在有效集合内的知识库，
-// 保持输入顺序。空输入不要求解析器；解析器缺失或报错一律拒绝。
+// FilterReadableKBs 只保留 caller 可读的知识库，保持输入顺序。同租户行按
+// 有效集合判定；跨租户行只认已有显式授权（共享 agent / 精确 KB grant），
+// 不读取源租户的组织成员关系。空输入不要求解析器；解析器缺失或报错一律拒绝。
 func FilterReadableKBs(
 	ctx context.Context, kbs []*types.KnowledgeBase,
 ) ([]*types.KnowledgeBase, error) {
@@ -98,8 +109,8 @@ func FilterReadableKBs(
 		return kbs, nil
 	}
 	caller := types.CallerFromContext(ctx)
-	holder, ok := ctx.Value(types.KBReadACLContextKey).(*kbACLHolder)
-	if !ok || holder == nil || holder.acl == nil {
+	holder, ok := kbACLHolderFromContext(ctx)
+	if !ok {
 		return nil, ErrKBACLUnavailable
 	}
 	effective, err := holder.effectiveAccess(ctx, caller)
@@ -108,7 +119,13 @@ func FilterReadableKBs(
 	}
 	visible := make([]*types.KnowledgeBase, 0, len(kbs))
 	for _, kb := range kbs {
-		if kb == nil || kb.TenantID != caller.TenantID {
+		if kb == nil {
+			continue
+		}
+		if kb.TenantID != caller.TenantID {
+			if HasKBGrant(ctx, kb.ID, kb.TenantID, types.OrgRoleViewer) {
+				visible = append(visible, kb)
+			}
 			continue
 		}
 		if effective.AllowsKB(kb.ID) {

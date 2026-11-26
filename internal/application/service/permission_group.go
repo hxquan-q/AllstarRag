@@ -107,9 +107,7 @@ func (s *PermissionGroupService) machineAccess(
 	}
 	groupIDs := make([]string, 0, len(allGroups))
 	for _, group := range allGroups {
-		if group != nil {
-			groupIDs = append(groupIDs, group.ID)
-		}
+		groupIDs = append(groupIDs, group.ID)
 	}
 	return s.accessFromGroups(ctx, caller.TenantID, groupIDs)
 }
@@ -152,9 +150,6 @@ func (s *PermissionGroupService) viewerGroupIDs(
 	ids := make([]string, 0, len(memberGroups)+len(allGroups))
 	for _, groups := range [][]*types.PermissionGroup{memberGroups, allGroups} {
 		for _, group := range groups {
-			if group == nil {
-				continue
-			}
 			if _, ok := seen[group.ID]; ok {
 				continue
 			}
@@ -231,9 +226,6 @@ func newEffectiveAccess(kbIDs, agentIDs []string) types.EffectiveAccess {
 
 func addToSet(set map[string]struct{}, ids []string) {
 	for _, id := range ids {
-		if strings.TrimSpace(id) == "" {
-			continue
-		}
 		set[id] = struct{}{}
 	}
 }

@@ -251,13 +251,11 @@ func (r *permissionGroupRepository) UnbindAgent(
 	return nil
 }
 
-// AddUserGrant 写入个人例外（仅 allow）。非法资源类型直接拒绝。
+// AddUserGrant 写入个人例外（仅 allow）。资源类型由服务层校验并映射为
+// 对外错误契约，仓储层只负责落库。
 func (r *permissionGroupRepository) AddUserGrant(
 	ctx context.Context, tenantID uint64, userID, resourceType, resourceID string,
 ) error {
-	if !types.IsValidPermissionResourceType(resourceType) {
-		return fmt.Errorf("invalid permission resource type %q", resourceType)
-	}
 	grant := &types.PermissionUserGrant{
 		UserID:       userID,
 		TenantID:     tenantID,

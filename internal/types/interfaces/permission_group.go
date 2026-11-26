@@ -6,8 +6,9 @@ import (
 	"github.com/Tencent/WeKnora/internal/types"
 )
 
-// PermissionGroupRepository persists permission groups, explicit members,
-// resource bindings and per-user allow grants. Every lookup is tenant scoped.
+// PermissionGroupRepository 持久化权限组、显式成员、资源绑定与个人例外。
+// 除 GetGroupByID 外，所有查询都带租户过滤；GetGroupByID 只按主键查，
+// 调用方必须自行校验组的 tenant_id，禁止直接跨租户使用。
 type PermissionGroupRepository interface {
 	EnsureDepartmentGroup(ctx context.Context, tenantID uint64, departmentKey, name string) (
 		*types.PermissionGroup, error)
@@ -67,8 +68,8 @@ type PermissionGroupAdminRepository interface {
 	) error
 }
 
-// PermissionCreatedResourceLister lists resources created by one user.
-// 创建者可见（D13）的窄接口；由 T03/T04 接线时的实现提供。
+// PermissionCreatedResourceLister 按创建者列出资源（D13 创建者可见的窄接口）；
+// 由 T03/T04 接线时的实现提供。
 type PermissionCreatedResourceLister interface {
 	ListKnowledgeBaseIDsByCreator(ctx context.Context, tenantID uint64, creatorID string) ([]string, error)
 	ListAgentIDsByCreator(ctx context.Context, tenantID uint64, creatorID string) ([]string, error)

@@ -11,11 +11,9 @@ import (
 // acl 为 nil 时不注入，读路径会 fail-closed，绝不默认放行。
 func KBReadACL(acl access.KBReadACL) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if acl != nil {
-			c.Request = c.Request.WithContext(
-				access.WithKBReadACL(c.Request.Context(), acl),
-			)
-		}
+		c.Request = c.Request.WithContext(
+			access.WithKBReadACL(c.Request.Context(), acl),
+		)
 		c.Next()
 	}
 }

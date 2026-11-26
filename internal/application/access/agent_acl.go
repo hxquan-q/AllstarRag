@@ -26,15 +26,6 @@ func AgentReadACLFromContext(ctx context.Context) (AgentReadACL, bool) {
 	return KBReadACLFromContext(ctx)
 }
 
-// agentReadHolder 取请求 context 上的共享 holder；缺失即视为未注入。
-func agentReadHolder(ctx context.Context) (*kbACLHolder, bool) {
-	holder, ok := ctx.Value(types.KBReadACLContextKey).(*kbACLHolder)
-	if !ok || holder == nil || holder.acl == nil {
-		return nil, false
-	}
-	return holder, true
-}
-
 // CheckAgentRead 判定 caller 能否读取同租户的某个 agent。
 // 跨租户、空 id、零租户直接拒绝且不触发解析器（不泄露存在性）；
 // 解析器缺失或报错一律 fail-closed，连 admin/系统管理员与内置 agent 也不放行。
@@ -43,7 +34,7 @@ func CheckAgentRead(ctx context.Context, agentID string, ownerTenantID uint64) (
 	if agentID == "" || ownerTenantID == 0 || caller.TenantID != ownerTenantID {
 		return false, nil
 	}
-	holder, ok := agentReadHolder(ctx)
+	holder, ok := kbACLHolderFromContext(ctx)
 	if !ok {
 		return false, ErrAgentACLUnavailable
 	}
@@ -64,7 +55,7 @@ func FilterReadableAgents(
 		return agents, nil
 	}
 	caller := types.CallerFromContext(ctx)
-	holder, ok := agentReadHolder(ctx)
+	holder, ok := kbACLHolderFromContext(ctx)
 	if !ok {
 		return nil, ErrAgentACLUnavailable
 	}
@@ -91,7 +82,7 @@ func FilterReadableAgentIDs(ctx context.Context, ids []string) ([]string, error)
 	if len(ids) == 0 {
 		return ids, nil
 	}
-	holder, ok := agentReadHolder(ctx)
+	holder, ok := kbACLHolderFromContext(ctx)
 	if !ok {
 		return nil, ErrAgentACLUnavailable
 	}

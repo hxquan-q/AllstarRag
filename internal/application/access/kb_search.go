@@ -56,8 +56,8 @@ func AuthorizeKBAccess(
 				"caller_tenant_id": requestTenantID,
 				"kb_tenant_id":     kb.TenantID,
 				"kb_id":            kb.ID,
-				"reason":           "tenant lacks viewer permission for foreign-tenant KB",
-			}, "search scope rejected: unauthorized foreign-tenant KB")
+				"reason":           "caller lacks read permission for KB",
+			}, "search scope rejected: KB not readable")
 			return apperrors.NewNotFoundError("knowledge base not found")
 		}
 	}
