@@ -47,10 +47,15 @@ var versionedSQLiteTables = []string{
 	"notifications",
 	"session_sandbox_assignments",
 	"sandbox_user_machines",
-	// 000055：云之家员工目录与同步运行记录。新增表随迁移落地，
-	// 版本断言同步推进到 55。
+	// 000055：云之家员工目录与同步运行记录。
 	"yunzhijia_employees",
 	"yunzhijia_sync_runs",
+	// 000056：单租户权限组 5 张新表。版本断言同步推进到 56。
+	"permission_groups",
+	"permission_group_members",
+	"permission_group_agents",
+	"permission_group_knowledge_bases",
+	"permission_user_grants",
 }
 
 // versionedSQLiteColumns maps each existing table to the columns that the
@@ -94,8 +99,8 @@ var versionedSQLiteColumns = map[string][]string{
 	}, // 000028
 }
 
-// 000055_yunzhijia_employees 之后 SQLite 最新版本为 55。
-const expectedSQLiteMigrationVersion = 55
+// 000056_single_tenant_permissions 之后 SQLite 最新版本为 56。
+const expectedSQLiteMigrationVersion = 56
 
 func TestSQLiteMigrationsCreateVersionedSchema(t *testing.T) {
 	repoRoot := sqliteRepoRoot(t)
