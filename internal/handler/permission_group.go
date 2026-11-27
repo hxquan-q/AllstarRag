@@ -404,7 +404,8 @@ func (h *PermissionGroupHandler) ReplaceUserGrants(c *gin.Context) {
 		respondPermissionGroupError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"user_id": strings.TrimSpace(req.UserID), "grants": grants})
+	// 回显原样请求值：空白/超长与落库时使用的归一化 ID 都由 service 负责。
+	c.JSON(http.StatusOK, gin.H{"user_id": req.UserID, "grants": grants})
 }
 
 // permissionGroupTenantID 取当前租户 ID；系统管理员操作必须落在明确租户内。
