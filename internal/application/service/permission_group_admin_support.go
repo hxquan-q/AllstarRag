@@ -142,6 +142,25 @@ func diffGrantList(
 	return added, removed
 }
 
+// addedGrantRefs 返回新集合中相对旧集合新增的例外项（保持新集合顺序）。
+// 只用于存在性校验：移除或保留历史残留项都不需要再查资源。
+func addedGrantRefs(
+	oldGrants, newGrants []types.PermissionGrantRef,
+) []types.PermissionGrantRef {
+	oldSet := make(map[string]struct{}, len(oldGrants))
+	for _, grant := range oldGrants {
+		oldSet[grantKey(grant.ResourceType, grant.ResourceID)] = struct{}{}
+	}
+	added := make([]types.PermissionGrantRef, 0, len(newGrants))
+	for _, grant := range newGrants {
+		if _, ok := oldSet[grantKey(grant.ResourceType, grant.ResourceID)]; ok {
+			continue
+		}
+		added = append(added, grant)
+	}
+	return added
+}
+
 // ensureUsersExist 校验用户 ID 都属于当前租户；一次 IN 查询。
 // 不存在或跨租户的 ID 按请求不合法返回 400，避免响应声称已授权却不生效。
 func (s *PermissionGroupAdminService) ensureUsersExist(

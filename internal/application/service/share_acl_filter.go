@@ -22,12 +22,16 @@ func filterMineOrganizationAgents(
 			mine = append(mine, item.Agent)
 		}
 	}
-	allowed, err := readableAgentSet(ctx, mine)
+	if len(mine) == 0 {
+		return items, nil
+	}
+	visible, err := access.FilterReadableAgents(ctx, mine)
 	if err != nil {
 		return nil, err
 	}
-	if allowed == nil {
-		return items, nil
+	allowed := make(map[string]struct{}, len(visible))
+	for _, agent := range visible {
+		allowed[agent.ID] = struct{}{}
 	}
 	filtered := make([]*types.OrganizationSharedAgentItem, 0, len(items))
 	for _, item := range items {
@@ -72,23 +76,4 @@ func filterMineOrganizationKnowledgeBases(
 		filtered = append(filtered, item)
 	}
 	return filtered, nil
-}
-
-// readableAgentSet 返回可读 agent ID 集合；输入为空时返回 nil，
-// 表示调用方无需过滤。
-func readableAgentSet(
-	ctx context.Context, agents []*types.CustomAgent,
-) (map[string]struct{}, error) {
-	if len(agents) == 0 {
-		return nil, nil
-	}
-	visible, err := access.FilterReadableAgents(ctx, agents)
-	if err != nil {
-		return nil, err
-	}
-	allowed := make(map[string]struct{}, len(visible))
-	for _, agent := range visible {
-		allowed[agent.ID] = struct{}{}
-	}
-	return allowed, nil
 }

@@ -137,7 +137,9 @@ func (h *AuthHandler) validateBoundAgentIDs(
 // filterActiveTenantBoundAgents 只过滤当前活动工作区的历史 agent 绑定，
 // 其他工作区的键原样保留。非法历史值静默丢弃；解析器缺失或报错时当前
 // 工作区整体不回显（fail-closed），但不阻断 /auth/me 打开。
-func filterActiveTenantBoundAgents(
+// 四个用户序列化出口（Login、/auth/validate、SwitchTenant、/auth/me）
+// 统一走这里，避免只在 /auth/me 过滤（F4）。
+func (h *AuthHandler) filterActiveTenantBoundAgents(
 	ctx context.Context, prefs types.UserPreferences, tenantID uint64,
 ) types.UserPreferences {
 	if tenantID == 0 || len(prefs.BoundAgentIDsByTenant) == 0 {
@@ -148,12 +150,7 @@ func filterActiveTenantBoundAgents(
 	if !ok {
 		return prefs
 	}
-	filtered, err := access.FilterReadableAgentIDs(ctx, ids)
-	if err != nil {
-		logger.Warnf(ctx,
-			"Failed to filter bound agents for workspace %d: %v", tenantID, err)
-		filtered = nil
-	}
+	filtered := h.sanitizeBoundAgentIDs(ctx, tenantID, ids)
 	cloned := make(map[string][]string, len(prefs.BoundAgentIDsByTenant))
 	for k, v := range prefs.BoundAgentIDsByTenant {
 		cloned[k] = v
@@ -161,4 +158,97 @@ func filterActiveTenantBoundAgents(
 	cloned[key] = filtered
 	prefs.BoundAgentIDsByTenant = cloned
 	return prefs
+}
+
+// sanitizeBoundAgentIDs 剔除当前活动工作区里的非法历史绑定（F4/F11）：
+// 内部 3 个 agent、已停用、已删除/不存在、ACL 未授权。产线内建 agent
+// （quick-answer / smart-reasoning 等已注册项）保留。ACL 解析器缺失或
+// 报错时整批丢弃（fail-closed）。已停用与删除检查只针对非内建项：
+// 内建 agent 不落库，无法也不应做存在性查询。
+func (h *AuthHandler) sanitizeBoundAgentIDs(
+	ctx context.Context, tenantID uint64, ids []string,
+) []string {
+	candidates := make([]string, 0, len(ids))
+	seen := make(map[string]struct{}, len(ids))
+	for _, id := range ids {
+		if id == "" {
+			continue
+		}
+		if _, internal := internalAgentIDs[id]; internal {
+			continue
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		candidates = append(candidates, id)
+	}
+	if len(candidates) == 0 {
+		return nil
+	}
+	allowed, err := access.FilterReadableAgentIDs(ctx, candidates)
+	if err != nil {
+		logger.Warnf(ctx,
+			"Failed to filter bound agents for workspace %d: %v", tenantID, err)
+		return nil
+	}
+
+	disabledIDs := make(map[string]struct{})
+	if h.disabledAgentRepo != nil {
+		disabled, err := h.disabledAgentRepo.ListDisabledOwnAgentIDs(ctx, tenantID)
+		if err != nil {
+			logger.Warnf(ctx,
+				"Failed to list disabled agent IDs for workspace %d: %v", tenantID, err)
+			return nil
+		}
+		for _, id := range disabled {
+			disabledIDs[id] = struct{}{}
+		}
+	}
+
+	kept := make([]string, 0, len(allowed))
+	for _, id := range allowed {
+		if types.IsBuiltinAgentID(id) {
+			kept = append(kept, id)
+			continue
+		}
+		if _, disabled := disabledIDs[id]; disabled {
+			continue
+		}
+		if h.customAgentService == nil {
+			continue
+		}
+		if _, err := h.customAgentService.GetAgentByID(ctx, id); err != nil {
+			// 已删除或不存在：静默剔除，不阻断页面打开。
+			continue
+		}
+		kept = append(kept, id)
+	}
+	return kept
+}
+
+// boundAgentFilterContext 为未认证出口（Login / ValidateToken / SwitchTenant）
+// 补上活动租户上下文与 Caller，供统一过滤函数使用解析器与工作区查询。
+// 已有同租户 Caller 时沿用其角色；否则按成员关系取角色，取不到按 viewer
+// 兜底，避免把绑定整体清空（F4）。
+func (h *AuthHandler) boundAgentFilterContext(
+	ctx context.Context, user *types.User, tenantID uint64,
+	memberships []types.Membership,
+) context.Context {
+	if user == nil || tenantID == 0 {
+		return ctx
+	}
+	caller := types.CallerFromContext(ctx)
+	if caller.TenantID != tenantID || !caller.Role.IsValid() {
+		role := types.TenantRole("")
+		for _, membership := range memberships {
+			if membership.TenantID == tenantID {
+				role = membership.Role
+				break
+			}
+		}
+		caller = types.Caller{TenantID: tenantID, UserID: user.ID, Role: role}
+	}
+	scoped := context.WithValue(ctx, types.TenantIDContextKey, tenantID)
+	return types.WithCaller(scoped, caller)
 }

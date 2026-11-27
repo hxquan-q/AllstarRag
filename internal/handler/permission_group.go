@@ -46,11 +46,10 @@ type renamePermissionGroupRequest struct {
 }
 
 // 以下是批量覆盖请求体。集合字段用指针区分「键缺失」和「显式空数组」：
-// 缺失或 null 返回 400，显式 [] 才表示清空，避免把详情对象原样回传时
-// 因字段名不同（请求 user_ids / kb_ids，响应 member_ids / knowledge_base_ids）
-// 误清空整组成员或绑定。
+// 缺失或 null 返回 400，显式 [] 才表示清空。请求字段与响应字段同名
+// （member_ids / agent_ids / knowledge_base_ids），前端可直接回传详情对象。
 type replaceMembersRequest struct {
-	UserIDs *[]string `json:"user_ids"`
+	MemberIDs *[]string `json:"member_ids"`
 }
 
 type replaceAgentsRequest struct {
@@ -58,7 +57,7 @@ type replaceAgentsRequest struct {
 }
 
 type replaceKnowledgeBasesRequest struct {
-	KBIDs *[]string `json:"kb_ids"`
+	KnowledgeBaseIDs *[]string `json:"knowledge_base_ids"`
 }
 
 type replaceUserGrantsRequest struct {
@@ -143,8 +142,7 @@ func (h *PermissionGroupHandler) CreateGroup(c *gin.Context) {
 		return
 	}
 	var req createPermissionGroupRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "请求体格式错误"})
+	if !decodeStrictJSON(c, &req) {
 		return
 	}
 	detail, err := h.svc.CreateGroup(c.Request.Context(), tenantID, service.CreatePermissionGroupInput{
@@ -182,8 +180,7 @@ func (h *PermissionGroupHandler) RenameGroup(c *gin.Context) {
 		return
 	}
 	var req renamePermissionGroupRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "请求体格式错误"})
+	if !decodeStrictJSON(c, &req) {
 		return
 	}
 	if req.DepartmentKey != nil || req.IsAllMembers != nil {
@@ -227,7 +224,7 @@ func (h *PermissionGroupHandler) DeleteGroup(c *gin.Context) {
 
 // ReplaceMembers godoc
 // @Summary      批量覆盖组成员
-// @Description  请求体 user_ids 是生效后的完整成员集合；重复调用结果一致（先清后设）。
+// @Description  请求体 member_ids 是生效后的完整成员集合；重复调用结果一致（先清后设）。
 // @Description  全员组不写显式成员，调用返回 400。
 // @Tags         系统管理-权限组
 // @Accept       json
@@ -249,15 +246,14 @@ func (h *PermissionGroupHandler) ReplaceMembers(c *gin.Context) {
 		return
 	}
 	var req replaceMembersRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "请求体格式错误"})
+	if !decodeStrictJSON(c, &req) {
 		return
 	}
-	if req.UserIDs == nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "缺少 user_ids（显式传 [] 表示清空）"})
+	if req.MemberIDs == nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "缺少 member_ids（显式传 [] 表示清空）"})
 		return
 	}
-	detail, err := h.svc.ReplaceMembers(c.Request.Context(), tenantID, c.Param("id"), *req.UserIDs)
+	detail, err := h.svc.ReplaceMembers(c.Request.Context(), tenantID, c.Param("id"), *req.MemberIDs)
 	if err != nil {
 		respondPermissionGroupError(c, err)
 		return
@@ -288,8 +284,7 @@ func (h *PermissionGroupHandler) ReplaceAgents(c *gin.Context) {
 		return
 	}
 	var req replaceAgentsRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "请求体格式错误"})
+	if !decodeStrictJSON(c, &req) {
 		return
 	}
 	if req.AgentIDs == nil {
@@ -306,7 +301,7 @@ func (h *PermissionGroupHandler) ReplaceAgents(c *gin.Context) {
 
 // ReplaceKnowledgeBases godoc
 // @Summary      批量覆盖组绑定的知识库
-// @Description  kb_ids 是生效后的完整集合；重复调用结果一致（先清后设）。
+// @Description  knowledge_base_ids 是生效后的完整集合；重复调用结果一致（先清后设）。
 // @Tags         系统管理-权限组
 // @Accept       json
 // @Produce      json
@@ -327,15 +322,15 @@ func (h *PermissionGroupHandler) ReplaceKnowledgeBases(c *gin.Context) {
 		return
 	}
 	var req replaceKnowledgeBasesRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "请求体格式错误"})
+	if !decodeStrictJSON(c, &req) {
 		return
 	}
-	if req.KBIDs == nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "缺少 kb_ids（显式传 [] 表示清空）"})
+	if req.KnowledgeBaseIDs == nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "缺少 knowledge_base_ids（显式传 [] 表示清空）"})
 		return
 	}
-	detail, err := h.svc.ReplaceKnowledgeBases(c.Request.Context(), tenantID, c.Param("id"), *req.KBIDs)
+	detail, err := h.svc.ReplaceKnowledgeBases(
+		c.Request.Context(), tenantID, c.Param("id"), *req.KnowledgeBaseIDs)
 	if err != nil {
 		respondPermissionGroupError(c, err)
 		return
@@ -393,8 +388,7 @@ func (h *PermissionGroupHandler) ReplaceUserGrants(c *gin.Context) {
 		return
 	}
 	var req replaceUserGrantsRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "请求体格式错误"})
+	if !decodeStrictJSON(c, &req) {
 		return
 	}
 	if strings.TrimSpace(req.UserID) == "" {

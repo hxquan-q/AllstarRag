@@ -47,15 +47,6 @@ func WithKBReadACL(ctx context.Context, acl KBReadACL) context.Context {
 	return context.WithValue(ctx, types.KBReadACLContextKey, &kbACLHolder{acl: acl})
 }
 
-// KBReadACLFromContext 返回请求携带的解析器；未注入时 ok=false。
-func KBReadACLFromContext(ctx context.Context) (KBReadACL, bool) {
-	holder, ok := kbACLHolderFromContext(ctx)
-	if !ok {
-		return nil, false
-	}
-	return holder.acl, true
-}
-
 // effectiveAccess 返回并记忆化 caller 的有效集合。只缓存成功结果：
 // 解析失败可能来自请求取消等瞬时故障，同请求重试（例如 detach 后的
 // 后台任务）不应命中旧错误。

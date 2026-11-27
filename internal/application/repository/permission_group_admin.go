@@ -329,11 +329,23 @@ func (r *permissionGroupRepository) ListExistingAgentIDs(
 	return r.listExistingIDs(ctx, tenantID, &types.CustomAgent{}, ids)
 }
 
-// ListExistingKnowledgeBaseIDs 返回 ids 中属于当前租户的知识库 ID。
+// ListExistingKnowledgeBaseIDs 返回 ids 中属于当前租户的正式知识库 ID。
+// 聊天记录临时库（is_temporary=true）不得作为组绑定或个人例外（F6）。
 func (r *permissionGroupRepository) ListExistingKnowledgeBaseIDs(
 	ctx context.Context, tenantID uint64, ids []string,
 ) ([]string, error) {
-	return r.listExistingIDs(ctx, tenantID, &types.KnowledgeBase{}, ids)
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	var existing []string
+	err := r.db.WithContext(ctx).
+		Model(&types.KnowledgeBase{}).
+		Where("tenant_id = ? AND is_temporary = ? AND id IN ?", tenantID, false, ids).
+		Pluck("id", &existing).Error
+	if err != nil {
+		return nil, fmt.Errorf("list existing permission resource ids: %w", err)
+	}
+	return existing, nil
 }
 
 // listExistingIDs 按 id + tenant_id 批量确认存在性。空输入不查库。

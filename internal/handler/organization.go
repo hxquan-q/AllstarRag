@@ -203,11 +203,6 @@ func (h *OrganizationHandler) buildResourceCountsByOrg(ctx context.Context, orgs
 	for _, o := range orgs {
 		orgIDs = append(orgIDs, o.ID)
 	}
-	agentCounts, err := h.agentShareService.CountByOrganizations(ctx, orgIDs)
-	if err != nil {
-		logger.Warnf(ctx, "buildResourceCountsByOrg CountByOrganizations: %v", err)
-		return nil
-	}
 	directKBIDsByOrg, err := h.shareService.ListSharedKnowledgeBaseIDsByOrganizations(ctx, orgIDs, tenantID)
 	if err != nil {
 		logger.Warnf(ctx, "buildResourceCountsByOrg ListSharedKnowledgeBaseIDsByOrganizations: %v", err)
@@ -221,16 +216,28 @@ func (h *OrganizationHandler) buildResourceCountsByOrg(ctx context.Context, orgs
 	}
 	_ = userID
 	byOrgKB := make(map[string]int)
+	byOrgAgent := make(map[string]int)
 	tenantKBCache := make(map[uint64][]string) // cache ListKnowledgeBasesByTenantID by tenantID
 	for _, o := range orgs {
 		oid := o.ID
-		directIDs := directKBIDsByOrg[oid]
+		// F2：侧栏计数与列表同口径，IsMine 未授权项先剔除再计数。
+		directIDs, err := filterOrgOwnKBIDs(ctx, tenantID, directKBIDsByOrg[oid])
+		if err != nil {
+			logger.Warnf(ctx, "buildResourceCountsByOrg filter KB IDs: %v", err)
+			return nil
+		}
+		agentItems, err := filterOrgMineAgentItems(ctx, agentListByOrg[oid])
+		if err != nil {
+			logger.Warnf(ctx, "buildResourceCountsByOrg filter agent items: %v", err)
+			return nil
+		}
+		byOrgAgent[oid] = len(agentItems)
 		directSet := make(map[string]bool)
 		for _, id := range directIDs {
 			directSet[id] = true
 		}
 		count := len(directIDs)
-		for _, item := range agentListByOrg[oid] {
+		for _, item := range agentItems {
 			if item.Agent == nil {
 				continue
 			}
@@ -277,13 +284,6 @@ func (h *OrganizationHandler) buildResourceCountsByOrg(ctx context.Context, orgs
 			}
 		}
 		byOrgKB[oid] = count
-	}
-	byOrgAgent := make(map[string]int)
-	for _, o := range orgs {
-		byOrgAgent[o.ID] = 0
-	}
-	for id, n := range agentCounts {
-		byOrgAgent[id] = int(n)
 	}
 	return &types.ResourceCountsByOrgResponse{
 		KnowledgeBases: struct {
@@ -1290,6 +1290,14 @@ func (h *OrganizationHandler) ListOrgShares(c *gin.Context) {
 		c.Error(apperrors.NewInternalServerError("Failed to list shares"))
 		return
 	}
+	// F2：本租户 IsMine 的共享 KB 必须走有效集合 ACL；解析器缺失/故障
+	// 按 5xx fail-closed。
+	shares, err = filterOrgMineKBShares(ctx, tenantID, shares)
+	if err != nil {
+		logger.Errorf(ctx, "Failed to filter organization shares by ACL: %v", err)
+		c.Error(apperrors.NewInternalServerError("Failed to list shares"))
+		return
+	}
 
 	response := make([]types.KnowledgeBaseShareResponse, 0, len(shares))
 	for _, s := range shares {
@@ -1516,6 +1524,13 @@ func (h *OrganizationHandler) ListOrgAgentShares(c *gin.Context) {
 	shares, err := h.agentShareService.ListSharesByOrganization(ctx, orgID)
 	if err != nil {
 		logger.Errorf(ctx, "Failed to list organization agent shares: %v", err)
+		c.Error(apperrors.NewInternalServerError("Failed to list shares"))
+		return
+	}
+	// F2：本租户 IsMine 的共享 agent 必须走有效集合 ACL。
+	shares, err = filterOrgMineAgentShares(ctx, tenantID, shares)
+	if err != nil {
+		logger.Errorf(ctx, "Failed to filter organization agent shares by ACL: %v", err)
 		c.Error(apperrors.NewInternalServerError("Failed to list shares"))
 		return
 	}

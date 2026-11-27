@@ -341,6 +341,15 @@ func (h *AuthHandler) Login(c *gin.Context) {
 
 	// User is already in the correct format from service
 
+	// F4：登录也是用户序列化出口，绑定过滤与 /auth/me 走同一套规则。
+	// 登录请求尚未挂认证中间件，需显式补活动租户与 Caller。
+	if response.User != nil && response.ActiveTenant != nil {
+		filterCtx := h.boundAgentFilterContext(ctx, response.User,
+			response.ActiveTenant.ID, response.Memberships)
+		response.User.Preferences = h.filterActiveTenantBoundAgents(
+			filterCtx, response.User.Preferences, response.ActiveTenant.ID)
+	}
+
 	// 能力投影(T11 / AC-44):只有平台级管理员能建空间,与 POST /tenants 的
 	// 硬门禁一致。上游 tenant.self_service_creation_enabled 不再给普通用户
 	// 放行创建能力;被移出所有空间的账号始终为 false。
@@ -755,7 +764,7 @@ func (h *AuthHandler) GetCurrentUser(c *gin.Context) {
 	// 只过滤当前活动工作区的历史 agent 绑定，其他工作区的键原样返回；
 	// 解析器缺失/报错时当前工作区不回显，但页面仍可打开（AC-29/D41）。
 	// 认证中间件总会同时写入租户上下文和 Caller.TenantID，这里不再做回退。
-	userInfo.Preferences = filterActiveTenantBoundAgents(
+	userInfo.Preferences = h.filterActiveTenantBoundAgents(
 		ctx, userInfo.Preferences, activeTenantID)
 	// 同步返回当前用户的 memberships，让前端在页面刷新（仅命中 /auth/me）
 	// 后也能恢复 currentTenantRole，避免角色信息只在 login 那一刻可用。
@@ -1028,6 +1037,14 @@ func (h *AuthHandler) SwitchTenant(c *gin.Context) {
 		return
 	}
 
+	// F4：切换工作区后返回的绑定同样要按新活动工作区过滤。
+	if resp != nil && resp.User != nil && resp.ActiveTenant != nil {
+		filterCtx := h.boundAgentFilterContext(ctx, resp.User,
+			resp.ActiveTenant.ID, resp.Memberships)
+		resp.User.Preferences = h.filterActiveTenantBoundAgents(
+			filterCtx, resp.User.Preferences, resp.ActiveTenant.ID)
+	}
+
 	c.JSON(http.StatusOK, dto.NewAuthLoginResponse(resp))
 }
 
@@ -1160,7 +1177,7 @@ func (h *AuthHandler) ValidateToken(c *gin.Context) {
 	token := tokenParts[1]
 
 	// Validate token
-	user, _, err := h.userService.ValidateToken(ctx, token)
+	user, activeTenantID, err := h.userService.ValidateToken(ctx, token)
 	if err != nil {
 		logger.Errorf(ctx, "Failed to validate token: %v", err)
 		appErr := errors.NewUnauthorizedError("Token validation failed").WithDetails(err.Error())
@@ -1168,10 +1185,25 @@ func (h *AuthHandler) ValidateToken(c *gin.Context) {
 		return
 	}
 
+	// F4：校验 token 出口同样过滤活动工作区的历史绑定。该路由不挂认证
+	// 中间件，需要显式补租户上下文；成员关系用于还原真实角色。
+	userInfo := user.ToUserInfo()
+	if activeTenantID > 0 {
+		var memberships []types.Membership
+		if h.tenantService != nil {
+			if tenant, terr := h.tenantService.GetTenantByID(ctx, activeTenantID); terr == nil {
+				memberships = h.userService.BuildLoginMemberships(ctx, user, tenant)
+			}
+		}
+		filterCtx := h.boundAgentFilterContext(ctx, user, activeTenantID, memberships)
+		userInfo.Preferences = h.filterActiveTenantBoundAgents(
+			filterCtx, userInfo.Preferences, activeTenantID)
+	}
+
 	logger.Infof(ctx, "Token validated successfully for user: %s", user.Email)
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"message": "Token is valid",
-		"user":    user.ToUserInfo(),
+		"user":    userInfo,
 	})
 }

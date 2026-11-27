@@ -46,8 +46,8 @@ func (c *SingleTenantConfig) IsEnabled() bool {
 //
 // 整段缺失（nil）视为合法：LoadConfig 已在 applySingleTenantDefaults 里填入
 // 代码默认值；直接构造 Config 的调用方不经过校验也不应被阻断。出现该段时
-// 要求租户 ID 均 > 0 且互不相同；default_role 非空时只允许自助注册的
-// viewer / contributor，拒绝 admin / owner（D18）。
+// 要求租户 ID 均 > 0 且互不相同；default_role 非空时只允许 viewer，
+// admin / owner / contributor 一律启动失败（D52）。
 func (c *SingleTenantConfig) Validate() error {
 	if c == nil {
 		return nil
@@ -64,9 +64,9 @@ func (c *SingleTenantConfig) Validate() error {
 		errs = append(errs, "single_tenant.default_tenant_id 与 platform_tenant_id 不能相同")
 	}
 	if role := strings.TrimSpace(c.DefaultRole); role != "" &&
-		role != string(types.TenantRoleViewer) && role != string(types.TenantRoleContributor) {
+		role != string(types.TenantRoleViewer) {
 		errs = append(errs, fmt.Sprintf(
-			"single_tenant.default_role 只允许 viewer 或 contributor: %q", role))
+			"single_tenant.default_role 只允许 viewer: %q", role))
 	}
 
 	if len(errs) > 0 {

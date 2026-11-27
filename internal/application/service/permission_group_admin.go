@@ -203,17 +203,19 @@ func (s *PermissionGroupAdminService) ReplaceMembers(
 	if err != nil {
 		return nil, err
 	}
-	if err := s.ensureUsersExist(ctx, tenantID, cleanIDs); err != nil {
-		return nil, err
-	}
 	oldIDs, err := s.repo.ListMemberIDs(ctx, tenantID, group.ID)
 	if err != nil {
+		return nil, err
+	}
+	added, removed := diffIDList(oldIDs, cleanIDs)
+	// 只校验本次新增的成员；历史残留（已删除用户）不影响本次覆盖，
+	// 移除成员也无需存在性校验（F3）。
+	if err := s.ensureUsersExist(ctx, tenantID, added); err != nil {
 		return nil, err
 	}
 	if err := s.repo.ReplaceMembers(ctx, tenantID, group.ID, cleanIDs); err != nil {
 		return nil, mapRepositoryGroupError(err)
 	}
-	added, removed := diffIDList(oldIDs, cleanIDs)
 	s.logAudit(ctx, tenantID, types.AuditActionPermissionGroupMembersReplaced, "permission_group",
 		group.ID, "", map[string]any{
 			"group_id": group.ID,
@@ -236,17 +238,18 @@ func (s *PermissionGroupAdminService) ReplaceAgents(
 	if err != nil {
 		return nil, err
 	}
-	if err := s.ensureAgentsExist(ctx, tenantID, cleanIDs); err != nil {
-		return nil, err
-	}
 	oldIDs, err := s.repo.ListAgentIDsByGroups(ctx, tenantID, []string{group.ID})
 	if err != nil {
+		return nil, err
+	}
+	added, removed := diffIDList(oldIDs, cleanIDs)
+	// 只校验本次新增的 agent；历史残留（已删除 agent）不阻塞覆盖（F3）。
+	if err := s.ensureAgentsExist(ctx, tenantID, added); err != nil {
 		return nil, err
 	}
 	if err := s.repo.ReplaceAgents(ctx, tenantID, group.ID, cleanIDs); err != nil {
 		return nil, mapRepositoryGroupError(err)
 	}
-	added, removed := diffIDList(oldIDs, cleanIDs)
 	s.logAudit(ctx, tenantID, types.AuditActionPermissionGroupAgentsReplaced, "permission_group",
 		group.ID, "", map[string]any{
 			"group_id": group.ID,
@@ -269,17 +272,18 @@ func (s *PermissionGroupAdminService) ReplaceKnowledgeBases(
 	if err != nil {
 		return nil, err
 	}
-	if err := s.ensureKnowledgeBasesExist(ctx, tenantID, cleanIDs); err != nil {
-		return nil, err
-	}
 	oldIDs, err := s.repo.ListKnowledgeBaseIDsByGroups(ctx, tenantID, []string{group.ID})
 	if err != nil {
+		return nil, err
+	}
+	added, removed := diffIDList(oldIDs, cleanIDs)
+	// 只校验本次新增的知识库；历史残留（已删除 KB）不阻塞覆盖（F3）。
+	if err := s.ensureKnowledgeBasesExist(ctx, tenantID, added); err != nil {
 		return nil, err
 	}
 	if err := s.repo.ReplaceKnowledgeBases(ctx, tenantID, group.ID, cleanIDs); err != nil {
 		return nil, mapRepositoryGroupError(err)
 	}
-	added, removed := diffIDList(oldIDs, cleanIDs)
 	s.logAudit(ctx, tenantID, types.AuditActionPermissionGroupKBsReplaced, "permission_group",
 		group.ID, "", map[string]any{
 			"group_id": group.ID,
@@ -313,14 +317,19 @@ func (s *PermissionGroupAdminService) ReplaceUserGrants(
 	if err != nil {
 		return nil, err
 	}
-	if err := s.ensureUsersExist(ctx, tenantID, []string{cleanUserID}); err != nil {
-		return nil, err
-	}
-	if err := s.ensureGrantResourcesExist(ctx, tenantID, cleanGrants); err != nil {
-		return nil, err
-	}
 	oldGrants, err := s.repo.ListUserGrants(ctx, tenantID, cleanUserID)
 	if err != nil {
+		return nil, err
+	}
+	addedGrants := addedGrantRefs(oldGrants, cleanGrants)
+	// 显式清空 grants 是撤权路径，不为空才要求用户存在（F3）。
+	if len(cleanGrants) > 0 {
+		if err := s.ensureUsersExist(ctx, tenantID, []string{cleanUserID}); err != nil {
+			return nil, err
+		}
+	}
+	// 只校验本次新增的例外资源；历史残留（已删除资源）不阻塞撤权/覆盖（F3）。
+	if err := s.ensureGrantResourcesExist(ctx, tenantID, addedGrants); err != nil {
 		return nil, err
 	}
 	if err := s.repo.ReplaceUserGrants(ctx, tenantID, cleanUserID, cleanGrants); err != nil {

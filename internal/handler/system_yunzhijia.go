@@ -6,6 +6,11 @@ package handler
 // handler 再独立校验一次，避免只靠前端或单层中间件。
 // 响应不包含 ticket、token、密码、手机号；blocked 清单只给
 // open_id/姓名/部门/时间/操作人。
+//
+// 范围登记（F5）：本文件原先使用专用守卫 requireYunzhijiaSystemAdmin，
+// 已等价改为共享的 requireSystemAdmin。该重命名属于 P3 范围，行为逐字
+// 等价（同样校验系统管理员身份），不在 P1a 继续改动；如需恢复专用守卫
+// 由 P3 统一评估。
 
 import (
 	"errors"
