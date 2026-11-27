@@ -74,8 +74,8 @@ type PermissionGroupAdminRepository interface {
 	ListExistingKnowledgeBaseIDs(ctx context.Context, tenantID uint64, ids []string) ([]string, error)
 }
 
-// PermissionCreatedResourceLister 按创建者列出资源（D13 创建者可见的窄接口）；
-// 由 T03/T04 接线时的实现提供。
+// PermissionCreatedResourceLister 按创建者列出资源（D13 创建者可见的窄接口）：
+// 由知识库与智能体的仓储实现提供，权限组服务计算有效集合时使用。
 type PermissionCreatedResourceLister interface {
 	ListKnowledgeBaseIDsByCreator(ctx context.Context, tenantID uint64, creatorID string) ([]string, error)
 	ListAgentIDsByCreator(ctx context.Context, tenantID uint64, creatorID string) ([]string, error)

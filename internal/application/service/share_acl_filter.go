@@ -13,17 +13,15 @@ import (
 
 // filterMineOrganizationAgents 只保留 caller 有权读取的本租户 agent。
 // 管理员 AllowAll 时全部保留；解析器缺失或报错时整批失败（fail-closed）。
+// 列表项由服务层自己组装（IsMine 项必带 Agent），空集由 ACL 函数直接返回。
 func filterMineOrganizationAgents(
 	ctx context.Context, items []*types.OrganizationSharedAgentItem,
 ) ([]*types.OrganizationSharedAgentItem, error) {
 	mine := make([]*types.CustomAgent, 0, len(items))
 	for _, item := range items {
-		if item != nil && item.IsMine && item.Agent != nil {
+		if item.IsMine {
 			mine = append(mine, item.Agent)
 		}
-	}
-	if len(mine) == 0 {
-		return items, nil
 	}
 	visible, err := access.FilterReadableAgents(ctx, mine)
 	if err != nil {
@@ -35,7 +33,7 @@ func filterMineOrganizationAgents(
 	}
 	filtered := make([]*types.OrganizationSharedAgentItem, 0, len(items))
 	for _, item := range items {
-		if item != nil && item.IsMine && item.Agent != nil {
+		if item.IsMine {
 			if _, ok := allowed[item.Agent.ID]; !ok {
 				continue
 			}
@@ -46,17 +44,15 @@ func filterMineOrganizationAgents(
 }
 
 // filterMineOrganizationKnowledgeBases 只保留 caller 有权读取的本租户知识库。
+// 列表项由服务层自己组装（IsMine 项必带 KnowledgeBase），空集由 ACL 函数直接返回。
 func filterMineOrganizationKnowledgeBases(
 	ctx context.Context, items []*types.OrganizationSharedKnowledgeBaseItem,
 ) ([]*types.OrganizationSharedKnowledgeBaseItem, error) {
 	mine := make([]*types.KnowledgeBase, 0, len(items))
 	for _, item := range items {
-		if item != nil && item.IsMine && item.KnowledgeBase != nil {
+		if item.IsMine {
 			mine = append(mine, item.KnowledgeBase)
 		}
-	}
-	if len(mine) == 0 {
-		return items, nil
 	}
 	visible, err := access.FilterReadableKBs(ctx, mine)
 	if err != nil {
@@ -68,7 +64,7 @@ func filterMineOrganizationKnowledgeBases(
 	}
 	filtered := make([]*types.OrganizationSharedKnowledgeBaseItem, 0, len(items))
 	for _, item := range items {
-		if item != nil && item.IsMine && item.KnowledgeBase != nil {
+		if item.IsMine {
 			if _, ok := allowed[item.KnowledgeBase.ID]; !ok {
 				continue
 			}

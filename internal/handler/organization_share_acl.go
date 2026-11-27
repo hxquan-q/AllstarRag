@@ -155,6 +155,18 @@ func isMineCarriedKB(item *types.OrganizationSharedKnowledgeBaseItem) bool {
 		item.KnowledgeBase != nil
 }
 
+// carriedKBIDs 返回 agent 携带的 KB 中当前主体可读的 ID。
+// 跨租户 agent 的 KB 由共享授权表达，不走本租户 ACL，原样返回；
+// 本租户 agent 且确实携带 KB 时才过 ACL（R2-M1）。
+func (h *OrganizationHandler) carriedKBIDs(
+	ctx context.Context, tenantID uint64, agent *types.CustomAgent, kbIDs []string,
+) ([]string, error) {
+	if agent.TenantID != tenantID || len(kbIDs) == 0 {
+		return kbIDs, nil
+	}
+	return filterOrgOwnKBIDs(ctx, tenantID, kbIDs)
+}
+
 // filterOrgOwnKBIDs 对批量共享 KB ID 做 ACL 过滤。
 //
 // 批量接口只回传 ID、不带来源租户，这里按「本租户知识库」处理：

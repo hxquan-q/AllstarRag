@@ -104,14 +104,8 @@ func (h *YunzhijiaAuthHandler) Login(c *gin.Context) {
 		deps := boundAgentFilterDeps{
 			agents: h.agents, disabled: h.disabled,
 		}
-		filtered, filterErr := filterBoundAgentPreferences(
+		resp.User.Preferences = filterBoundAgentPreferences(
 			filterCtx, resp.User.Preferences, resp.ActiveTenant.ID, deps)
-		if filterErr != nil {
-			logger.Errorf(ctx, "[Yunzhijia] 绑定过滤失败: %v", filterErr)
-			_ = c.Error(errors.NewInternalServerError("登录失败，请稍后再试"))
-			return
-		}
-		resp.User.Preferences = filtered
 	}
 	c.JSON(200, dto.NewAuthLoginResponse(resp))
 }

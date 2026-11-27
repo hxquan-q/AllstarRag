@@ -17,8 +17,8 @@ import (
 var ErrPermissionGroupAlreadyExists = errors.New("permission group already exists")
 
 // NewPermissionGroupAdminRepository 是管理端仓储构造器。
-// 返回同一 permissionGroupRepository 实现的宽接口，基础接口的构造器保持不变，
-// 因此 T02 的 fake 与服务层测试无需改动。
+// 返回同一 permissionGroupRepository 实现的宽接口；基础接口的构造器保持不变，
+// 因此既有的权限组服务与测试无需改动。
 func NewPermissionGroupAdminRepository(db *gorm.DB) interfaces.PermissionGroupAdminRepository {
 	return &permissionGroupRepository{db: db}
 }

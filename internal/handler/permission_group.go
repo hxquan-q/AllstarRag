@@ -391,10 +391,8 @@ func (h *PermissionGroupHandler) ReplaceUserGrants(c *gin.Context) {
 	if !decodeStrictJSON(c, &req) {
 		return
 	}
-	if strings.TrimSpace(req.UserID) == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "缺少 user_id"})
-		return
-	}
+	// user_id 的空白/超长校验由 service 的 validateSingleID 统一完成。
+	// 「缺少 grants」与「显式 [] 清空」是契约必要防御，必须保留。
 	if req.Grants == nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "缺少 grants（显式传 [] 表示清空）"})
 		return

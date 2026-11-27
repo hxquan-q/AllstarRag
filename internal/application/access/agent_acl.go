@@ -11,13 +11,6 @@ import (
 // 任何读路径遇到它都必须拒绝，绝不回退为放行（D41/AC-29）。
 var ErrAgentACLUnavailable = errors.New("agent_access: acl resolver unavailable")
 
-// WithAgentReadACL 把解析器挂到请求 context。它与 WithKBReadACL 等价：
-// 一次请求只解析一次，agent 与 KB 共用 context holder，避免两套接线漏一处。
-// 传入 nil 视为未注入，后续判定会 fail-closed。
-func WithAgentReadACL(ctx context.Context, acl KBReadACL) context.Context {
-	return WithKBReadACL(ctx, acl)
-}
-
 // CheckAgentRead 判定 caller 能否读取同租户的某个 agent。
 // 跨租户、空 id、零租户直接拒绝且不触发解析器（不泄露存在性）；
 // 解析器缺失或报错一律 fail-closed，连 admin/系统管理员与内置 agent 也不放行。

@@ -277,15 +277,13 @@ func (h *OrganizationHandler) buildResourceCountsByOrg(ctx context.Context, orgs
 				}
 			}
 			// R2-M1：本租户 agent 携带的 KB 先过 ACL 再计数；跨租户 agent
-			// 的 KB 由共享授权表达，不走本租户 ACL。
-			if agent.TenantID == tenantID && len(kbIDs) > 0 {
-				filteredIDs, filterErr := filterOrgOwnKBIDs(ctx, tenantID, kbIDs)
-				if filterErr != nil {
-					logger.Warnf(ctx, "buildResourceCountsByOrg filter carried KBs: %v", filterErr)
-					return nil
-				}
-				kbIDs = filteredIDs
+			// 的 KB 由共享授权表达，不走本租户 ACL。过滤细节见 carriedKBIDs。
+			filteredIDs, filterErr := h.carriedKBIDs(ctx, tenantID, agent, kbIDs)
+			if filterErr != nil {
+				logger.Warnf(ctx, "buildResourceCountsByOrg filter carried KBs: %v", filterErr)
+				return nil
 			}
+			kbIDs = filteredIDs
 			for _, kbID := range kbIDs {
 				if kbID != "" && !directSet[kbID] {
 					directSet[kbID] = true

@@ -162,13 +162,11 @@ func addedGrantRefs(
 }
 
 // ensureUsersExist 校验用户 ID 都属于当前租户；一次 IN 查询。
+// 空输入由仓储层直接返回（不查库），服务层不再重复判断。
 // 不存在或跨租户的 ID 按请求不合法返回 400，避免响应声称已授权却不生效。
 func (s *PermissionGroupAdminService) ensureUsersExist(
 	ctx context.Context, tenantID uint64, userIDs []string,
 ) error {
-	if len(userIDs) == 0 {
-		return nil
-	}
 	existing, err := s.repo.ListExistingUserIDs(ctx, tenantID, userIDs)
 	if err != nil {
 		return err
@@ -181,6 +179,7 @@ func (s *PermissionGroupAdminService) ensureUsersExist(
 
 // ensureAgentsExist 校验自定义 agent ID 属于当前租户。内置 agent 不在库中，
 // 但按 ACL 口径恒可见，因此跳过存在性查询直接视为合法。
+// 过滤后为空（全部是内置 agent）时直接交给仓储判断，服务层不再重复判空。
 func (s *PermissionGroupAdminService) ensureAgentsExist(
 	ctx context.Context, tenantID uint64, agentIDs []string,
 ) error {
@@ -189,9 +188,6 @@ func (s *PermissionGroupAdminService) ensureAgentsExist(
 		if !types.IsBuiltinAgentID(agentID) {
 			customIDs = append(customIDs, agentID)
 		}
-	}
-	if len(customIDs) == 0 {
-		return nil
 	}
 	existing, err := s.repo.ListExistingAgentIDs(ctx, tenantID, customIDs)
 	if err != nil {
@@ -204,12 +200,10 @@ func (s *PermissionGroupAdminService) ensureAgentsExist(
 }
 
 // ensureKnowledgeBasesExist 校验知识库 ID 属于当前租户；一次 IN 查询。
+// 空输入由仓储层直接返回（不查库），服务层不再重复判断。
 func (s *PermissionGroupAdminService) ensureKnowledgeBasesExist(
 	ctx context.Context, tenantID uint64, kbIDs []string,
 ) error {
-	if len(kbIDs) == 0 {
-		return nil
-	}
 	existing, err := s.repo.ListExistingKnowledgeBaseIDs(ctx, tenantID, kbIDs)
 	if err != nil {
 		return err

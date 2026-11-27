@@ -18,6 +18,8 @@ import (
 func RequireSameTenantKBRead() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		grant, ok := middleware.KBAccessFromContext(c)
+		// grant.KnowledgeBase == nil 属必要防御：守卫会把 KB 指针立即解引用，
+		// 接线异常时统一转 500，避免 panic 打穿整个下载路由。
 		if !ok || grant.KnowledgeBase == nil {
 			_ = c.Error(apperrors.NewInternalServerError("kb access grant unavailable"))
 			c.Abort()

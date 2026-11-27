@@ -136,40 +136,33 @@ func (h *AuthHandler) validateBoundAgentIDs(
 }
 
 // boundAgentFilterDeps 是统一绑定过滤需要的最小依赖。
-// 依赖缺失时必须 fail-closed（500），不得放行为空绑定。
+// 生产容器总会注入；测试夹具也必须按生产装配显式注入，不再保留 nil 分支。
 type boundAgentFilterDeps struct {
 	agents   interfaces.CustomAgentService
 	disabled interfaces.TenantDisabledSharedAgentRepository
 }
 
-// errBoundAgentFilterUnavailable 表示绑定过滤缺少必需依赖。
-var errBoundAgentFilterUnavailable = stderrors.New(
-	"bound agent filter dependencies unavailable")
-
 // filterActiveTenantBoundAgents 只过滤当前活动工作区的历史 agent 绑定，
-// 其他工作区的键原样保留。依赖缺失返回错误，由调用方按 500 拒绝。
+// 其他工作区的键原样保留。过滤失败只会让当前工作区回显空集，不阻断登录。
 func (h *AuthHandler) filterActiveTenantBoundAgents(
 	ctx context.Context, prefs types.UserPreferences, tenantID uint64,
-) (types.UserPreferences, error) {
+) types.UserPreferences {
 	if tenantID == 0 || len(prefs.BoundAgentIDsByTenant) == 0 {
-		return prefs, nil
+		return prefs
 	}
 	key := strconv.FormatUint(tenantID, 10)
 	ids, ok := prefs.BoundAgentIDsByTenant[key]
 	if !ok {
-		return prefs, nil
+		return prefs
 	}
-	filtered, err := h.sanitizeBoundAgentIDs(ctx, tenantID, ids)
-	if err != nil {
-		return prefs, err
-	}
+	filtered := h.sanitizeBoundAgentIDs(ctx, tenantID, ids)
 	cloned := make(map[string][]string, len(prefs.BoundAgentIDsByTenant))
 	for k, v := range prefs.BoundAgentIDsByTenant {
 		cloned[k] = v
 	}
 	cloned[key] = filtered
 	prefs.BoundAgentIDsByTenant = cloned
-	return prefs, nil
+	return prefs
 }
 
 func (h *AuthHandler) boundAgentFilterDeps() boundAgentFilterDeps {
@@ -183,7 +176,7 @@ func (h *AuthHandler) boundAgentFilterDeps() boundAgentFilterDeps {
 // filterBoundAgentIDs 里，供云之家/OIDC 等不持有 AuthHandler 的入口复用。
 func (h *AuthHandler) sanitizeBoundAgentIDs(
 	ctx context.Context, tenantID uint64, ids []string,
-) ([]string, error) {
+) []string {
 	return filterBoundAgentIDs(ctx, tenantID, ids, h.boundAgentFilterDeps())
 }
 
@@ -191,37 +184,34 @@ func (h *AuthHandler) sanitizeBoundAgentIDs(
 func filterBoundAgentPreferences(
 	ctx context.Context, prefs types.UserPreferences, tenantID uint64,
 	deps boundAgentFilterDeps,
-) (types.UserPreferences, error) {
+) types.UserPreferences {
 	if tenantID == 0 || len(prefs.BoundAgentIDsByTenant) == 0 {
-		return prefs, nil
+		return prefs
 	}
 	key := strconv.FormatUint(tenantID, 10)
 	ids, ok := prefs.BoundAgentIDsByTenant[key]
 	if !ok {
-		return prefs, nil
+		return prefs
 	}
-	filtered, err := filterBoundAgentIDs(ctx, tenantID, ids, deps)
-	if err != nil {
-		return prefs, err
-	}
+	filtered := filterBoundAgentIDs(ctx, tenantID, ids, deps)
 	cloned := make(map[string][]string, len(prefs.BoundAgentIDsByTenant))
 	for k, v := range prefs.BoundAgentIDsByTenant {
 		cloned[k] = v
 	}
 	cloned[key] = filtered
 	prefs.BoundAgentIDsByTenant = cloned
-	return prefs, nil
+	return prefs
 }
 
 // filterBoundAgentIDs 剔除当前活动工作区里的非法历史绑定（F4/F11/R2）：
 // 内部 3 个 agent、已停用、已删除/不存在、ACL 未授权。产线内建 agent
 // （quick-answer / smart-reasoning 等已注册项）保留。
 // 判定顺序：停用检查先于内建短路；内建只跳过存在性查询。
-// ACL 解析器缺失/报错时整批丢弃（fail-closed，不阻断页面）。
-// 停用/删除依赖缺失时返回错误，由调用方 500 fail-closed。
+// 过滤只影响页面回显：ACL 或停用列表查询失败时当前工作区按空集返回
+// （fail-closed），不得把登录或页面打开打成失败（N-M1/R3-M1）。
 func filterBoundAgentIDs(
 	ctx context.Context, tenantID uint64, ids []string, deps boundAgentFilterDeps,
-) ([]string, error) {
+) []string {
 	candidates := make([]string, 0, len(ids))
 	seen := make(map[string]struct{}, len(ids))
 	for _, id := range ids {
@@ -238,23 +228,20 @@ func filterBoundAgentIDs(
 		candidates = append(candidates, id)
 	}
 	if len(candidates) == 0 {
-		return nil, nil
+		return nil
 	}
 	allowed, err := access.FilterReadableAgentIDs(ctx, candidates)
 	if err != nil {
 		logger.Warnf(ctx,
 			"Failed to filter bound agents for workspace %d: %v", tenantID, err)
-		return nil, nil
-	}
-	if deps.disabled == nil || deps.agents == nil {
-		return nil, errBoundAgentFilterUnavailable
+		return nil
 	}
 
 	disabled, err := deps.disabled.ListDisabledOwnAgentIDs(ctx, tenantID)
 	if err != nil {
 		logger.Warnf(ctx,
 			"Failed to list disabled agent IDs for workspace %d: %v", tenantID, err)
-		return nil, err
+		return nil
 	}
 	disabledIDs := make(map[string]struct{}, len(disabled))
 	for _, id := range disabled {
@@ -277,7 +264,7 @@ func filterBoundAgentIDs(
 		}
 		kept = append(kept, id)
 	}
-	return kept, nil
+	return kept
 }
 
 // boundAgentFilterContext 为未认证出口（Login / ValidateToken / SwitchTenant /
