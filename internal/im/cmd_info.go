@@ -83,7 +83,7 @@ func (c *InfoCommand) Execute(ctx context.Context, cmdCtx *CommandContext, _ []s
 				if !ok {
 					continue
 				}
-				sb.WriteString(fmt.Sprintf("  · %s\n", name))
+				fmt.Fprintf(&sb, "  · %s\n", name)
 			}
 		}
 	} else {
