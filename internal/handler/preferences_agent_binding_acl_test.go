@@ -197,10 +197,19 @@ func (t04TenantService) GetTenantByID(_ context.Context, id uint64) (*types.Tena
 }
 
 func newT04AuthMeHandler(user *types.User) *AuthHandler {
+	// R2-M3 后读取侧依赖缺失会 fail-closed（500），/auth/me 用例必须按生产
+	// 装配注入 agent 服务与停用仓库；agent-a 是租户 7 的有效 agent，历史绑定
+	// 里的 stale-agent 仍应由 ACL 过滤，断言意图不变。
 	return &AuthHandler{
-		userService:   &t04AuthUserService{user: user},
-		tenantService: t04TenantService{},
-		configInfo:    &config.Config{Tenant: &config.TenantConfig{}},
+		userService: &t04AuthUserService{user: user},
+		customAgentService: &bindingAgentService{
+			agents: map[uint64]map[string]*types.CustomAgent{
+				7: {"agent-a": {ID: "agent-a", TenantID: 7}},
+			},
+		},
+		disabledAgentRepo: &bindingDisabledRepo{byTenant: map[uint64][]string{}},
+		tenantService:     t04TenantService{},
+		configInfo:        &config.Config{Tenant: &config.TenantConfig{}},
 	}
 }
 

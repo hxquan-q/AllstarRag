@@ -25,8 +25,7 @@ func TestCP3R2L1PartialRevokeSkipsUserExistence(t *testing.T) {
 	svc, repo, _ := newAdminServiceWithGroup(t)
 	ctx := adminTestContext("sysadmin-1")
 	repo.missingUsers["u-deleted"] = struct{}{}
-	repo.grants[repo.grantKey(adminTestTenantID, "u-deleted")] =
-		toSet([]string{"kb:kb-ok", "kb:kb-gone"})
+	repo.grants[repo.grantKey(adminTestTenantID, "u-deleted")] = toSet([]string{"kb:kb-ok", "kb:kb-gone"})
 
 	// 新集合只保留 kb-ok，移除 kb-gone；用户已删除也不得阻塞撤权。
 	grants, err := svc.ReplaceUserGrants(ctx, adminTestTenantID, "u-deleted",
@@ -43,8 +42,7 @@ func TestCP3R2L1UnchangedGrantsSkipUserExistence(t *testing.T) {
 	svc, repo, _ := newAdminServiceWithGroup(t)
 	ctx := adminTestContext("sysadmin-1")
 	repo.missingUsers["u-deleted"] = struct{}{}
-	repo.grants[repo.grantKey(adminTestTenantID, "u-deleted")] =
-		toSet([]string{"kb:kb-ok", "kb:kb-gone"})
+	repo.grants[repo.grantKey(adminTestTenantID, "u-deleted")] = toSet([]string{"kb:kb-ok", "kb:kb-gone"})
 
 	// 幂等回写同一集合（无新增）同样不应校验用户存在性。
 	grants, err := svc.ReplaceUserGrants(ctx, adminTestTenantID, "u-deleted",
@@ -58,8 +56,7 @@ func TestCP3R2L1AddedGrantStillRequiresExistingUser(t *testing.T) {
 	svc, repo, _ := newAdminServiceWithGroup(t)
 	ctx := adminTestContext("sysadmin-1")
 	repo.missingUsers["u-deleted"] = struct{}{}
-	repo.grants[repo.grantKey(adminTestTenantID, "u-deleted")] =
-		toSet([]string{"kb:kb-ok"})
+	repo.grants[repo.grantKey(adminTestTenantID, "u-deleted")] = toSet([]string{"kb:kb-ok"})
 
 	_, err := svc.ReplaceUserGrants(ctx, adminTestTenantID, "u-deleted",
 		[]types.PermissionGrantRef{

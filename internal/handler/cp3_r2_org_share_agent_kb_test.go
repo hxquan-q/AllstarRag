@@ -27,8 +27,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-const cp3R2OrgID = "org-r2"
-
 type cp3R2OrgService struct {
 	interfaces.OrganizationService
 	org *types.Organization
