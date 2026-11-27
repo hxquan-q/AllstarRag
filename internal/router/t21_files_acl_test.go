@@ -21,7 +21,7 @@ import (
 
 const (
 	t21FilesTenant  = uint64(42)
-	t21ResourceRef  = "resource://T21AbCdEfGhIjKlMnOp"
+	t21ResourceRef  = "resource://AbCdEfGhIjKlMnOpQrStUv"
 	t21ResourcePath = "local://42/knowledge/t21/a.png"
 	t21KBSecret     = "kb-t21-secret"
 )
