@@ -344,10 +344,16 @@ func (h *AuthHandler) Login(c *gin.Context) {
 	// F4：登录也是用户序列化出口，绑定过滤与 /auth/me 走同一套规则。
 	// 登录请求尚未挂认证中间件，需显式补活动租户与 Caller。
 	if response.User != nil && response.ActiveTenant != nil {
-		filterCtx := h.boundAgentFilterContext(ctx, response.User,
+		filterCtx := boundAgentFilterContext(ctx, response.User,
 			response.ActiveTenant.ID, response.Memberships)
-		response.User.Preferences = h.filterActiveTenantBoundAgents(
+		filtered, filterErr := h.filterActiveTenantBoundAgents(
 			filterCtx, response.User.Preferences, response.ActiveTenant.ID)
+		if filterErr != nil {
+			logger.Errorf(ctx, "Failed to filter bound agents on login: %v", filterErr)
+			_ = c.Error(errors.NewInternalServerError("Failed to filter bound agents"))
+			return
+		}
+		response.User.Preferences = filtered
 	}
 
 	// 能力投影(T11 / AC-44):只有平台级管理员能建空间,与 POST /tenants 的
@@ -566,6 +572,21 @@ func (h *AuthHandler) OIDCRedirectCallback(c *gin.Context) {
 		return
 	}
 
+	// R2-M5：OIDC 回调同样是用户序列化出口，绑定过滤与密码登录一致。
+	if resp.User != nil && resp.Tenant != nil {
+		filterCtx := boundAgentFilterContext(ctx, resp.User,
+			resp.Tenant.ID, resp.Memberships)
+		filtered, filterErr := h.filterActiveTenantBoundAgents(
+			filterCtx, resp.User.Preferences, resp.Tenant.ID)
+		if filterErr != nil {
+			logger.Errorf(ctx, "Failed to filter bound agents on OIDC callback: %v", filterErr)
+			c.Redirect(http.StatusFound, frontendRedirectURI+
+				"#oidc_error="+urlQueryEscape("login_failed"))
+			return
+		}
+		resp.User.Preferences = filtered
+	}
+
 	payload, err := encodeOIDCCallbackPayload(resp)
 	if err != nil {
 		logger.Errorf(ctx, "Failed to encode OIDC callback payload: %v", err)
@@ -764,8 +785,13 @@ func (h *AuthHandler) GetCurrentUser(c *gin.Context) {
 	// 只过滤当前活动工作区的历史 agent 绑定，其他工作区的键原样返回；
 	// 解析器缺失/报错时当前工作区不回显，但页面仍可打开（AC-29/D41）。
 	// 认证中间件总会同时写入租户上下文和 Caller.TenantID，这里不再做回退。
-	userInfo.Preferences = h.filterActiveTenantBoundAgents(
+	userInfo.Preferences, err = h.filterActiveTenantBoundAgents(
 		ctx, userInfo.Preferences, activeTenantID)
+	if err != nil {
+		logger.Errorf(ctx, "Failed to filter bound agents for current user: %v", err)
+		_ = c.Error(errors.NewInternalServerError("Failed to filter bound agents"))
+		return
+	}
 	// 同步返回当前用户的 memberships，让前端在页面刷新（仅命中 /auth/me）
 	// 后也能恢复 currentTenantRole，避免角色信息只在 login 那一刻可用。
 	memberships := h.userService.BuildLoginMemberships(ctx, user, tenant)
@@ -1039,10 +1065,16 @@ func (h *AuthHandler) SwitchTenant(c *gin.Context) {
 
 	// F4：切换工作区后返回的绑定同样要按新活动工作区过滤。
 	if resp != nil && resp.User != nil && resp.ActiveTenant != nil {
-		filterCtx := h.boundAgentFilterContext(ctx, resp.User,
+		filterCtx := boundAgentFilterContext(ctx, resp.User,
 			resp.ActiveTenant.ID, resp.Memberships)
-		resp.User.Preferences = h.filterActiveTenantBoundAgents(
+		filtered, filterErr := h.filterActiveTenantBoundAgents(
 			filterCtx, resp.User.Preferences, resp.ActiveTenant.ID)
+		if filterErr != nil {
+			logger.Errorf(ctx, "Failed to filter bound agents on switch tenant: %v", filterErr)
+			_ = c.Error(errors.NewInternalServerError("Failed to filter bound agents"))
+			return
+		}
+		resp.User.Preferences = filtered
 	}
 
 	c.JSON(http.StatusOK, dto.NewAuthLoginResponse(resp))
@@ -1189,15 +1221,21 @@ func (h *AuthHandler) ValidateToken(c *gin.Context) {
 	// 中间件，需要显式补租户上下文；成员关系用于还原真实角色。
 	userInfo := user.ToUserInfo()
 	if activeTenantID > 0 {
+		// 该路由不挂认证中间件，没有 Caller 角色；成员关系用于还原真实角色，
+		// 否则管理员会被当成受限 viewer 而误删绑定。查询失败按 viewer 兜底。
 		var memberships []types.Membership
-		if h.tenantService != nil {
-			if tenant, terr := h.tenantService.GetTenantByID(ctx, activeTenantID); terr == nil {
-				memberships = h.userService.BuildLoginMemberships(ctx, user, tenant)
-			}
+		if tenant, terr := h.tenantService.GetTenantByID(ctx, activeTenantID); terr == nil {
+			memberships = h.userService.BuildLoginMemberships(ctx, user, tenant)
 		}
-		filterCtx := h.boundAgentFilterContext(ctx, user, activeTenantID, memberships)
-		userInfo.Preferences = h.filterActiveTenantBoundAgents(
+		filterCtx := boundAgentFilterContext(ctx, user, activeTenantID, memberships)
+		filtered, filterErr := h.filterActiveTenantBoundAgents(
 			filterCtx, userInfo.Preferences, activeTenantID)
+		if filterErr != nil {
+			logger.Errorf(ctx, "Failed to filter bound agents on token validation: %v", filterErr)
+			_ = c.Error(errors.NewInternalServerError("Failed to filter bound agents"))
+			return
+		}
+		userInfo.Preferences = filtered
 	}
 
 	logger.Infof(ctx, "Token validated successfully for user: %s", user.Email)

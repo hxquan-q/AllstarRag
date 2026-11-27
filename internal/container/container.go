@@ -852,7 +852,15 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(handler.NewEvaluationHandler))
 	must(container.Provide(handler.NewInitializationHandler))
 	must(container.Provide(handler.NewAuthHandler))
-	must(container.Provide(handler.NewYunzhijiaAuthHandler))
+	must(container.Provide(func(
+		cfg *config.YunzhijiaSSOConfig,
+		loginSvc interfaces.YunzhijiaLoginService,
+		agents interfaces.CustomAgentService,
+		disabled interfaces.TenantDisabledSharedAgentRepository,
+	) *handler.YunzhijiaAuthHandler {
+		return handler.NewYunzhijiaAuthHandlerWithBoundAgentDeps(
+			cfg, loginSvc, agents, disabled)
+	}))
 	must(container.Provide(handler.NewYunzhijiaAdminHandler))
 	must(container.Provide(handler.NewPermissionGroupHandler))
 	must(container.Provide(handler.NewSystemHandler))

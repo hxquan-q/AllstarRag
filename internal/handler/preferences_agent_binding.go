@@ -11,6 +11,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
+	"github.com/Tencent/WeKnora/internal/types/interfaces"
 )
 
 // maxBoundAgentIDsPerTenant 是单个工作区能绑定的产线上限。
@@ -134,40 +135,75 @@ func (h *AuthHandler) validateBoundAgentIDs(
 	return unique, nil
 }
 
+// boundAgentFilterDeps 是统一绑定过滤需要的最小依赖。
+// 依赖缺失时必须 fail-closed（500），不得放行为空绑定。
+type boundAgentFilterDeps struct {
+	agents   interfaces.CustomAgentService
+	disabled interfaces.TenantDisabledSharedAgentRepository
+}
+
+// errBoundAgentFilterUnavailable 表示绑定过滤缺少必需依赖。
+var errBoundAgentFilterUnavailable = stderrors.New(
+	"bound agent filter dependencies unavailable")
+
 // filterActiveTenantBoundAgents 只过滤当前活动工作区的历史 agent 绑定，
-// 其他工作区的键原样保留。非法历史值静默丢弃；解析器缺失或报错时当前
-// 工作区整体不回显（fail-closed），但不阻断 /auth/me 打开。
-// 四个用户序列化出口（Login、/auth/validate、SwitchTenant、/auth/me）
-// 统一走这里，避免只在 /auth/me 过滤（F4）。
+// 其他工作区的键原样保留。依赖缺失返回错误，由调用方按 500 拒绝。
 func (h *AuthHandler) filterActiveTenantBoundAgents(
 	ctx context.Context, prefs types.UserPreferences, tenantID uint64,
-) types.UserPreferences {
+) (types.UserPreferences, error) {
+	return filterBoundAgentPreferences(ctx, prefs, tenantID, h.boundAgentFilterDeps())
+}
+
+func (h *AuthHandler) boundAgentFilterDeps() boundAgentFilterDeps {
+	return boundAgentFilterDeps{
+		agents:   h.customAgentService,
+		disabled: h.disabledAgentRepo,
+	}
+}
+
+// sanitizeBoundAgentIDs 是 AuthHandler 上的薄封装，实际规则在
+// filterBoundAgentIDs 里，供云之家/OIDC 等不持有 AuthHandler 的入口复用。
+func (h *AuthHandler) sanitizeBoundAgentIDs(
+	ctx context.Context, tenantID uint64, ids []string,
+) ([]string, error) {
+	return filterBoundAgentIDs(ctx, tenantID, ids, h.boundAgentFilterDeps())
+}
+
+// filterBoundAgentPreferences 只改写当前活动工作区键，其他工作区键保留。
+func filterBoundAgentPreferences(
+	ctx context.Context, prefs types.UserPreferences, tenantID uint64,
+	deps boundAgentFilterDeps,
+) (types.UserPreferences, error) {
 	if tenantID == 0 || len(prefs.BoundAgentIDsByTenant) == 0 {
-		return prefs
+		return prefs, nil
 	}
 	key := strconv.FormatUint(tenantID, 10)
 	ids, ok := prefs.BoundAgentIDsByTenant[key]
 	if !ok {
-		return prefs
+		return prefs, nil
 	}
-	filtered := h.sanitizeBoundAgentIDs(ctx, tenantID, ids)
+	filtered, err := filterBoundAgentIDs(ctx, tenantID, ids, deps)
+	if err != nil {
+		return prefs, err
+	}
 	cloned := make(map[string][]string, len(prefs.BoundAgentIDsByTenant))
 	for k, v := range prefs.BoundAgentIDsByTenant {
 		cloned[k] = v
 	}
 	cloned[key] = filtered
 	prefs.BoundAgentIDsByTenant = cloned
-	return prefs
+	return prefs, nil
 }
 
-// sanitizeBoundAgentIDs 剔除当前活动工作区里的非法历史绑定（F4/F11）：
+// filterBoundAgentIDs 剔除当前活动工作区里的非法历史绑定（F4/F11/R2）：
 // 内部 3 个 agent、已停用、已删除/不存在、ACL 未授权。产线内建 agent
-// （quick-answer / smart-reasoning 等已注册项）保留。ACL 解析器缺失或
-// 报错时整批丢弃（fail-closed）。已停用与删除检查只针对非内建项：
-// 内建 agent 不落库，无法也不应做存在性查询。
-func (h *AuthHandler) sanitizeBoundAgentIDs(
-	ctx context.Context, tenantID uint64, ids []string,
-) []string {
+// （quick-answer / smart-reasoning 等已注册项）保留。
+// 判定顺序：停用检查先于内建短路；内建只跳过存在性查询。
+// ACL 解析器缺失/报错时整批丢弃（fail-closed，不阻断页面）。
+// 停用/删除依赖缺失时返回错误，由调用方 500 fail-closed。
+func filterBoundAgentIDs(
+	ctx context.Context, tenantID uint64, ids []string, deps boundAgentFilterDeps,
+) ([]string, error) {
 	candidates := make([]string, 0, len(ids))
 	seen := make(map[string]struct{}, len(ids))
 	for _, id := range ids {
@@ -184,57 +220,53 @@ func (h *AuthHandler) sanitizeBoundAgentIDs(
 		candidates = append(candidates, id)
 	}
 	if len(candidates) == 0 {
-		return nil
+		return nil, nil
 	}
 	allowed, err := access.FilterReadableAgentIDs(ctx, candidates)
 	if err != nil {
 		logger.Warnf(ctx,
 			"Failed to filter bound agents for workspace %d: %v", tenantID, err)
-		return nil
+		return nil, nil
+	}
+	if deps.disabled == nil || deps.agents == nil {
+		return nil, errBoundAgentFilterUnavailable
 	}
 
-	disabledIDs := make(map[string]struct{})
-	if h.disabledAgentRepo != nil {
-		disabled, err := h.disabledAgentRepo.ListDisabledOwnAgentIDs(ctx, tenantID)
-		if err != nil {
-			logger.Warnf(ctx,
-				"Failed to list disabled agent IDs for workspace %d: %v", tenantID, err)
-			return nil
-		}
-		for _, id := range disabled {
-			disabledIDs[id] = struct{}{}
-		}
+	disabled, err := deps.disabled.ListDisabledOwnAgentIDs(ctx, tenantID)
+	if err != nil {
+		logger.Warnf(ctx,
+			"Failed to list disabled agent IDs for workspace %d: %v", tenantID, err)
+		return nil, err
+	}
+	disabledIDs := make(map[string]struct{}, len(disabled))
+	for _, id := range disabled {
+		disabledIDs[id] = struct{}{}
 	}
 
 	kept := make([]string, 0, len(allowed))
 	for _, id := range allowed {
+		// R2-M2：停用优先于内建短路，停用的产线内建也要剔除。
+		if _, isDisabled := disabledIDs[id]; isDisabled {
+			continue
+		}
 		if types.IsBuiltinAgentID(id) {
 			kept = append(kept, id)
 			continue
 		}
-		if _, disabled := disabledIDs[id]; disabled {
-			continue
-		}
-		// 未注入 agent 服务（局部 DI / 测试装配）时无法确认删除状态，
-		// 保持原有可见性；生产路径总会注入。
-		if h.customAgentService == nil {
-			kept = append(kept, id)
-			continue
-		}
-		if _, err := h.customAgentService.GetAgentByID(ctx, id); err != nil {
+		if _, err := deps.agents.GetAgentByID(ctx, id); err != nil {
 			// 已删除或不存在：静默剔除，不阻断页面打开。
 			continue
 		}
 		kept = append(kept, id)
 	}
-	return kept
+	return kept, nil
 }
 
-// boundAgentFilterContext 为未认证出口（Login / ValidateToken / SwitchTenant）
-// 补上活动租户上下文与 Caller，供统一过滤函数使用解析器与工作区查询。
-// 已有同租户 Caller 时沿用其角色；否则按成员关系取角色，取不到按 viewer
-// 兜底，避免把绑定整体清空（F4）。
-func (h *AuthHandler) boundAgentFilterContext(
+// boundAgentFilterContext 为未认证出口（Login / ValidateToken / SwitchTenant /
+// 云之家 / OIDC）补上活动租户上下文与 Caller。已有同租户 Caller 时沿用其
+// 角色；系统管理员即使没有成员行也按 Admin/AllowAll 处理（R2-M4），
+// 其余按成员关系取角色，取不到按 viewer 兜底。
+func boundAgentFilterContext(
 	ctx context.Context, user *types.User, tenantID uint64,
 	memberships []types.Membership,
 ) context.Context {
@@ -250,8 +282,14 @@ func (h *AuthHandler) boundAgentFilterContext(
 				break
 			}
 		}
+		if user.IsSystemAdmin {
+			role = types.TenantRoleAdmin
+		}
 		caller = types.Caller{TenantID: tenantID, UserID: user.ID, Role: role}
 	}
 	scoped := context.WithValue(ctx, types.TenantIDContextKey, tenantID)
+	if user.IsSystemAdmin {
+		scoped = context.WithValue(scoped, types.SystemAdminContextKey, true)
+	}
 	return types.WithCaller(scoped, caller)
 }

@@ -322,8 +322,8 @@ func (s *PermissionGroupAdminService) ReplaceUserGrants(
 		return nil, err
 	}
 	addedGrants := addedGrantRefs(oldGrants, cleanGrants)
-	// 显式清空 grants 是撤权路径，不为空才要求用户存在（F3）。
-	if len(cleanGrants) > 0 {
+	// 只有真正新增 grant 才要求用户存在；纯撤权/幂等回写不校验（F3/R2-L1）。
+	if len(addedGrants) > 0 {
 		if err := s.ensureUsersExist(ctx, tenantID, []string{cleanUserID}); err != nil {
 			return nil, err
 		}

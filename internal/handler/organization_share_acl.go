@@ -23,9 +23,6 @@ func filterOrgMineKBShares(
 			mine = append(mine, share.KnowledgeBase)
 		}
 	}
-	if len(mine) == 0 {
-		return shares, nil
-	}
 	visible, err := access.FilterReadableKBs(ctx, mine)
 	if err != nil {
 		return nil, err
@@ -36,7 +33,10 @@ func filterOrgMineKBShares(
 	}
 	filtered := make([]*types.KnowledgeBaseShare, 0, len(shares))
 	for _, share := range shares {
-		if share != nil && share.SourceTenantID == tenantID && share.KnowledgeBase != nil {
+		if share == nil {
+			continue
+		}
+		if share.SourceTenantID == tenantID && share.KnowledgeBase != nil {
 			if _, ok := allowed[share.KnowledgeBase.ID]; !ok {
 				continue
 			}
@@ -56,9 +56,6 @@ func filterOrgMineAgentShares(
 			mine = append(mine, share.Agent)
 		}
 	}
-	if len(mine) == 0 {
-		return shares, nil
-	}
 	visible, err := access.FilterReadableAgents(ctx, mine)
 	if err != nil {
 		return nil, err
@@ -69,7 +66,10 @@ func filterOrgMineAgentShares(
 	}
 	filtered := make([]*types.AgentShare, 0, len(shares))
 	for _, share := range shares {
-		if share != nil && share.SourceTenantID == tenantID && share.Agent != nil {
+		if share == nil {
+			continue
+		}
+		if share.SourceTenantID == tenantID && share.Agent != nil {
 			if _, ok := allowed[share.Agent.ID]; !ok {
 				continue
 			}
@@ -90,9 +90,6 @@ func filterOrgMineAgentItems(
 			mine = append(mine, item.Agent)
 		}
 	}
-	if len(mine) == 0 {
-		return items, nil
-	}
 	visible, err := access.FilterReadableAgents(ctx, mine)
 	if err != nil {
 		return nil, err
@@ -103,7 +100,10 @@ func filterOrgMineAgentItems(
 	}
 	filtered := make([]*types.OrganizationSharedAgentItem, 0, len(items))
 	for _, item := range items {
-		if item != nil && item.IsMine && item.Agent != nil {
+		if item == nil {
+			continue
+		}
+		if item.IsMine && item.Agent != nil {
 			if _, ok := allowed[item.Agent.ID]; !ok {
 				continue
 			}
@@ -111,6 +111,50 @@ func filterOrgMineAgentItems(
 		filtered = append(filtered, item)
 	}
 	return filtered, nil
+}
+
+// filterOrgMineCarriedKBItems 只过滤「本租户 agent 携带」的 KB 列表项
+// （ShareID 为空表示不是直接共享）。直接共享项已由 service 层过滤，
+// 这里不重复处理。解析器缺失/故障返回错误，由调用方按 500 拒绝。
+func filterOrgMineCarriedKBItems(
+	ctx context.Context, tenantID uint64,
+	items []*types.OrganizationSharedKnowledgeBaseItem,
+) ([]*types.OrganizationSharedKnowledgeBaseItem, error) {
+	mine := make([]*types.KnowledgeBase, 0, len(items))
+	for _, item := range items {
+		if isMineCarriedKB(item, tenantID) {
+			mine = append(mine, item.KnowledgeBase)
+		}
+	}
+	if len(mine) == 0 {
+		return items, nil
+	}
+	visible, err := access.FilterReadableKBs(ctx, mine)
+	if err != nil {
+		return nil, err
+	}
+	allowed := make(map[string]struct{}, len(visible))
+	for _, kb := range visible {
+		allowed[kb.ID] = struct{}{}
+	}
+	filtered := make([]*types.OrganizationSharedKnowledgeBaseItem, 0, len(items))
+	for _, item := range items {
+		if isMineCarriedKB(item, tenantID) {
+			if _, ok := allowed[item.KnowledgeBase.ID]; !ok {
+				continue
+			}
+		}
+		filtered = append(filtered, item)
+	}
+	return filtered, nil
+}
+
+// isMineCarriedKB 判定是否为当前租户 agent 携带的 KB 列表项。
+func isMineCarriedKB(
+	item *types.OrganizationSharedKnowledgeBaseItem, tenantID uint64,
+) bool {
+	return item != nil && item.IsMine && item.ShareID == "" &&
+		item.KnowledgeBase != nil
 }
 
 // filterOrgOwnKBIDs 对批量共享 KB ID 做 ACL 过滤。
@@ -121,9 +165,6 @@ func filterOrgMineAgentItems(
 func filterOrgOwnKBIDs(
 	ctx context.Context, tenantID uint64, ids []string,
 ) ([]string, error) {
-	if len(ids) == 0 {
-		return ids, nil
-	}
 	kbs := make([]*types.KnowledgeBase, 0, len(ids))
 	for _, id := range ids {
 		if id == "" {

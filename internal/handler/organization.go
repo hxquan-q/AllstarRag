@@ -276,6 +276,16 @@ func (h *OrganizationHandler) buildResourceCountsByOrg(ctx context.Context, orgs
 					kbIDs = agent.Config.KnowledgeBases
 				}
 			}
+			// R2-M1：本租户 agent 携带的 KB 先过 ACL 再计数；跨租户 agent
+			// 的 KB 由共享授权表达，不走本租户 ACL。
+			if agent.TenantID == tenantID && len(kbIDs) > 0 {
+				filteredIDs, filterErr := filterOrgOwnKBIDs(ctx, tenantID, kbIDs)
+				if filterErr != nil {
+					logger.Warnf(ctx, "buildResourceCountsByOrg filter carried KBs: %v", filterErr)
+					return nil
+				}
+				kbIDs = filteredIDs
+			}
 			for _, kbID := range kbIDs {
 				if kbID != "" && !directSet[kbID] {
 					directSet[kbID] = true
@@ -583,12 +593,19 @@ func (h *OrganizationHandler) PreviewByInviteCode(c *gin.Context) {
 	members, _ := h.orgService.ListTenantMembers(ctx, org.ID)
 	memberCount := len(members)
 
-	// Get shared knowledge bases count
-	shares, _ := h.shareService.ListSharesByOrganization(ctx, org.ID)
-	shareCount := len(shares)
-	// Get shared agents count
-	agentShares, _ := h.agentShareService.ListSharesByOrganization(ctx, org.ID)
-	agentShareCount := len(agentShares)
+	// R2-L4：共享计数同样剔除 IsMine 未授权项；解析器缺失按 0 fail-closed。
+	shareCount := 0
+	if shares, err := h.shareService.ListSharesByOrganization(ctx, org.ID); err == nil {
+		if filtered, filterErr := filterOrgMineKBShares(ctx, tenantID, shares); filterErr == nil {
+			shareCount = len(filtered)
+		}
+	}
+	agentShareCount := 0
+	if agentShares, err := h.agentShareService.ListSharesByOrganization(ctx, org.ID); err == nil {
+		if filtered, filterErr := filterOrgMineAgentShares(ctx, tenantID, agentShares); filterErr == nil {
+			agentShareCount = len(filtered)
+		}
+	}
 
 	// Check if caller's tenant is already a member
 	_, memberErr := h.orgService.GetTenantMember(ctx, org.ID, tenantID)
@@ -1726,7 +1743,9 @@ func (h *OrganizationHandler) listSpaceKnowledgeBasesInOrganization(ctx context.
 		}
 	}
 
-	return merged, nil
+	// R2-M1：本租户 agent 携带的 KB（all / selected 两种模式）再走一次
+	// 知识库 ACL；直接共享项已由 service 层过滤，这里只处理携带项。
+	return filterOrgMineCarriedKBItems(ctx, tenantID, merged)
 }
 
 // ListOrganizationSharedKnowledgeBases lists all knowledge bases in the given organization (including those shared by the current tenant and those from shared agents), for the list page when a space is selected.
@@ -1883,13 +1902,17 @@ func (h *OrganizationHandler) toOrgResponse(ctx context.Context, org *types.Orga
 		resp.MemberCount = len(members)
 	}
 
-	// Get shared knowledge base count for this organization
+	// R2-L4：共享计数剔除 IsMine 未授权项；解析器缺失保持 0（fail-closed）。
 	if shares, err := h.shareService.ListSharesByOrganization(ctx, org.ID); err == nil {
-		resp.ShareCount = len(shares)
+		if filtered, filterErr := filterOrgMineKBShares(ctx, currentTenantID, shares); filterErr == nil {
+			resp.ShareCount = len(filtered)
+		}
 	}
-	// Get shared agent count for this organization
 	if agentShares, err := h.agentShareService.ListSharesByOrganization(ctx, org.ID); err == nil {
-		resp.AgentShareCount = len(agentShares)
+		if filtered, filterErr := filterOrgMineAgentShares(
+			ctx, currentTenantID, agentShares); filterErr == nil {
+			resp.AgentShareCount = len(filtered)
+		}
 	}
 
 	// Get current tenant's role in this organization
