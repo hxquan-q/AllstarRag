@@ -916,6 +916,8 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		// T22/AC-29：后台调度器不经过 HTTP 中间件，必须在这里把 KB 读解析器
 		// 挂到基 ctx；automation/agent 协作派生上下文会继承该解析器，
 		// 缺失时后台读路径 fail-closed。
+		// A1/H-1：派生点（ownerContext/workerContext）每轮换新的记忆化 holder，
+		// 基 ctx 只承载解析器，不再成为跨轮缓存的来源。
 		bgCtx := access.WithKBReadACL(context.Background(), kbReadACL)
 		collaboration.Runtime.Start(bgCtx)
 		automations.Start(bgCtx)

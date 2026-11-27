@@ -1052,6 +1052,7 @@ func knowledgeSearchOptions(request *SearchKnowledgeRequest) (*types.KnowledgeSe
 // @Param        resource_urls  query     string  false  "文件引用形式，public 返回可加载直链"  Enums(handle, public)  default(handle)
 // @Success      200         {string}  string  "SSE 事件流"
 // @Failure      400         {object}  errors.AppError          "请求参数错误"
+// @Failure      404         {object}  errors.AppError          "会话或智能体不存在"
 // @Security     Bearer
 // @Security     ApiKeyAuth
 // @Router       /knowledge-chat/{session_id} [post]
@@ -1082,6 +1083,7 @@ func (h *Handler) KnowledgeQA(c *gin.Context) {
 // @Param        resource_urls  query     string  false  "文件引用形式，public 返回可加载直链"  Enums(handle, public)  default(handle)
 // @Success      200         {string}  string  "SSE 事件流"
 // @Failure      400         {object}  errors.AppError          "请求参数错误"
+// @Failure      404         {object}  errors.AppError          "会话或智能体不存在"
 // @Security     Bearer
 // @Security     ApiKeyAuth
 // @Router       /agent-chat/{session_id} [post]

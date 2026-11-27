@@ -11,6 +11,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/agent"
 	"github.com/Tencent/WeKnora/internal/agent/hitl"
 	"github.com/Tencent/WeKnora/internal/agent/tools"
+	"github.com/Tencent/WeKnora/internal/application/access"
 	"github.com/Tencent/WeKnora/internal/automation"
 	"github.com/Tencent/WeKnora/internal/event"
 	"github.com/Tencent/WeKnora/internal/logger"
@@ -207,7 +208,9 @@ func (s *AutomationService) ownerContext(ctx context.Context, a *types.Automatio
 	ctx = types.WithPrincipal(ctx, types.Principal{
 		Type: types.PrincipalWebUser, ID: a.OwnerUserID, ActingVia: types.AutomationActingVia(a.ID),
 	})
-	return ctx, nil
+	// A1/H-1：每轮从进程基 ctx 派生时换一个全新的 ACL holder，避免长期复用
+	// 第一轮的记忆化结果；撤权在下一轮 run 生效。
+	return access.WithFreshKBReadACL(ctx), nil
 }
 
 // runOnce executes run, or continues it from its answered approval.

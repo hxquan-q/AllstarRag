@@ -188,9 +188,10 @@ func newFileServeHandler(
 			return
 		}
 
-		// T21/AC-28：已注册资源不能只靠路径租户放行，必须反查所属知识库
-		// 并过读 ACL。非 KB 绑定（纯消息产物）回落到下面的路径租户校验。
-		if resourceResolved {
+		// T21/AC-28：所有引用（含裸物理路径）都先反查所属知识库并过读 ACL。
+		// A5/M-3：非 resource:// 的路径由目录按 tenant location hash 反查，
+		// 命中绑定 KB 时必须过 ACL，不能只校验路径租户。
+		if resourceCatalog != nil {
 			state, aclErr := checkResourceKBRead(
 				c.Request.Context(), resourceCatalog, reference, tenant.ID)
 			if aclErr != nil {
@@ -204,26 +205,22 @@ func newFileServeHandler(
 				c.JSON(http.StatusForbidden, gin.H{"error": "forbidden: resource not accessible"})
 				return
 			}
-			if state == resourceKBNotBound {
-				// 非 KB 读路径：资源没有知识库绑定，沿用既有的路径租户校验。
+			// A9/F1：已注册资源且无 KB 绑定时，租户以 resource.TenantID 为权威
+			// （resolveCatalogResource 已校验），不再按物理路径首段数字误判；
+			// 未注册路径（查不到资源与绑定）仍保留既有的路径租户校验。
+			if state == resourceKBNotBound && !resourceResolved {
 				if err := secutils.ValidateStoragePathTenant(filePath, tenant.ID); err != nil {
 					c.JSON(http.StatusForbidden, gin.H{"error": "forbidden: file path not accessible"})
 					return
 				}
 			}
-		}
-
-		// A registered resource's tenant is authoritative. Physical provider
-		// paths remain an internal locator and are not required to encode access
-		// control metadata (some cloud layouts contain other numeric segments).
-		if !resourceResolved {
-			if err := secutils.ValidateStoragePathTenant(filePath, tenant.ID); err != nil {
-				logger.Warnf(c.Request.Context(),
-					"[Router] /files denied cross-tenant or invalid path: tenant_id=%d file_path=%q err=%v",
-					tenant.ID, filePath, err)
-				c.JSON(http.StatusForbidden, gin.H{"error": "forbidden: file path not accessible"})
-				return
-			}
+		} else if err := secutils.ValidateStoragePathTenant(filePath, tenant.ID); err != nil {
+			// 没有资源目录时无法反查绑定，沿用既有的路径租户校验。
+			logger.Warnf(c.Request.Context(),
+				"[Router] /files denied cross-tenant or invalid path: tenant_id=%d file_path=%q err=%v",
+				tenant.ID, filePath, err)
+			c.JSON(http.StatusForbidden, gin.H{"error": "forbidden: file path not accessible"})
+			return
 		}
 
 		backendID, provider := parseStorageTarget(filePath)
@@ -243,7 +240,9 @@ func newFileServeHandler(
 		}
 
 		contentType, inline := secutils.SafeContentTypeByFilename(filePath)
-		streamStoredFile(c, reader, contentType, inline, "public, max-age=86400", "/files", filePath)
+		// A6/M-4：响应按调用者身份判定，禁止 CDN/网关把它当公共缓存复用给
+		// 其他用户（private 仍允许浏览器端缓存）。
+		streamStoredFile(c, reader, contentType, inline, "private, max-age=86400", "/files", filePath)
 	}
 }
 

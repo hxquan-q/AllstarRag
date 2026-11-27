@@ -15,6 +15,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/agent/hitl"
 	"github.com/Tencent/WeKnora/internal/agent/operations"
 	"github.com/Tencent/WeKnora/internal/agent/tools"
+	"github.com/Tencent/WeKnora/internal/application/access"
 	"github.com/Tencent/WeKnora/internal/event"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
@@ -412,7 +413,8 @@ func (s *AgentCollaboration) workerContext(ctx context.Context, scope collaborat
 		principal.ActingVia = previous.ActingVia
 	}
 	ctx = types.WithPrincipal(ctx, principal)
-	return ctx, nil
+	// A1/H-1：每个 worker 派生上下文换新的 ACL holder，撤权在下一轮生效。
+	return access.WithFreshKBReadACL(ctx), nil
 }
 
 func (s *AgentCollaboration) run(ctx context.Context, w collaboration.Work) (collaboration.Result, error) {

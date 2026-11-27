@@ -1601,20 +1601,18 @@ func (s *agentService) getKnowledgeBaseInfos(ctx context.Context, kbIDs []string
 
 	kbInfos := make([]*agent.KnowledgeBaseInfo, 0, len(kbIDs))
 	caller := types.CallerFromContext(ctx)
+	// A10/L12：CallerFromContext 在 ctx 只带租户时会拼出一个碎片身份，
+	// 无法证明这是经过认证的调用者。只有显式写入的 caller 才能读同租户 KB。
+	_, hasCaller := ctx.Value(types.CallerContextKey).(types.Caller)
 
 	for _, kbID := range kbIDs {
 		// Get knowledge base details
 		kb, err := s.knowledgeBaseService.GetKnowledgeBaseByID(ctx, kbID)
 		if err != nil {
-			logger.Warnf(ctx, "Failed to get knowledge base %s: %v", secutils.SanitizeForLog(kbID), err)
-			kbInfos = append(kbInfos, &agent.KnowledgeBaseInfo{
-				ID:          kbID,
-				Name:        kbID,
-				Type:        "document",
-				Description: "",
-				DocCount:    0,
-				RecentDocs:  []agent.RecentDocInfo{},
-			})
+			// A10/L12：单库查询失败直接跳过，不得以 ID-only 占位元数据进入
+			// system prompt（那是不可验证、也未经 ACL 的名称来源）。
+			logger.Warnf(ctx, "Skipping knowledge base %s after lookup failure: %v",
+				secutils.SanitizeForLog(kbID), err)
 			continue
 		}
 
@@ -1627,6 +1625,11 @@ func (s *agentService) getKnowledgeBaseInfos(ctx context.Context, kbIDs []string
 		// T21/AC-32/D44：同租户知识库必须通过读 ACL 才能把名称与文档元数据
 		// 写进 system prompt；跨租户（共享 agent）元数据沿用既有共享授权口径。
 		if kb.TenantID == caller.TenantID {
+			if !hasCaller {
+				logger.Warnf(ctx, "Skipping same-tenant knowledge base %s metadata: no caller in context",
+					secutils.SanitizeForLog(kbID))
+				continue
+			}
 			allowed, aclErr := access.CheckKBRead(ctx, kb.ID, kb.TenantID)
 			if aclErr != nil {
 				return nil, aclErr

@@ -1807,21 +1807,16 @@ func (s *Service) HandleMessage(ctx context.Context, msg *IncomingMessage, chann
 	sessionCtx := context.WithValue(ctx, types.TenantInfoContextKey, tenant)
 	sessionCtx = withIMIdentity(sessionCtx, channel, msg)
 
-	// 2. Resolve or create a WeKnora session
+	// 2. Resolve the channel-bound agent (optional). A11/L16：机器主体也必须
+	// 过 agent 读 ACL；显式拒绝按「未绑定 agent」处理，该 agent 不得进入
+	// 会话映射、命令输出或 QA。
+	var customAgent *types.CustomAgent
+	customAgent, agentID = s.channelAgent(sessionCtx, agentID)
+
+	// 3. Resolve or create a WeKnora session
 	channelSession, err := s.resolveSession(sessionCtx, msg, tenantID, agentID, channelID, channel.SessionMode)
 	if err != nil {
 		return fmt.Errorf("resolve session: %w", err)
-	}
-
-	// 3. Resolve custom agent (optional)
-	var customAgent *types.CustomAgent
-	if agentID != "" {
-		agent, err := s.agentService.GetAgentByID(sessionCtx, agentID)
-		if err != nil {
-			logger.Warnf(ctx, "[IM] Failed to get agent %s: %v, using default", agentID, err)
-		} else {
-			customAgent = agent
-		}
 	}
 
 	// ── Slash-command dispatch ──

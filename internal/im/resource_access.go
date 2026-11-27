@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	"github.com/Tencent/WeKnora/internal/application/access"
+	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 	secutils "github.com/Tencent/WeKnora/internal/utils"
@@ -67,12 +68,25 @@ func (s *Service) authorizeOutboundResource(
 		return access.ErrForbidden
 	}
 	for _, kbID := range origins.KnowledgeBaseIDs {
-		// 跨租户仍要求该 KB 在 agent 授权范围内；同租户由 ACL 判定。
-		if owner != tenant.ID && !outboundKBInScope(agent, kbIDs, kbID) {
+		// A4/M-2：无论同租户还是跨租户，都要落在 agent 的 KB 范围内
+		// （AC-32 agent∩KB），否则出站文件会超出 agent 授权范围。
+		if !outboundKBInScope(agent, kbIDs, kbID) {
 			continue
 		}
 		kb, err := s.kbService.GetKnowledgeBaseByIDOnly(ctx, kbID)
 		if err != nil || kb == nil || kb.TenantID != owner {
+			continue
+		}
+		if owner == tenant.ID {
+			// A3/M-1：同租户绑定文件与 T21 /files 同语义——反查绑定 KB
+			// 后过读 ACL 即可，不套用只服务 KB 渲染面的 exports 限制。
+			allowed, aclErr := access.CheckKBRead(ctx, kbID, owner)
+			if aclErr != nil {
+				return aclErr
+			}
+			if allowed {
+				return nil
+			}
 			continue
 		}
 		grant, err := access.ResolveKB(ctx, access.KBRequest{Caller: caller}, kb,
@@ -85,6 +99,37 @@ func (s *Service) authorizeOutboundResource(
 		}
 	}
 	return access.ErrForbidden
+}
+
+// channelAgent 解析 channel 绑定的 agent，并按机器主体的有效集合收窄。
+// 显式拒绝按「无 agent」处理（A11/L16）；解析器缺失时不丢弃 agent——那属
+// 装配故障，下游 KB/文件读路径仍会 fail-closed，不把故障误判成撤权。
+func (s *Service) channelAgent(ctx context.Context, agentID string) (*types.CustomAgent, string) {
+	if agentID == "" {
+		return nil, ""
+	}
+	agent, err := s.agentService.GetAgentByID(ctx, agentID)
+	if err != nil || agent == nil {
+		logger.Warnf(ctx, "[IM] Failed to get agent %s: %v, using default", agentID, err)
+		return nil, agentID
+	}
+	if agent.TenantID == 0 {
+		// 没有归属租户就无从判定有效集合，属数据/装配异常；下游 KB/文件读路径
+		// 仍 fail-closed，不把这种异常当成一次授权撤销。
+		logger.Warnf(ctx, "[IM] Channel agent %s has no tenant; downstream reads stay fail-closed", agentID)
+		return agent, agentID
+	}
+	allowed, aclErr := access.CheckAgentRead(ctx, agent.ID, agent.TenantID)
+	if aclErr != nil {
+		logger.Warnf(ctx, "[IM] Channel agent %s ACL unavailable: %v; downstream reads stay fail-closed",
+			agentID, aclErr)
+		return agent, agentID
+	}
+	if !allowed {
+		logger.Warnf(ctx, "[IM] Channel agent %s is not readable by the bot; treating the channel as unbound", agentID)
+		return nil, ""
+	}
+	return agent, agentID
 }
 
 func outboundKBInScope(agent *types.CustomAgent, kbIDs []string, kbID string) bool {

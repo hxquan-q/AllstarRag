@@ -47,6 +47,20 @@ func WithKBReadACL(ctx context.Context, acl KBReadACL) context.Context {
 	return context.WithValue(ctx, types.KBReadACLContextKey, &kbACLHolder{acl: acl})
 }
 
+// WithFreshKBReadACL 为派生出来的长生命周期上下文换一个新的记忆化 holder，
+// 复用同一个解析器。后台调度器（automation / agent 协作）每一轮都从进程基
+// ctx 派生执行上下文；若继承基 ctx 上那个请求级 holder，第一轮解析结果会被
+// 长期复用，撤权无法在下一轮生效（A1/H-1）。
+//
+// 未挂解析器时原样返回：读路径继续 fail-closed，不会凭空放行。
+func WithFreshKBReadACL(ctx context.Context) context.Context {
+	holder, ok := kbACLHolderFromContext(ctx)
+	if !ok {
+		return ctx
+	}
+	return context.WithValue(ctx, types.KBReadACLContextKey, &kbACLHolder{acl: holder.acl})
+}
+
 // effectiveAccess 返回并记忆化 caller 的有效集合。只缓存成功结果：
 // 解析失败可能来自请求取消等瞬时故障，同请求重试（例如 detach 后的
 // 后台任务）不应命中旧错误。

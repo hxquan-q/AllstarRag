@@ -310,7 +310,8 @@ func (h *CustomAgentHandler) CreateAgent(c *gin.Context) {
 // @Param        id   path      string  true  "智能体ID"  extensions(x-agent=agent_id)
 // @Success      200  {object}  handler.DataResponse{data=types.CustomAgent}  "智能体详情"
 // @Failure      400  {object}  errors.AppError         "请求参数错误"
-// @Failure      404  {object}  errors.AppError         "智能体不存在"
+// @Failure      404  {object}  errors.AppError         "智能体不存在或不可见"
+// @Failure      503  {object}  errors.AppError         "权限校验服务不可用"
 // @Security     Bearer
 // @Security     ApiKeyAuth
 // @x-agent      {"id":"agent.get","risk":"read"}

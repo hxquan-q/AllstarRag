@@ -27,6 +27,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
 
+	"github.com/Tencent/WeKnora/internal/application/access"
 	"github.com/Tencent/WeKnora/internal/application/service"
 	"github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/logger"
@@ -185,7 +186,12 @@ func (h *Handler) SandboxTerminalWS(c *gin.Context) {
 		return
 	}
 
-	ctx := c.Request.Context()
+	// A2/H-2：这条 WS 路由注册在全局 KBReadACL 中间件之前，握手又无法携带
+	// Authorization。票据鉴权已确认用户/租户身份，这里补挂解析器，让
+	// terminalProvisionPin → resolveAgent 的 agent 读 ACL 能正常判定；
+	// 解析器缺失时不注入，provisioning 按 fail-closed 拒绝。
+	ctx := access.WithKBReadACL(c.Request.Context(), h.kbReadACL)
+	c.Request = c.Request.WithContext(ctx)
 
 	release, ok := sessionTerminalLimiter.acquire(sessionID)
 	if !ok {
@@ -283,6 +289,10 @@ func (h *Handler) terminalProvisionPin(
 	if !allowProvision || h == nil || c == nil {
 		return service.SandboxPin{}
 	}
+	// A2/H-2：provisioning 会通过 resolveAgent 过 agent 读 ACL。WS 握手在
+	// 票据鉴权后已注入；从其他内部入口直接调用时由 Handler 补挂，解析器
+	// 缺失仍 fail-closed（不注入即拒绝，不会放行）。
+	ctx = access.WithKBReadACL(ctx, h.kbReadACL)
 	agentID := strings.TrimSpace(c.Query("agent_id"))
 	if agentID == "" {
 		return service.SandboxPin{}
