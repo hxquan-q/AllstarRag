@@ -1122,6 +1122,17 @@ func (h *AuthHandler) AutoSetup(c *gin.Context) {
 	}
 
 	tenant, _ := h.tenantService.GetTenantByID(ctx, user.TenantID)
+	memberships := []types.Membership{{
+		TenantID:   user.TenantID,
+		TenantName: tenantNameOrEmpty(tenant),
+		Role:       types.TenantRoleOwner,
+	}}
+
+	// T21：登录/序列化出口统一过滤历史 agent 绑定（与 /auth/me、云之家同一口径）。
+	// 过滤失败只清当前工作区键，不影响自动登录成功返回。
+	filterCtx := boundAgentFilterContext(ctx, user, user.TenantID, memberships)
+	user.Preferences = h.filterActiveTenantBoundAgents(
+		filterCtx, user.Preferences, user.TenantID)
 
 	logger.Info(ctx, "Auto-setup: completed successfully")
 	c.JSON(http.StatusOK, dto.NewAuthLoginResponse(&types.LoginResponse{
@@ -1129,11 +1140,7 @@ func (h *AuthHandler) AutoSetup(c *gin.Context) {
 		Message:      "Auto-setup successful",
 		User:         user,
 		ActiveTenant: tenant,
-		Memberships: []types.Membership{{
-			TenantID:   user.TenantID,
-			TenantName: tenantNameOrEmpty(tenant),
-			Role:       types.TenantRoleOwner,
-		}},
+		Memberships:  memberships,
 		Token:        accessToken,
 		RefreshToken: refreshToken,
 	}))

@@ -268,16 +268,24 @@ func (h *AuthHandler) RegisterByInvite(c *gin.Context) {
 	}
 
 	tenant, _ := h.tenantService.GetTenantByID(ctx, inv.TenantID)
+	memberships := []types.Membership{{
+		TenantID:   inv.TenantID,
+		TenantName: tenantNameOrEmpty(tenant),
+		Role:       inv.Role,
+	}}
+
+	// T21：注册也是序列化出口，过滤邀请空间的历史 agent 绑定；其他工作区
+	// 的键原样保留。过滤失败只回显空集，不得阻断注册成功返回。
+	filterCtx := boundAgentFilterContext(ctx, user, inv.TenantID, memberships)
+	user.Preferences = h.filterActiveTenantBoundAgents(
+		filterCtx, user.Preferences, inv.TenantID)
+
 	c.JSON(http.StatusCreated, dto.NewAuthLoginResponse(&types.LoginResponse{
 		Success:      true,
 		Message:      "Registration successful",
 		User:         user,
 		ActiveTenant: tenant,
-		Memberships: []types.Membership{{
-			TenantID:   inv.TenantID,
-			TenantName: tenantNameOrEmpty(tenant),
-			Role:       inv.Role,
-		}},
+		Memberships:  memberships,
 		Token:        accessToken,
 		RefreshToken: refreshToken,
 	}))

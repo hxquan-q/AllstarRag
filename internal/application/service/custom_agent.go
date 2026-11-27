@@ -600,6 +600,15 @@ func (s *customAgentService) getSuggestedQuestions(
 	if err != nil {
 		return nil, err
 	}
+	// T21/AC-27：建议问题属 agent 使用路径。未授权按不存在拒绝；
+	// 解析器缺失/报错同样拒绝（AC-29/D41）。
+	allowed, aclErr := access.CheckAgentRead(ctx, agent.ID, agent.TenantID)
+	if aclErr != nil {
+		return nil, aclErr
+	}
+	if !allowed {
+		return nil, ErrAgentNotFound
+	}
 
 	var curated []types.SuggestedQuestion
 	starterMode := types.SuggestionModeKnowledge

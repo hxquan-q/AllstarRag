@@ -268,6 +268,10 @@ func (h *Handler) parseQARequest(c *gin.Context, logPrefix string) (*qaRequestCo
 
 	// Get custom agent if agent_id is provided. Backend resolves shared agent from share relation (no client-provided tenant).
 	customAgent, effectiveTenantID, sharedAgentReadOnly := h.resolveAgent(ctx, c, request.AgentID, request.AgentSourceTenantID)
+	if agentUseDenied(c) {
+		// T21/AC-27：agent 存在但对调用者不可读，按不存在拒绝，不得回退默认配置。
+		return nil, nil, errors.NewNotFoundError("Agent not found")
+	}
 	if request.AgentSourceTenantID != 0 && customAgent == nil {
 		return nil, nil, errors.NewNotFoundError("Shared agent not found")
 	}
@@ -662,6 +666,18 @@ func (h *Handler) resolveAgent(
 	if sourceTenantID == 0 {
 		agent, err := h.customAgentService.GetAgentByID(ctx, agentID)
 		if err == nil && agent != nil {
+			// T21/AC-27：自身 agent 也是使用路径，必须过读 ACL。
+			// 未授权按不存在处理；解析器缺失/报错同样拒绝（AC-29/D41），
+			// 且不再回退到共享 agent，避免同 ID 影子绕过。
+			allowed, aclErr := access.CheckAgentRead(ctx, agent.ID, agent.TenantID)
+			if aclErr != nil {
+				logger.Warnf(ctx, "Agent read ACL unavailable for agent ID: %s, err: %v",
+					secutils.SanitizeForLog(agentID), aclErr)
+			}
+			if aclErr != nil || !allowed {
+				markAgentUseDenied(c)
+				return nil, 0, false
+			}
 			logger.Infof(ctx, "Using own agent: ID=%s, Name=%s, AgentMode=%s",
 				agent.ID, agent.Name, agent.Config.AgentMode)
 			return agent, 0, false

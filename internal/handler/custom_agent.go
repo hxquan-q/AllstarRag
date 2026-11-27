@@ -348,6 +348,12 @@ func (h *CustomAgentHandler) GetAgent(c *gin.Context) {
 		return
 	}
 
+	// T21/AC-27：详情属 agent 使用路径，未授权按不存在拒绝；
+	// 解析器缺失/报错同样拒绝（AC-29/D41）。
+	if !requireAgentReadable(c, agent) {
+		return
+	}
+
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"data":    agent,

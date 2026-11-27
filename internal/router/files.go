@@ -182,9 +182,35 @@ func newFileServeHandler(
 			c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized: workspace context missing"})
 			return
 		}
+		reference := filePath
 		filePath, resourceResolved, ok := resolveCatalogResource(c, resourceCatalog, filePath, tenant.ID)
 		if !ok {
 			return
+		}
+
+		// T21/AC-28：已注册资源不能只靠路径租户放行，必须反查所属知识库
+		// 并过读 ACL。非 KB 绑定（纯消息产物）回落到下面的路径租户校验。
+		if resourceResolved {
+			state, aclErr := checkResourceKBRead(
+				c.Request.Context(), resourceCatalog, reference, tenant.ID)
+			if aclErr != nil {
+				logger.Warnf(c.Request.Context(),
+					"[Router] /files denied: KB read ACL unavailable: tenant_id=%d reference=%q err=%v",
+					tenant.ID, reference, aclErr)
+				c.Status(http.StatusServiceUnavailable)
+				return
+			}
+			if state == resourceKBForbidden {
+				c.JSON(http.StatusForbidden, gin.H{"error": "forbidden: resource not accessible"})
+				return
+			}
+			if state == resourceKBNotBound {
+				// 非 KB 读路径：资源没有知识库绑定，沿用既有的路径租户校验。
+				if err := secutils.ValidateStoragePathTenant(filePath, tenant.ID); err != nil {
+					c.JSON(http.StatusForbidden, gin.H{"error": "forbidden: file path not accessible"})
+					return
+				}
+			}
 		}
 
 		// A registered resource's tenant is authoritative. Physical provider

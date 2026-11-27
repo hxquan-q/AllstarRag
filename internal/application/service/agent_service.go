@@ -502,16 +502,10 @@ func (s *agentService) resolveKBAndDocInfos(
 	kbIDs, kbTenantMap := knowledgeBaseScopesForPrompt(config)
 	kbInfos, err := s.getKnowledgeBaseInfos(ctx, kbIDs, kbTenantMap)
 	if err != nil {
-		logger.Warnf(ctx, "Failed to get knowledge base details, using IDs only: %v", err)
-		kbInfos = make([]*agent.KnowledgeBaseInfo, 0, len(kbIDs))
-		for _, kbID := range kbIDs {
-			kbInfos = append(kbInfos, &agent.KnowledgeBaseInfo{
-				ID:          kbID,
-				Name:        kbID,
-				Description: "",
-				DocCount:    0,
-			})
-		}
+		// AC-29/D44：解析器缺失或报错时不得回退为仅 ID 列表，KB 元数据整体
+		// 为空；跨租户共享元数据已在 getKnowledgeBaseInfos 内按既有口径处理。
+		logger.Warnf(ctx, "Failed to get knowledge base details, dropping KB metadata: %v", err)
+		kbInfos = []*agent.KnowledgeBaseInfo{}
 	}
 
 	selectedDocs, err := s.getSelectedDocumentInfos(ctx, config.KnowledgeIDs)
@@ -1606,6 +1600,7 @@ func (s *agentService) getKnowledgeBaseInfos(ctx context.Context, kbIDs []string
 	}
 
 	kbInfos := make([]*agent.KnowledgeBaseInfo, 0, len(kbIDs))
+	caller := types.CallerFromContext(ctx)
 
 	for _, kbID := range kbIDs {
 		// Get knowledge base details
@@ -1627,6 +1622,18 @@ func (s *agentService) getKnowledgeBaseInfos(ctx context.Context, kbIDs []string
 		if kb.IsTemporary {
 			logger.Debugf(ctx, "Skipping temporary knowledge base %s (%s) from prompt", kb.ID, kb.Name)
 			continue
+		}
+
+		// T21/AC-32/D44：同租户知识库必须通过读 ACL 才能把名称与文档元数据
+		// 写进 system prompt；跨租户（共享 agent）元数据沿用既有共享授权口径。
+		if kb.TenantID == caller.TenantID {
+			allowed, aclErr := access.CheckKBRead(ctx, kb.ID, kb.TenantID)
+			if aclErr != nil {
+				return nil, aclErr
+			}
+			if !allowed {
+				continue
+			}
 		}
 
 		// Document/FAQ listing below is tenant-scoped, so a directly shared KB
