@@ -58,9 +58,11 @@ func (c *InfoCommand) Execute(ctx context.Context, cmdCtx *CommandContext, _ []s
 	// ── Knowledge bases ──
 	// KBSelectionMode: "all" uses every KB under the tenant (IDs list is empty),
 	// "selected" uses the explicit KnowledgeBases list, "none"/empty means disabled.
+	// T22/AC-29：/info 属 KB 读路径，只能展示机器主体有效集合内的知识库；
+	// ListKnowledgeBases 已按 ACL 过滤，解析器缺失/报错时返回空而不是全量。
 	sb.WriteString("\n📚 **知识库**\n")
 	if cfg.KBSelectionMode == "all" {
-		kbs, err := c.kbService.ListKnowledgeBasesByTenantID(ctx, cmdCtx.TenantID)
+		kbs, err := c.kbService.ListKnowledgeBases(ctx)
 		if err == nil && len(kbs) > 0 {
 			for _, kb := range kbs {
 				sb.WriteString(fmt.Sprintf("  · %s\n", kb.Name))
@@ -70,21 +72,19 @@ func (c *InfoCommand) Execute(ctx context.Context, cmdCtx *CommandContext, _ []s
 			sb.WriteString("  全部启用\n")
 		}
 	} else if len(cfg.KnowledgeBases) > 0 {
-		kbs, err := c.kbService.ListKnowledgeBasesByTenantID(ctx, cmdCtx.TenantID)
-		if err == nil {
+		// fail-closed：取不到有效集合时不回显任何库名（含配置 ID）。
+		if kbs, err := c.kbService.ListKnowledgeBases(ctx); err == nil {
 			nameMap := make(map[string]string, len(kbs))
 			for _, kb := range kbs {
 				nameMap[kb.ID] = kb.Name
 			}
 			for _, id := range cfg.KnowledgeBases {
-				label := id
-				if n, ok := nameMap[id]; ok {
-					label = n
+				name, ok := nameMap[id]
+				if !ok {
+					continue
 				}
-				sb.WriteString(fmt.Sprintf("  · %s\n", label))
+				sb.WriteString(fmt.Sprintf("  · %s\n", name))
 			}
-		} else {
-			sb.WriteString(fmt.Sprintf("  已选择 %d 个\n", len(cfg.KnowledgeBases)))
 		}
 	} else {
 		sb.WriteString("  未配置\n")

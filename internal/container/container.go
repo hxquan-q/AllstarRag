@@ -882,6 +882,7 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		collaboration *service.AgentCollaboration, automations *service.AutomationService,
 		sessionService interfaces.SessionService,
 		messages *handler.MessageHandler, gate *approval.Gate, streams interfaces.StreamManager,
+		kbReadACL access.KBReadACL,
 	) {
 		rewind.SetSuspendedRuns(runs)
 		sessions.SetSuspendedRuns(broker, runs)
@@ -912,8 +913,12 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		}
 		mcp.SetRunResumer(sessions)
 		mcp.SetScheduledPromptRouter(automations.HandlesPrompt)
-		collaboration.Runtime.Start(context.Background())
-		automations.Start(context.Background())
+		// T22/AC-29：后台调度器不经过 HTTP 中间件，必须在这里把 KB 读解析器
+		// 挂到基 ctx；automation/agent 协作派生上下文会继承该解析器，
+		// 缺失时后台读路径 fail-closed。
+		bgCtx := access.WithKBReadACL(context.Background(), kbReadACL)
+		collaboration.Runtime.Start(bgCtx)
+		automations.Start(bgCtx)
 	}))
 	// Start only after the delegation close hook is installed.
 	must(container.Invoke(startAgentPromptReaper))

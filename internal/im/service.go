@@ -21,6 +21,7 @@ import (
 	"unicode/utf8"
 
 	agenttools "github.com/Tencent/WeKnora/internal/agent/tools"
+	"github.com/Tencent/WeKnora/internal/application/access"
 	"github.com/Tencent/WeKnora/internal/config"
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/event"
@@ -314,6 +315,10 @@ type Service struct {
 	// kbService is used by slash-commands (/info) to list and inspect knowledge bases.
 	kbService      interfaces.KnowledgeBaseService
 	kbShareService interfaces.KBShareService
+	// kbReadACL 是 IM 机器主体的知识库读权限解析器（T22/AC-29）。
+	// IM 回调及长连接都不经过全局 KBReadACL 中间件，必须由服务自行挂到
+	// 每次 HandleMessage 的上下文；为 nil 时读路径 fail-closed。
+	kbReadACL access.KBReadACL
 
 	// oauthManager builds MCP OAuth authorization URLs so IM users can authorize
 	// OAuth-enabled MCP services out-of-band (IM cannot resolve the in-conversation
@@ -876,6 +881,7 @@ func NewService(
 	storageResolver interfaces.StorageBackendResolver,
 	resourceCatalog interfaces.ResourceCatalog,
 	kbShareService interfaces.KBShareService,
+	kbReadACL access.KBReadACL,
 ) *Service {
 	// Resolve IM configuration with defaults.
 	workers, maxQueue, maxPerUser, globalMaxWorkers, rlWindow, rlMax := resolveIMConfig(appCfg)
@@ -903,6 +909,7 @@ func NewService(
 		storageResolver:  storageResolver,
 		resourceCatalog:  resourceCatalog,
 		kbShareService:   kbShareService,
+		kbReadACL:        kbReadACL,
 		oauthManager:     oauthManager,
 		cmdRegistry:      registry,
 		channels:         make(map[string]*channelState),
@@ -1698,6 +1705,11 @@ func (s *Service) isDuplicate(ctx context.Context, messageID string) bool {
 
 // HandleMessage processes an incoming IM message end-to-end using channel config.
 func (s *Service) HandleMessage(ctx context.Context, msg *IncomingMessage, channelID string) error {
+	// T22/AC-29：IM 回调/longconn 不经过全局 KBReadACL 中间件。在消息入口
+	// 统一挂解析器，让 /info、/search、出站文件等读路径按机器主体取有效集合；
+	// 解析器缺失时 WithKBReadACL 不注入，读路径 fail-closed。
+	ctx = access.WithKBReadACL(ctx, s.kbReadACL)
+
 	// Dedup: skip if this message was already processed (IM platforms may retry)
 	if msg.MessageID != "" {
 		if s.isDuplicate(ctx, msg.MessageID) {

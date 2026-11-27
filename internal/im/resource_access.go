@@ -38,25 +38,37 @@ func (s *Service) authorizeOutboundResource(
 	if owner == 0 {
 		return access.ErrForbidden
 	}
-	if owner == tenant.ID {
-		return secutils.ValidateStoragePathTenant(physical, owner)
-	}
+
+	// T22/AC-29：已注册资源不能因「路径租户相同」直接放行，必须先反查它
+	// 绑定的知识库并过读 ACL。目录无法反查绑定时一律拒绝；只有确实没有
+	// 知识库绑定的非 KB 资源，才回落到路径租户校验。
 	bindings, ok := s.resourceCatalog.(interface {
 		interfaces.KBResourceLookup
 		interfaces.MessageFileBindingLookup
 	})
-	if !ok || s.kbService == nil || s.kbShareService == nil {
-		return access.ErrForbidden
+	if !ok {
+		if resource != nil {
+			return access.ErrForbidden
+		}
+		return secutils.ValidateStoragePathTenant(physical, owner)
 	}
 	origins, err := bindings.GetMessageFileBindings(ctx, owner, reference, "")
 	if err != nil {
 		return err
 	}
-	if origins == nil {
+	if origins == nil || len(origins.KnowledgeBaseIDs) == 0 {
+		// 非 KB 读路径（纯消息产物等）：保留既有的路径租户校验。
+		if owner != tenant.ID {
+			return access.ErrForbidden
+		}
+		return secutils.ValidateStoragePathTenant(physical, owner)
+	}
+	if s.kbService == nil || s.kbShareService == nil {
 		return access.ErrForbidden
 	}
 	for _, kbID := range origins.KnowledgeBaseIDs {
-		if !outboundKBInScope(agent, kbIDs, kbID) {
+		// 跨租户仍要求该 KB 在 agent 授权范围内；同租户由 ACL 判定。
+		if owner != tenant.ID && !outboundKBInScope(agent, kbIDs, kbID) {
 			continue
 		}
 		kb, err := s.kbService.GetKnowledgeBaseByIDOnly(ctx, kbID)
