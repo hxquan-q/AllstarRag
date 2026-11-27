@@ -267,8 +267,9 @@ func TestTerminalProvisionPin_OwnAgentCarriesNoWorkspace(t *testing.T) {
 	c.Set(types.UserIDContextKey.String(), "user-1")
 	c.Set(types.TenantIDContextKey.String(), uint64(7))
 	ctx := context.WithValue(c.Request.Context(), types.TenantIDContextKey, uint64(7))
-	// T21 起自身 agent 解析要过 ACL；本用例只验证 pin 归属，注入放行解析器。
-	ctx = access.WithKBReadACL(ctx, t21SessionACL{effective: types.EffectiveAccess{AllowAll: true}})
+	// CP3/A2：这里不再手工注入 allowAll。生产上 SandboxTerminalWS 在票据
+	// 鉴权后负责注入 ACL 解析器；本用例走真实调用路径（无手工放行），
+	// 缺少注入时 pin 解析会失败——这正是 H-2 的失败点。
 	c.Request = c.Request.WithContext(ctx)
 
 	h := &Handler{
