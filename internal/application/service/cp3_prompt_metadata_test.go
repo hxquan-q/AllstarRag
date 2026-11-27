@@ -14,10 +14,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestCP3PromptSkipsKBOnLookupFailure 覆盖 A10 第一处缝隙：
+// TestCP3P1bPromptSkipsKBOnLookupFailure 覆盖 A10 第一处缝隙：
 // getKnowledgeBaseInfos 单库查询失败时必须 continue，而不是 append 一条
 // Name=ID 的占位元数据（会把不可验证的 KB 以 ID 形式写进 prompt）。
-func TestCP3PromptSkipsKBOnLookupFailure(t *testing.T) {
+func TestCP3P1bPromptSkipsKBOnLookupFailure(t *testing.T) {
 	svc := t21PromptAgentService()
 	ctx := t21AgentContext(allowAllServiceTestACL{})
 
@@ -27,10 +27,10 @@ func TestCP3PromptSkipsKBOnLookupFailure(t *testing.T) {
 		"查询失败的 KB 不得以 ID-only 元数据进入 prompt")
 }
 
-// TestCP3PromptZeroCallerEmitsNoMetadata 覆盖 A10 第二处缝隙：
+// TestCP3P1bPromptZeroCallerEmitsNoMetadata 覆盖 A10 第二处缝隙：
 // nil/零 caller（TenantID==0）时，同租户 KB 的元数据也不得产出；
 // 当前条件 kb.TenantID == caller.TenantID 为假而跳过 ACL，直接泄露元数据。
-func TestCP3PromptZeroCallerEmitsNoMetadata(t *testing.T) {
+func TestCP3P1bPromptZeroCallerEmitsNoMetadata(t *testing.T) {
 	svc := t21PromptAgentService()
 	// 故意不写 caller：TenantID==0；解析器存在且放行也不能产出同租户元数据。
 	ctx := access.WithKBReadACL(context.Background(), allowAllServiceTestACL{})

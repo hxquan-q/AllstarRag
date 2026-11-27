@@ -24,11 +24,11 @@ func cp3IMAgentSelected(kbIDs ...string) *types.CustomAgent {
 	}
 }
 
-// TestCP3IMOutboundServesSameTenantSourceDocument 覆盖 A3/M-1：
+// TestCP3P1bIMOutboundServesSameTenantSourceDocument 覆盖 A3/M-1：
 // 同租户 KB 绑定的源文档（local://<tenant>/<knowledgeID>/...，不在
 // exports/ 命名空间）必须按 /files 同语义放行——反查绑定 KB 并过读 ACL，
 // 不得套用只服务 KB 渲染面的 exports 限制。
-func TestCP3IMOutboundServesSameTenantSourceDocument(t *testing.T) {
+func TestCP3P1bIMOutboundServesSameTenantSourceDocument(t *testing.T) {
 	svc, catalog, _ := t22OutboundFixture()
 	catalog.physical = "local://1/knowledge-cp3/doc-source/file.pdf"
 	catalog.kbIDs = []string{"kb-all"}
@@ -41,10 +41,10 @@ func TestCP3IMOutboundServesSameTenantSourceDocument(t *testing.T) {
 		"同租户源文档类 KB 绑定文件应可签出，不得因 exports 限制被拒")
 }
 
-// TestCP3IMOutboundRejectsSameTenantOutOfAgentScope 覆盖 A4/M-2：
+// TestCP3P1bIMOutboundRejectsSameTenantOutOfAgentScope 覆盖 A4/M-2：
 // 同租户也要保留 agent∩KB 范围。agent 只选了 kb-locked，资源却绑定
 // kb-dept（机器主体可读）时必须拒绝，否则文件内容超出 agent 授权范围。
-func TestCP3IMOutboundRejectsSameTenantOutOfAgentScope(t *testing.T) {
+func TestCP3P1bIMOutboundRejectsSameTenantOutOfAgentScope(t *testing.T) {
 	svc, catalog, _ := t22OutboundFixture()
 	catalog.physical = "local://1/exports/cp3/file.pdf"
 	catalog.kbIDs = []string{"kb-dept"}
@@ -58,10 +58,10 @@ func TestCP3IMOutboundRejectsSameTenantOutOfAgentScope(t *testing.T) {
 		"资源绑定的 KB 不在 agent 范围内时必须拒绝（同租户也要取交集）")
 }
 
-// TestCP3IMHandleMessageSkipsUnreadableBoundAgent 覆盖 A11/L16：
+// TestCP3P1bIMHandleMessageSkipsUnreadableBoundAgent 覆盖 A11/L16：
 // channel 绑定的 agent 不在机器主体有效集合内时，/info 不得展示该 agent
 // 的名称/配置，应按「未绑定智能体」处理。
-func TestCP3IMHandleMessageSkipsUnreadableBoundAgent(t *testing.T) {
+func TestCP3P1bIMHandleMessageSkipsUnreadableBoundAgent(t *testing.T) {
 	agent := t22AgentAllMode()
 	agent.TenantID = 1
 	agent.Name = "CP3-SECRET-AGENT-NAME"

@@ -51,10 +51,10 @@ func (a *cp3RevocableACL) callCount() int {
 
 const cp3BackgroundKB = "kb-cp3-bg"
 
-// TestCP3AutomationOwnerContextRefreshesACLPerRun 覆盖 A1/H-1：模拟容器
+// TestCP3P1bAutomationOwnerContextRefreshesACLPerRun 覆盖 A1/H-1：模拟容器
 // 现网形态——后台基 ctx 只建一次 holder，automation 每轮从它派生 owner
 // 上下文。第一轮可读、撤销后第二轮必须拒绝；持有旧结果即红。
-func TestCP3AutomationOwnerContextRefreshesACLPerRun(t *testing.T) {
+func TestCP3P1bAutomationOwnerContextRefreshesACLPerRun(t *testing.T) {
 	f := newAutomationFixture(t)
 	a := f.create(t, types.AutomationPatch{})
 
@@ -80,9 +80,9 @@ func TestCP3AutomationOwnerContextRefreshesACLPerRun(t *testing.T) {
 		"每轮后台 run 都应重新解析权限，而不是命中长期缓存")
 }
 
-// TestCP3CollaborationWorkerContextRefreshesACLPerRun 覆盖 A1/H-1 的
+// TestCP3P1bCollaborationWorkerContextRefreshesACLPerRun 覆盖 A1/H-1 的
 // agent 协作链路，语义同上：同一 base ctx 派生两轮 worker，撤权必须生效。
-func TestCP3CollaborationWorkerContextRefreshesACLPerRun(t *testing.T) {
+func TestCP3P1bCollaborationWorkerContextRefreshesACLPerRun(t *testing.T) {
 	worker := &AgentCollaboration{
 		users:   &collaborationUsers{active: true},
 		members: &collaborationMembers{active: true},

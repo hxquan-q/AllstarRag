@@ -46,10 +46,10 @@ func cp3RunEmbedSuggestions(
 	return recorder
 }
 
-// TestCP3EmbedSuggestedQuestionsACLDeniedIsNotFound 覆盖 A8/M-7：
+// TestCP3P1bEmbedSuggestedQuestionsACLDeniedIsNotFound 覆盖 A8/M-7：
 // embed 渠道的 agent 被 ACL 拒绝时，建议问题接口必须 404（与 web 同口径），
 // 当前却走 default 分支返回 500（红）。
-func TestCP3EmbedSuggestedQuestionsACLDeniedIsNotFound(t *testing.T) {
+func TestCP3P1bEmbedSuggestedQuestionsACLDeniedIsNotFound(t *testing.T) {
 	recorder := cp3RunEmbedSuggestions(t,
 		&cp3EmbedService{err: service.ErrAgentNotFound},
 		&types.EmbedChannel{ID: "cp3-ch", AgentID: "agent-cp3", ShowSuggestedQuestions: true})
@@ -58,8 +58,8 @@ func TestCP3EmbedSuggestedQuestionsACLDeniedIsNotFound(t *testing.T) {
 		"ACL 拒绝的 embed agent 建议问题应按不可见返回 404，而不是 500")
 }
 
-// TestCP3EmbedSuggestedQuestionsSuccessStaysOK 是 A8 守卫：正常返回不变。
-func TestCP3EmbedSuggestedQuestionsSuccessStaysOK(t *testing.T) {
+// TestCP3P1bEmbedSuggestedQuestionsSuccessStaysOK 是 A8 守卫：正常返回不变。
+func TestCP3P1bEmbedSuggestedQuestionsSuccessStaysOK(t *testing.T) {
 	recorder := cp3RunEmbedSuggestions(t,
 		&cp3EmbedService{questions: []types.SuggestedQuestion{{Question: "q"}}},
 		&types.EmbedChannel{ID: "cp3-ch", AgentID: "agent-cp3", ShowSuggestedQuestions: true})
@@ -68,9 +68,9 @@ func TestCP3EmbedSuggestedQuestionsSuccessStaysOK(t *testing.T) {
 	assert.Contains(t, recorder.Body.String(), "\"success\":true")
 }
 
-// TestCP3EmbedSuggestedQuestionsOtherErrorsStayServerError 是 A8 守卫：
+// TestCP3P1bEmbedSuggestedQuestionsOtherErrorsStayServerError 是 A8 守卫：
 // 非 ACL 的普通故障仍按 500 上报，不得被 404 掩盖。
-func TestCP3EmbedSuggestedQuestionsOtherErrorsStayServerError(t *testing.T) {
+func TestCP3P1bEmbedSuggestedQuestionsOtherErrorsStayServerError(t *testing.T) {
 	recorder := cp3RunEmbedSuggestions(t,
 		&cp3EmbedService{err: errors.New("model backend down")},
 		&types.EmbedChannel{ID: "cp3-ch", AgentID: "agent-cp3", ShowSuggestedQuestions: true})
