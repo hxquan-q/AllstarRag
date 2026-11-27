@@ -15,7 +15,7 @@ import (
 // 本文件是 T04 红阶段契约（AC-11/12/13/26/29/32，D41/D44）。
 // 约定：
 //   - agent 读权限复用与 KB 相同的 EffectiveAccess 解析器：
-//     WithAgentReadACL(ctx, acl) 与 WithKBReadACL 等价（同一个请求内 holder），
+//     WithKBReadACL(ctx, acl) 同时承载 KB 与 agent 读解析器（同一个请求内 holder），
 //     避免一次请求解析两次、也避免两套接线漏一处。
 //   - 解析器缺失或报错一律 fail-closed（ErrAgentACLUnavailable / 原错误），
 //     连 admin/系统管理员与内置 agent 都不放行。
@@ -68,7 +68,7 @@ func TestFilterReadableAgentsKeepsBuiltinAndAuthorizedOnly(t *testing.T) {
 	acl := &stubKBReadACL{access: types.EffectiveAccess{
 		AgentIDs: map[string]struct{}{"custom-allowed": {}},
 	}}
-	ctx := WithAgentReadACL(aclViewerContext("viewer-1"), acl)
+	ctx := WithKBReadACL(aclViewerContext("viewer-1"), acl)
 	input := []*types.CustomAgent{
 		{ID: types.BuiltinQuickAnswerID, TenantID: aclTestTenant},
 		{ID: "custom-allowed", TenantID: aclTestTenant},
@@ -87,7 +87,7 @@ func TestFilterReadableAgentsKeepsBuiltinAndAuthorizedOnly(t *testing.T) {
 // admin/owner/系统管理员的 AllowAll 仍不得放行跨租户对象。
 func TestFilterReadableAgentsAllowAllKeepsSameTenant(t *testing.T) {
 	acl := &stubKBReadACL{access: types.EffectiveAccess{AllowAll: true}}
-	ctx := WithAgentReadACL(aclViewerContext("admin-1"), acl)
+	ctx := WithKBReadACL(aclViewerContext("admin-1"), acl)
 	input := []*types.CustomAgent{
 		{ID: "custom-a", TenantID: aclTestTenant},
 		{ID: "custom-cross-tenant", TenantID: 8},
@@ -105,7 +105,7 @@ func TestFilterReadableAgentsAllowAllKeepsSameTenant(t *testing.T) {
 func TestFilterReadableAgentsPropagatesResolverError(t *testing.T) {
 	resolverErr := errors.New("permission store down")
 	acl := &stubKBReadACL{err: resolverErr}
-	ctx := WithAgentReadACL(aclViewerContext("viewer-1"), acl)
+	ctx := WithKBReadACL(aclViewerContext("viewer-1"), acl)
 
 	got, err := FilterReadableAgents(ctx, []*types.CustomAgent{
 		{ID: "custom-a", TenantID: aclTestTenant},
@@ -121,7 +121,7 @@ func TestCheckAgentReadDeniesOutOfSetAndCrossTenantIsQueryFree(t *testing.T) {
 	acl := &stubKBReadACL{access: types.EffectiveAccess{
 		AgentIDs: map[string]struct{}{"custom-a": {}},
 	}}
-	ctx := WithAgentReadACL(aclViewerContext("viewer-1"), acl)
+	ctx := WithKBReadACL(aclViewerContext("viewer-1"), acl)
 
 	allowed, err := CheckAgentRead(ctx, "custom-a", aclTestTenant)
 	require.NoError(t, err)
@@ -168,7 +168,7 @@ func TestCheckAgentReadFailsClosedWithoutResolver(t *testing.T) {
 // 解析器可用但显式集合为空时，内置 agent 仍可见。
 func TestCheckAgentReadBuiltinAlwaysVisible(t *testing.T) {
 	loadBuiltinAgentsForTest(t)
-	ctx := WithAgentReadACL(aclViewerContext("viewer-1"), denyAllTestACL{})
+	ctx := WithKBReadACL(aclViewerContext("viewer-1"), denyAllTestACL{})
 
 	allowed, err := CheckAgentRead(ctx, types.BuiltinQuickAnswerID, aclTestTenant)
 	require.NoError(t, err)
@@ -182,7 +182,7 @@ func TestFilterReadableAgentIDsDropsHistoricUnauthorized(t *testing.T) {
 	acl := &stubKBReadACL{access: types.EffectiveAccess{
 		AgentIDs: map[string]struct{}{"allowed-a": {}, "allowed-c": {}},
 	}}
-	ctx := WithAgentReadACL(aclViewerContext("viewer-1"), acl)
+	ctx := WithKBReadACL(aclViewerContext("viewer-1"), acl)
 
 	got, err := FilterReadableAgentIDs(
 		ctx, []string{"allowed-a", "stale-b", "allowed-a", types.BuiltinQuickAnswerID, "allowed-c"})

@@ -2,8 +2,9 @@ package handler
 
 // CP3 修复第 2 轮红阶段 R2-M2 / R2-M3 / R2-M4 / R2-M5 / R2-L2：
 //   M2 读取侧必须先判停用、再判内建；被停用的产线内建 agent 也要剔除；
-//   M3 disabledAgentRepo / customAgentService 缺失时 fail-closed（500），
-//      生产代码不得保留只为测试夹具的放行分支；
+//   M3（CP3 R3 按 N-M1 收口）生产代码删除 errBoundAgentFilterUnavailable 与
+//      nil 依赖分支；夹具必须像生产装配一样显式注入 customAgentService 与
+//      非 nil disabledAgentRepo，不再断言「nil 依赖 → 500」；
 //   M4 Login 出口对「无成员行的系统管理员」按 Admin/AllowAll 处理，
 //      与 /auth/me 一致，不得误删 bound_agent_ids；
 //   M5 OIDC 回调返回的 preferences.bound_agent_ids 也走统一过滤；
@@ -113,36 +114,19 @@ func TestCP3R2M2WriteStillRejectsDisabledBuiltin(t *testing.T) {
 	require.Error(t, err, "写侧绑定被停用 agent 仍必须拒绝")
 }
 
-func TestCP3R2M3NilDisabledRepoFailsClosed(t *testing.T) {
-	user := cp3HistoricUser()
-	h := cp3R2HandlerForUser(t, user)
-	h.disabledAgentRepo = nil
+// R3-M1（N-M1）后读取过滤不再保留 nil 依赖分支：依赖缺失既不放行也不返回 500，
+// 而是会直接解引用。夹具因此必须按生产装配显式注入；本用例把「夹具必须注入
+// 依赖」固化为契约，避免后续测试再靠 nil 依赖构造场景。
+func TestCP3R3BindingFilterFixturesInjectDeps(t *testing.T) {
+	h := cp3R2HandlerForUser(t, cp3HistoricUser())
+	require.NotNil(t, h.customAgentService,
+		"绑定过滤夹具必须注入 customAgentService（生产由容器提供）")
+	require.NotNil(t, h.disabledAgentRepo,
+		"绑定过滤夹具必须注入非 nil disabledAgentRepo（生产由容器提供）")
 
-	cases := []struct {
-		name, method, path, body string
-	}{
-		{"me", http.MethodGet, "/auth/me", ""},
-		{"validate", http.MethodGet, "/auth/validate", ""},
-		{"login", http.MethodPost, "/auth/login", `{"email":"r2-m3@example.com","password":"secret"}`},
-		{"switch", http.MethodPost, "/auth/switch-tenant", `{"tenant_id":7}`},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			w := cp3Serve(cp3BindingACLContext(), t, h, tc.method, tc.path, tc.body, nil)
-			require.Equal(t, http.StatusInternalServerError, w.Code,
-				"disabledAgentRepo 缺失时必须 fail-closed（500），不得放行历史绑定")
-		})
-	}
-}
-
-func TestCP3R2M3NilAgentServiceFailsClosed(t *testing.T) {
-	user := cp3HistoricUser()
-	h := cp3R2HandlerForUser(t, user)
-	h.customAgentService = nil
-
-	w := cp3Serve(cp3BindingACLContext(), t, h, http.MethodGet, "/auth/me", "", nil)
-	require.Equal(t, http.StatusInternalServerError, w.Code,
-		"customAgentService 缺失时必须 fail-closed（500），不得放行历史绑定")
+	h2 := cp3BindingHandler(t, cp3HistoricUser())
+	require.NotNil(t, h2.customAgentService)
+	require.NotNil(t, h2.disabledAgentRepo)
 }
 
 func cp3R2SystemAdminUser() *types.User {
