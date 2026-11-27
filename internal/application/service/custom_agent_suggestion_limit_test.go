@@ -44,7 +44,7 @@ func newCuratedStarterAgent(count int, items []string) *types.CustomAgent {
 // regression test for issue #2238: an explicit limit must be honored instead
 // of being clamped down to the agent's configured Starters.Count.
 func TestGetSuggestedQuestions_ExplicitLimitOverridesStarterCount(t *testing.T) {
-	ctx := context.WithValue(context.Background(), types.TenantIDContextKey, uint64(1))
+	ctx := t21SuggestedAllowContext()
 	items := []string{"q1", "q2", "q3", "q4", "q5", "q6", "q7", "q8", "q9", "q10"}
 	svc := &customAgentService{
 		repo: &suggestionLimitAgentRepo{agent: newCuratedStarterAgent(6, items)},
@@ -60,7 +60,7 @@ func TestGetSuggestedQuestions_ExplicitLimitOverridesStarterCount(t *testing.T) 
 // TestGetSuggestedQuestions_SmallerLimitStillHonored guards the other
 // direction: a limit below Starters.Count must also take effect.
 func TestGetSuggestedQuestions_SmallerLimitStillHonored(t *testing.T) {
-	ctx := context.WithValue(context.Background(), types.TenantIDContextKey, uint64(1))
+	ctx := t21SuggestedAllowContext()
 	items := []string{"q1", "q2", "q3", "q4", "q5", "q6"}
 	svc := &customAgentService{
 		repo: &suggestionLimitAgentRepo{agent: newCuratedStarterAgent(6, items)},
@@ -74,7 +74,7 @@ func TestGetSuggestedQuestions_SmallerLimitStillHonored(t *testing.T) {
 // TestGetSuggestedQuestions_UnspecifiedLimitFallsBackToStarterCount confirms
 // that omitting the limit (<= 0) still uses the agent's configured count.
 func TestGetSuggestedQuestions_UnspecifiedLimitFallsBackToStarterCount(t *testing.T) {
-	ctx := context.WithValue(context.Background(), types.TenantIDContextKey, uint64(1))
+	ctx := t21SuggestedAllowContext()
 	items := []string{"q1", "q2", "q3", "q4", "q5", "q6", "q7", "q8"}
 	svc := &customAgentService{
 		repo: &suggestionLimitAgentRepo{agent: newCuratedStarterAgent(4, items)},
@@ -88,7 +88,7 @@ func TestGetSuggestedQuestions_UnspecifiedLimitFallsBackToStarterCount(t *testin
 // TestGetSuggestedQuestions_LimitBoundedByMax ensures an oversized limit is
 // capped so it cannot inflate the downstream candidate pool without bound.
 func TestGetSuggestedQuestions_LimitBoundedByMax(t *testing.T) {
-	ctx := context.WithValue(context.Background(), types.TenantIDContextKey, uint64(1))
+	ctx := t21SuggestedAllowContext()
 	items := make([]string, 0, 100)
 	for i := 0; i < 100; i++ {
 		items = append(items, "q"+string(rune('A'+i%26))+string(rune('0'+i/26)))

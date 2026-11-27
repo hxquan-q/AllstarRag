@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/Tencent/WeKnora/internal/application/access"
 	"github.com/Tencent/WeKnora/internal/application/service"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/gin-gonic/gin"
@@ -112,6 +113,8 @@ func newResolveAgentTestContext(tenantID uint64) (*gin.Context, context.Context)
 	c.Set(types.UserIDContextKey.String(), "user-1")
 	c.Set(types.TenantIDContextKey.String(), tenantID)
 	ctx := context.WithValue(c.Request.Context(), types.TenantIDContextKey, tenantID)
+	// T21 起自身 agent 解析要过 ACL；既有用例只验证解析顺序，注入放行解析器。
+	ctx = access.WithKBReadACL(ctx, t21SessionACL{effective: types.EffectiveAccess{AllowAll: true}})
 	c.Request = c.Request.WithContext(ctx)
 	return c, ctx
 }
