@@ -77,6 +77,47 @@ func (f *pgHandlerFakeRepo) ListExistingKnowledgeBaseIDs(
 	return f.existing(ids, f.missingKBs), nil
 }
 
+func (f *pgHandlerFakeRepo) CreateDepartmentGroup(
+	_ context.Context, tenantID uint64, name, departmentKey string,
+) (*types.PermissionGroup, error) {
+	departmentKey = strings.TrimSpace(departmentKey)
+	if departmentKey == "" {
+		return nil, repository.ErrDepartmentKeyRequired
+	}
+	for _, group := range f.groups {
+		if group.TenantID == tenantID && !group.IsAllMembers &&
+			group.DepartmentKey == departmentKey {
+			return nil, repository.ErrPermissionGroupAlreadyExists
+		}
+	}
+	group := &types.PermissionGroup{
+		ID:            "g-" + departmentKey,
+		TenantID:      tenantID,
+		Name:          name,
+		DepartmentKey: departmentKey,
+	}
+	f.groups[group.ID] = group
+	return group, nil
+}
+
+func (f *pgHandlerFakeRepo) CreateAllMembersGroup(
+	_ context.Context, tenantID uint64, name string,
+) (*types.PermissionGroup, error) {
+	for _, group := range f.groups {
+		if group.TenantID == tenantID && group.IsAllMembers {
+			return nil, repository.ErrPermissionGroupAlreadyExists
+		}
+	}
+	group := &types.PermissionGroup{
+		ID:           "g-all-" + name,
+		TenantID:     tenantID,
+		Name:         name,
+		IsAllMembers: true,
+	}
+	f.groups[group.ID] = group
+	return group, nil
+}
+
 func (f *pgHandlerFakeRepo) seed(group *types.PermissionGroup) *types.PermissionGroup {
 	f.groups[group.ID] = group
 	return group
@@ -319,7 +360,7 @@ func TestPermissionGroupHandlerWriteReturnsEffectiveDetail(t *testing.T) {
 
 	c, w := newPGHandlerTestContext(
 		http.MethodPut, "/api/v1/system/admin/permission-groups/g-own/members",
-		`{"user_ids":["u2","u1"]}`, session, "g-own",
+		`{"member_ids":["u2","u1"]}`, session, "g-own",
 	)
 	h.ReplaceMembers(c)
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
@@ -398,9 +439,9 @@ func TestPermissionGroupHandlerCrossTenantIs404(t *testing.T) {
 		{"get", h.GetGroup, ""},
 		{"rename", h.RenameGroup, `{"name":"x"}`},
 		{"delete", h.DeleteGroup, ""},
-		{"replace_members", h.ReplaceMembers, `{"user_ids":["u1"]}`},
+		{"replace_members", h.ReplaceMembers, `{"member_ids":["u1"]}`},
 		{"replace_agents", h.ReplaceAgents, `{"agent_ids":["a1"]}`},
-		{"replace_knowledge_bases", h.ReplaceKnowledgeBases, `{"kb_ids":["kb1"]}`},
+		{"replace_knowledge_bases", h.ReplaceKnowledgeBases, `{"knowledge_base_ids":["kb1"]}`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -448,7 +489,7 @@ func TestPermissionGroupHandlerConstraints(t *testing.T) {
 
 	writeAllMembers, w := newPGHandlerTestContext(
 		http.MethodPut, "/api/v1/system/admin/permission-groups/g-all/members",
-		`{"user_ids":["u1"]}`, session, "g-all",
+		`{"member_ids":["u1"]}`, session, "g-all",
 	)
 	h.ReplaceMembers(writeAllMembers)
 	assert.Equal(t, http.StatusBadRequest, w.Code, "给全员组写显式成员必须 400")

@@ -115,9 +115,9 @@ func TestPermissionGroupRoutesRejectNonSystemAdmin(t *testing.T) {
 		{http.MethodPut, pgGuardBasePath + "/user-grants", `{"user_id":"u1","grants":[]}`},
 		{http.MethodPatch, pgGuardBasePath + "/g1", `{"name":"x"}`},
 		{http.MethodDelete, pgGuardBasePath + "/g1", ""},
-		{http.MethodPut, pgGuardBasePath + "/g1/members", `{"user_ids":[]}`},
+		{http.MethodPut, pgGuardBasePath + "/g1/members", `{"member_ids":[]}`},
 		{http.MethodPut, pgGuardBasePath + "/g1/agents", `{"agent_ids":[]}`},
-		{http.MethodPut, pgGuardBasePath + "/g1/knowledge-bases", `{"kb_ids":[]}`},
+		{http.MethodPut, pgGuardBasePath + "/g1/knowledge-bases", `{"knowledge_base_ids":[]}`},
 	}
 	roles := []types.TenantRole{
 		types.TenantRoleOwner,

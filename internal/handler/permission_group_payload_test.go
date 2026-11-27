@@ -46,13 +46,13 @@ func TestPermissionGroupHandlerBulkReplaceRejectsMissingOrNullField(t *testing.T
 		{
 			name:   "members_null",
 			target: "/api/v1/system/admin/permission-groups/g-own/members",
-			body:   `{"user_ids":null}`,
+			body:   `{"member_ids":null}`,
 			call:   func(h *PermissionGroupHandler, c *gin.Context) { h.ReplaceMembers(c) },
 		},
 		{
-			name:   "members_wrong_response_field_name",
+			name:   "members_unknown_field_name",
 			target: "/api/v1/system/admin/permission-groups/g-own/members",
-			body:   `{"member_ids":["u-x"]}`,
+			body:   `{"members":["u-x"]}`,
 			call:   func(h *PermissionGroupHandler, c *gin.Context) { h.ReplaceMembers(c) },
 		},
 		{
@@ -104,7 +104,7 @@ func TestPermissionGroupHandlerBulkReplaceExplicitEmptyClears(t *testing.T) {
 
 	c, w := newPGHandlerTestContext(http.MethodPut,
 		"/api/v1/system/admin/permission-groups/g-own/members",
-		`{"user_ids":[]}`, session, "g-own")
+		`{"member_ids":[]}`, session, "g-own")
 	h.ReplaceMembers(c)
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	assert.Empty(t, repo.members["g-own"])
@@ -121,7 +121,7 @@ func TestPermissionGroupHandlerBulkReplaceExplicitEmptyClears(t *testing.T) {
 
 	c, w = newPGHandlerTestContext(http.MethodPut,
 		"/api/v1/system/admin/permission-groups/g-own/knowledge-bases",
-		`{"kb_ids":[]}`, session, "g-own")
+		`{"knowledge_base_ids":[]}`, session, "g-own")
 	h.ReplaceKnowledgeBases(c)
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	assert.Empty(t, repo.kbs["g-own"])
@@ -152,7 +152,7 @@ func TestPermissionGroupHandlerBulkReplaceRejectsUnknownIDs(t *testing.T) {
 		{
 			name:   "members_foreign_user",
 			target: "/api/v1/system/admin/permission-groups/g-own/members",
-			body:   `{"user_ids":["u-foreign"]}`,
+			body:   `{"member_ids":["u-foreign"]}`,
 			call:   func(h *PermissionGroupHandler, c *gin.Context) { h.ReplaceMembers(c) },
 		},
 		{
@@ -164,7 +164,7 @@ func TestPermissionGroupHandlerBulkReplaceRejectsUnknownIDs(t *testing.T) {
 		{
 			name:   "kbs_foreign_kb",
 			target: "/api/v1/system/admin/permission-groups/g-own/knowledge-bases",
-			body:   `{"kb_ids":["kb-foreign"]}`,
+			body:   `{"knowledge_base_ids":["kb-foreign"]}`,
 			call:   func(h *PermissionGroupHandler, c *gin.Context) { h.ReplaceKnowledgeBases(c) },
 		},
 		{
