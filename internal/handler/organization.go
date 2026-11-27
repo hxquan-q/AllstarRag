@@ -1745,7 +1745,7 @@ func (h *OrganizationHandler) listSpaceKnowledgeBasesInOrganization(ctx context.
 
 	// R2-M1：本租户 agent 携带的 KB（all / selected 两种模式）再走一次
 	// 知识库 ACL；直接共享项已由 service 层过滤，这里只处理携带项。
-	return filterOrgMineCarriedKBItems(ctx, tenantID, merged)
+	return filterOrgMineCarriedKBItems(ctx, merged)
 }
 
 // ListOrganizationSharedKnowledgeBases lists all knowledge bases in the given organization (including those shared by the current tenant and those from shared agents), for the list page when a space is selected.

@@ -117,12 +117,12 @@ func filterOrgMineAgentItems(
 // （ShareID 为空表示不是直接共享）。直接共享项已由 service 层过滤，
 // 这里不重复处理。解析器缺失/故障返回错误，由调用方按 500 拒绝。
 func filterOrgMineCarriedKBItems(
-	ctx context.Context, tenantID uint64,
+	ctx context.Context,
 	items []*types.OrganizationSharedKnowledgeBaseItem,
 ) ([]*types.OrganizationSharedKnowledgeBaseItem, error) {
 	mine := make([]*types.KnowledgeBase, 0, len(items))
 	for _, item := range items {
-		if isMineCarriedKB(item, tenantID) {
+		if isMineCarriedKB(item) {
 			mine = append(mine, item.KnowledgeBase)
 		}
 	}
@@ -139,7 +139,7 @@ func filterOrgMineCarriedKBItems(
 	}
 	filtered := make([]*types.OrganizationSharedKnowledgeBaseItem, 0, len(items))
 	for _, item := range items {
-		if isMineCarriedKB(item, tenantID) {
+		if isMineCarriedKB(item) {
 			if _, ok := allowed[item.KnowledgeBase.ID]; !ok {
 				continue
 			}
@@ -149,10 +149,8 @@ func filterOrgMineCarriedKBItems(
 	return filtered, nil
 }
 
-// isMineCarriedKB 判定是否为当前租户 agent 携带的 KB 列表项。
-func isMineCarriedKB(
-	item *types.OrganizationSharedKnowledgeBaseItem, tenantID uint64,
-) bool {
+// isMineCarriedKB 判定是否为 agent 携带的 KB 列表项（非直接共享）。
+func isMineCarriedKB(item *types.OrganizationSharedKnowledgeBaseItem) bool {
 	return item != nil && item.IsMine && item.ShareID == "" &&
 		item.KnowledgeBase != nil
 }

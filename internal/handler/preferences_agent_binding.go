@@ -151,7 +151,25 @@ var errBoundAgentFilterUnavailable = stderrors.New(
 func (h *AuthHandler) filterActiveTenantBoundAgents(
 	ctx context.Context, prefs types.UserPreferences, tenantID uint64,
 ) (types.UserPreferences, error) {
-	return filterBoundAgentPreferences(ctx, prefs, tenantID, h.boundAgentFilterDeps())
+	if tenantID == 0 || len(prefs.BoundAgentIDsByTenant) == 0 {
+		return prefs, nil
+	}
+	key := strconv.FormatUint(tenantID, 10)
+	ids, ok := prefs.BoundAgentIDsByTenant[key]
+	if !ok {
+		return prefs, nil
+	}
+	filtered, err := h.sanitizeBoundAgentIDs(ctx, tenantID, ids)
+	if err != nil {
+		return prefs, err
+	}
+	cloned := make(map[string][]string, len(prefs.BoundAgentIDsByTenant))
+	for k, v := range prefs.BoundAgentIDsByTenant {
+		cloned[k] = v
+	}
+	cloned[key] = filtered
+	prefs.BoundAgentIDsByTenant = cloned
+	return prefs, nil
 }
 
 func (h *AuthHandler) boundAgentFilterDeps() boundAgentFilterDeps {
