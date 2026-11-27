@@ -1599,11 +1599,16 @@ func (s *agentService) getKnowledgeBaseInfos(ctx context.Context, kbIDs []string
 		return []*agent.KnowledgeBaseInfo{}, nil
 	}
 
+	// A12：只有显式写入且租户非零的 Caller 才是可信调用者。ctx 只带租户时
+	// 拼出的碎片身份（零租户同样）一律不产出元数据，避免把跨租户共享路径
+	// 当成可信来源。IM 回调由 withIMIdentity 写入机器 Caller。
+	caller, hasCaller := ctx.Value(types.CallerContextKey).(types.Caller)
+	if !hasCaller || caller.TenantID == 0 {
+		logger.Warnf(ctx, "Skipping knowledge base metadata from system prompt: no trusted caller in context")
+		return []*agent.KnowledgeBaseInfo{}, nil
+	}
+
 	kbInfos := make([]*agent.KnowledgeBaseInfo, 0, len(kbIDs))
-	caller := types.CallerFromContext(ctx)
-	// A10/L12：CallerFromContext 在 ctx 只带租户时会拼出一个碎片身份，
-	// 无法证明这是经过认证的调用者。只有显式写入的 caller 才能读同租户 KB。
-	_, hasCaller := ctx.Value(types.CallerContextKey).(types.Caller)
 
 	for _, kbID := range kbIDs {
 		// Get knowledge base details
@@ -1625,11 +1630,6 @@ func (s *agentService) getKnowledgeBaseInfos(ctx context.Context, kbIDs []string
 		// T21/AC-32/D44：同租户知识库必须通过读 ACL 才能把名称与文档元数据
 		// 写进 system prompt；跨租户（共享 agent）元数据沿用既有共享授权口径。
 		if kb.TenantID == caller.TenantID {
-			if !hasCaller {
-				logger.Warnf(ctx, "Skipping same-tenant knowledge base %s metadata: no caller in context",
-					secutils.SanitizeForLog(kbID))
-				continue
-			}
 			allowed, aclErr := access.CheckKBRead(ctx, kb.ID, kb.TenantID)
 			if aclErr != nil {
 				return nil, aclErr

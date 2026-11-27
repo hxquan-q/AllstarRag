@@ -443,8 +443,17 @@ func formatQuotedContext(quote *QuotedMessage) string {
 // channels without an explicit locale use the deployment default.
 func withIMIdentity(ctx context.Context, channel *IMChannel, msg *IncomingMessage) context.Context {
 	tenantID := channel.TenantID
+	syntheticUserID := fmt.Sprintf("system-%d", tenantID)
 	ctx = context.WithValue(ctx, types.TenantIDContextKey, tenantID)
-	ctx = context.WithValue(ctx, types.UserIDContextKey, fmt.Sprintf("system-%d", tenantID))
+	ctx = context.WithValue(ctx, types.UserIDContextKey, syntheticUserID)
+	// A12/D43：IM 回调没有 HTTP 认证中间件，必须显式写入机器 Caller，
+	// 否则读路径无法区分「已认证的机器主体」与「仅有租户的碎片上下文」，
+	// 同租户 KB 元数据会被整体丢弃。外部用户身份由 Principal 承载。
+	ctx = types.WithCaller(ctx, types.Caller{
+		TenantID: tenantID,
+		UserID:   syntheticUserID,
+		Role:     types.TenantRoleViewer,
+	})
 	locale := channel.Locale
 	if locale == "" {
 		locale = types.DefaultLanguage()
