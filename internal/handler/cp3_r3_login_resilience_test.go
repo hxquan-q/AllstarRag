@@ -90,8 +90,10 @@ func TestCP3R3M1DisabledListErrorDoesNotBlockAuthExits(t *testing.T) {
 	cases := []struct {
 		name, method, path, body string
 	}{
-		{"login", http.MethodPost, "/auth/login",
-			`{"email":"r3-m1@example.com","password":"secret"}`},
+		{
+			"login", http.MethodPost, "/auth/login",
+			`{"email":"r3-m1@example.com","password":"secret"}`,
+		},
 		{"auth-me", http.MethodGet, "/auth/me", ""},
 		{"switch-tenant", http.MethodPost, "/auth/switch-tenant", `{"tenant_id":7}`},
 		{"validate-token", http.MethodGet, "/auth/validate", ""},
