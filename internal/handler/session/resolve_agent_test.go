@@ -267,6 +267,8 @@ func TestTerminalProvisionPin_OwnAgentCarriesNoWorkspace(t *testing.T) {
 	c.Set(types.UserIDContextKey.String(), "user-1")
 	c.Set(types.TenantIDContextKey.String(), uint64(7))
 	ctx := context.WithValue(c.Request.Context(), types.TenantIDContextKey, uint64(7))
+	// T21 起自身 agent 解析要过 ACL；本用例只验证 pin 归属，注入放行解析器。
+	ctx = access.WithKBReadACL(ctx, t21SessionACL{effective: types.EffectiveAccess{AllowAll: true}})
 	c.Request = c.Request.WithContext(ctx)
 
 	h := &Handler{
