@@ -21118,7 +21118,7 @@ const docTemplate = `{
         },
         "/system/admin/permission-groups/{id}/knowledge-bases": {
             "put": {
-                "description": "kb_ids 是生效后的完整集合；重复调用结果一致（先清后设）。",
+                "description": "knowledge_base_ids 是生效后的完整集合；重复调用结果一致（先清后设）。",
                 "consumes": [
                     "application/json"
                 ],
@@ -21187,7 +21187,7 @@ const docTemplate = `{
         },
         "/system/admin/permission-groups/{id}/members": {
             "put": {
-                "description": "请求体 user_ids 是生效后的完整成员集合；重复调用结果一致（先清后设）。\n全员组不写显式成员，调用返回 400。",
+                "description": "请求体 member_ids 是生效后的完整成员集合；重复调用结果一致（先清后设）。\n全员组不写显式成员，调用返回 400。",
                 "consumes": [
                     "application/json"
                 ],
@@ -44873,7 +44873,7 @@ const docTemplate = `{
         "internal_handler.replaceKnowledgeBasesRequest": {
             "type": "object",
             "properties": {
-                "kb_ids": {
+                "knowledge_base_ids": {
                     "type": "array",
                     "items": {
                         "type": "string"
@@ -44884,7 +44884,7 @@ const docTemplate = `{
         "internal_handler.replaceMembersRequest": {
             "type": "object",
             "properties": {
-                "user_ids": {
+                "member_ids": {
                     "type": "array",
                     "items": {
                         "type": "string"
