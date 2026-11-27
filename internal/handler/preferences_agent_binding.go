@@ -215,7 +215,10 @@ func (h *AuthHandler) sanitizeBoundAgentIDs(
 		if _, disabled := disabledIDs[id]; disabled {
 			continue
 		}
+		// 未注入 agent 服务（局部 DI / 测试装配）时无法确认删除状态，
+		// 保持原有可见性；生产路径总会注入。
 		if h.customAgentService == nil {
+			kept = append(kept, id)
 			continue
 		}
 		if _, err := h.customAgentService.GetAgentByID(ctx, id); err != nil {
