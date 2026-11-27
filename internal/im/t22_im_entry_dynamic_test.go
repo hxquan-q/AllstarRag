@@ -2,6 +2,7 @@ package im
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"testing"
@@ -134,15 +135,30 @@ type t22DynCatalog struct {
 	resource   *types.StoredResource
 	kbIDs      []string
 	referenced bool
+	bindErr    error
 }
 
 func (c *t22DynCatalog) ResolvePath(context.Context, string) (string, *types.StoredResource, error) {
 	return c.physical, c.resource, nil
 }
 
+// t22DynPlainCatalog 只有 ResourceCatalog，没有跨库反查能力。
+type t22DynPlainCatalog struct {
+	interfaces.ResourceCatalog
+	physical string
+	resource *types.StoredResource
+}
+
+func (c *t22DynPlainCatalog) ResolvePath(context.Context, string) (string, *types.StoredResource, error) {
+	return c.physical, c.resource, nil
+}
+
 func (c *t22DynCatalog) GetMessageFileBindings(
 	context.Context, uint64, string, string,
 ) (*types.MessageFileBindings, error) {
+	if c.bindErr != nil {
+		return nil, c.bindErr
+	}
 	return &types.MessageFileBindings{KnowledgeBaseIDs: c.kbIDs}, nil
 }
 
@@ -360,6 +376,22 @@ func TestT22IMEntryDynamicOutboundUsesRuntimeACL(t *testing.T) {
 	require.NoError(t, fx.service.authorizeOutboundResource(
 		ctx, tenant, agent, nil, "resource://t22filehandle0000000",
 	), "非 KB 绑定的同租户文件应保留既有路径租户校验")
+
+	// 反查能力缺失：已注册资源一律拒绝，不能退化成路径租户放行。
+	fx.service.resourceCatalog = &t22DynPlainCatalog{
+		physical: "local://1/exports/t22/file.pdf",
+		resource: &types.StoredResource{ID: "res-1", TenantID: 1},
+	}
+	require.Error(t, fx.service.authorizeOutboundResource(
+		ctx, tenant, agent, nil, "resource://t22filehandle0000000",
+	), "无法反查 KB 绑定的已注册资源必须拒绝")
+
+	// 反查报错：错误上抛，不放行。
+	fx.service.resourceCatalog = fx.catalog
+	fx.catalog.bindErr = errors.New("t22: binding lookup down")
+	require.Error(t, fx.service.authorizeOutboundResource(
+		ctx, tenant, agent, nil, "resource://t22filehandle0000000",
+	), "KB 绑定反查失败时必须 fail-closed")
 }
 
 // TestT22IMEntryDynamicFailsClosedWithoutResolver 覆盖 AC-29：
