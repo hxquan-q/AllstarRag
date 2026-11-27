@@ -1807,7 +1807,7 @@ func (s *Service) HandleMessage(ctx context.Context, msg *IncomingMessage, chann
 	sessionCtx := context.WithValue(ctx, types.TenantInfoContextKey, tenant)
 	sessionCtx = withIMIdentity(sessionCtx, channel, msg)
 
-	// 2. Resolve the channel-bound agent (optional). A11/L16：机器主体也必须
+	// 2. 解析渠道绑定的 agent（可选）。A11/L16：机器主体也必须
 	// 过 agent 读 ACL；显式拒绝按「未绑定 agent」处理，该 agent 不得进入
 	// 会话映射、命令输出或 QA。
 	var customAgent *types.CustomAgent

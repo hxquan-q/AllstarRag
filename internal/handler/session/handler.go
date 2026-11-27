@@ -82,10 +82,9 @@ type Handler struct {
 	stopCollaboration func(context.Context, string, string) error
 	delegatedPrompt   func(context.Context, *types.AgentPrompt) bool
 	background        *service.BackgroundWork
-	// kbReadACL resolves the caller's effective KB/agent set. HTTP routes get
-	// it from middleware, but the sandbox terminal WebSocket handshake
-	// bypasses that chain, so the handler injects it itself after ticket auth
-	// (nil stays fail-closed per AC-29).
+	// kbReadACL 解析调用者的有效知识库/agent 集合。HTTP 路由由中间件注入；
+	// 沙箱终端 WebSocket 握手不走这条链路，所以票据鉴权通过后由 handler
+	// 自行注入（nil 保持 fail-closed，见 AC-29）。
 	kbReadACL access.KBReadACL
 }
 
