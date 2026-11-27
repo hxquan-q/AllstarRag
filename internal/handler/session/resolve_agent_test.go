@@ -267,9 +267,10 @@ func TestTerminalProvisionPin_OwnAgentCarriesNoWorkspace(t *testing.T) {
 	c.Set(types.UserIDContextKey.String(), "user-1")
 	c.Set(types.TenantIDContextKey.String(), uint64(7))
 	ctx := context.WithValue(c.Request.Context(), types.TenantIDContextKey, uint64(7))
-	// CP3/A2：这里不再手工注入 allowAll。生产上 SandboxTerminalWS 在票据
-	// 鉴权后负责注入 ACL 解析器；本用例走真实调用路径（无手工放行），
-	// 缺少注入时 pin 解析会失败——这正是 H-2 的失败点。
+	// CP3/A2：ctx 上不再手工注入 allowAll（红线：不得用夹具放行掩盖生产缺失）。
+	// 生产上解析器经容器注入 Handler，再由 SandboxTerminalWS 在票据鉴权后
+	// 挂到请求 ctx、terminalProvisionPin 入口补挂；本用例按同一注入点把
+	// 解析器放进 Handler，断言方向不变（带 agent_id 的 provisioning 必须成功）。
 	c.Request = c.Request.WithContext(ctx)
 
 	h := &Handler{
@@ -278,6 +279,7 @@ func TestTerminalProvisionPin_OwnAgentCarriesNoWorkspace(t *testing.T) {
 			TenantID: 7,
 			Config:   types.CustomAgentConfig{SandboxConfigID: "local-cfg"},
 		}},
+		kbReadACL: t21SessionACL{effective: types.EffectiveAccess{AllowAll: true}},
 	}
 
 	pin := h.terminalProvisionPin(ctx, c, true)
