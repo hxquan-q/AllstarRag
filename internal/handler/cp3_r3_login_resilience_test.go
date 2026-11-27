@@ -29,6 +29,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/application/access"
 	"github.com/Tencent/WeKnora/internal/config"
 	"github.com/Tencent/WeKnora/internal/handler/dto"
+	"github.com/Tencent/WeKnora/internal/middleware"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 	secutils "github.com/Tencent/WeKnora/internal/utils"
@@ -223,6 +224,7 @@ func TestCP3R3M1DisabledListErrorDoesNotBlockYunzhijiaLogin(t *testing.T) {
 
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
+	router.Use(middleware.ErrorHandler())
 	router.Use(func(c *gin.Context) {
 		c.Request = c.Request.WithContext(
 			access.WithKBReadACL(c.Request.Context(), cp3R2ViewerACL{
