@@ -145,13 +145,22 @@ func (s *t21InviteUsers) GenerateTokens(context.Context, *types.User) (string, s
 	return "t21-access", "t21-refresh", nil
 }
 
+func t21InviteUser() *types.User {
+	user := t21OutletUser()
+	user.Preferences.BoundAgentIDsByTenant = map[string][]string{
+		"42": {"agent-t21-secret"},
+		"8":  {"other-tenant-agent"},
+	}
+	return user
+}
+
 func TestT21RegisterByInviteFiltersUnreadableBindings(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	h := &AuthHandler{
 		configInfo: &config.Config{Auth: &config.AuthConfig{
 			RegistrationMode: config.AuthRegistrationModeSelfServe,
 		}},
-		userService:   &t21InviteUsers{registered: t21OutletUser()},
+		userService:   &t21InviteUsers{registered: t21InviteUser()},
 		tenantService: &invitedRegistrationTenantService{},
 		invitationSvc: &invitedRegistrationInvitationService{},
 		customAgentService: &bindingAgentService{agents: map[uint64]map[string]*types.CustomAgent{
