@@ -62,6 +62,16 @@ func (s *cp3R2OrgService) GetTenantRoleInOrg(
 	return types.OrgRoleViewer, nil
 }
 
+func (s *cp3R2OrgService) CountPendingJoinRequests(context.Context, string) (int64, error) {
+	return 0, nil
+}
+
+func (s *cp3R2OrgService) GetPendingUpgradeRequest(
+	context.Context, string, uint64,
+) (*types.OrganizationJoinRequest, error) {
+	return nil, nil
+}
+
 type cp3R2KBService struct {
 	interfaces.KnowledgeBaseService
 	byID     map[string]*types.KnowledgeBase
