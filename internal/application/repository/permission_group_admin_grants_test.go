@@ -95,6 +95,7 @@ CREATE TABLE IF NOT EXISTS custom_agents (
 CREATE TABLE IF NOT EXISTS knowledge_bases (
     id TEXT PRIMARY KEY,
     tenant_id BIGINT NOT NULL,
+    is_temporary BOOLEAN NOT NULL DEFAULT 0,
     deleted_at DATETIME
 );`).Error)
 
@@ -116,10 +117,11 @@ INSERT INTO custom_agents (id, tenant_id, deleted_at) VALUES
   ('agent-active', 10024, NULL),
   ('agent-other', 10022, NULL),
   ('agent-deleted', 10024, '2026-01-01 00:00:00');
-INSERT INTO knowledge_bases (id, tenant_id, deleted_at) VALUES
-  ('kb-active', 10024, NULL),
-  ('kb-other', 10022, NULL),
-  ('kb-deleted', 10024, '2026-01-01 00:00:00');`).Error)
+INSERT INTO knowledge_bases (id, tenant_id, is_temporary, deleted_at) VALUES
+  ('kb-active', 10024, 0, NULL),
+  ('kb-other', 10022, 0, NULL),
+  ('kb-deleted', 10024, 0, '2026-01-01 00:00:00'),
+  ('kb-temp', 10024, 1, NULL);`).Error)
 
 	agents, err := repo.ListExistingAgentIDs(ctx, 10024,
 		[]string{"agent-active", "agent-other", "agent-deleted", "agent-missing"})
@@ -127,9 +129,10 @@ INSERT INTO knowledge_bases (id, tenant_id, deleted_at) VALUES
 	assert.Equal(t, []string{"agent-active"}, agents)
 
 	kbs, err := repo.ListExistingKnowledgeBaseIDs(ctx, 10024,
-		[]string{"kb-active", "kb-other", "kb-deleted", "kb-missing"})
+		[]string{"kb-active", "kb-other", "kb-deleted", "kb-temp", "kb-missing"})
 	require.NoError(t, err)
-	assert.Equal(t, []string{"kb-active"}, kbs)
+	assert.Equal(t, []string{"kb-active"}, kbs,
+		"聊天记录临时库（is_temporary=true）也不得算作可绑定 KB（F6）")
 
 	// 空输入不查库（返回 nil 且无错误）。
 	empty, err := repo.ListExistingUserIDs(ctx, 10024, nil)

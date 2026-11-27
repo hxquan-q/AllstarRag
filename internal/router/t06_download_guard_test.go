@@ -114,7 +114,7 @@ func TestT06DownloadDirectCallMatrix(t *testing.T) {
 }
 
 // TestT06DownloadFailsClosedWithoutResolver 覆盖 AC-29：
-// 解析器缺失时下载必须 500，连 admin/系统管理员也不例外。
+// 解析器缺失时下载必须 503（F7 与同链 KB 守卫统一），连 admin/系统管理员也不例外。
 func TestT06DownloadFailsClosedWithoutResolver(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
@@ -126,7 +126,7 @@ func TestT06DownloadFailsClosedWithoutResolver(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			engine := t06DownloadEngine(t, tc.role, tc.systemAdmin, true, nil)
-			require.Equal(t, http.StatusInternalServerError, t06DownloadStatus(t, engine))
+			require.Equal(t, http.StatusServiceUnavailable, t06DownloadStatus(t, engine))
 		})
 	}
 }

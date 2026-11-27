@@ -97,9 +97,9 @@ func TestRequireSameTenantKBReadAllowsAuthorizedViewer(t *testing.T) {
 	require.Equal(t, http.StatusOK, code)
 }
 
-// TestRequireSameTenantKBReadResolverErrorIs500 覆盖 AC-29：
-// 解析器故障必须 500 拒绝，不能降级放行。
-func TestRequireSameTenantKBReadResolverErrorIs500(t *testing.T) {
+// TestRequireSameTenantKBReadResolverErrorIs503 覆盖 AC-29：
+// 解析器故障必须 503 拒绝（与同链 KB 守卫状态码统一，F7），不能降级放行。
+func TestRequireSameTenantKBReadResolverErrorIs503(t *testing.T) {
 	kb := &types.KnowledgeBase{ID: "kb-1", TenantID: 10024}
 	broken := kbReadGuardStubACL{err: errors.New("permission store down")}
 
@@ -108,7 +108,7 @@ func TestRequireSameTenantKBReadResolverErrorIs500(t *testing.T) {
 		UserID:   "viewer-1",
 		Role:     types.TenantRoleViewer,
 	}, kb, broken)
-	require.Equal(t, http.StatusInternalServerError, code)
+	require.Equal(t, http.StatusServiceUnavailable, code)
 }
 
 // TestRequireSameTenantKBReadSkipsCrossTenantShare 覆盖 M5 的防误杀：

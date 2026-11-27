@@ -62,12 +62,12 @@ single_tenant:
   enabled: false
   default_tenant_id: 20001
   platform_tenant_id: 20000
-  default_role: contributor
+  default_role: viewer
 `), &cfg))
 	require.NotNil(t, cfg.SingleTenant)
 	require.False(t, cfg.SingleTenant.IsEnabled())
 	require.Equal(t, uint64(20001), cfg.SingleTenant.DefaultTenantID)
-	require.Equal(t, string(types.TenantRoleContributor), cfg.SingleTenant.DefaultRole)
+	require.Equal(t, string(types.TenantRoleViewer), cfg.SingleTenant.DefaultRole)
 	require.NoError(t, cfg.SingleTenant.Validate())
 }
 
@@ -94,9 +94,9 @@ func TestSingleTenantValidateRejectsInvalidConfig(t *testing.T) {
 		{"invalid role", func(c *SingleTenantConfig) { c.DefaultRole = "superuser" }, true},
 		{"admin role rejected", func(c *SingleTenantConfig) { c.DefaultRole = string(types.TenantRoleAdmin) }, true},
 		{"owner role rejected", func(c *SingleTenantConfig) { c.DefaultRole = string(types.TenantRoleOwner) }, true},
-		{"contributor role allowed", func(c *SingleTenantConfig) {
+		{"contributor role rejected", func(c *SingleTenantConfig) {
 			c.DefaultRole = string(types.TenantRoleContributor)
-		}, false},
+		}, true},
 		{"empty role allowed", func(c *SingleTenantConfig) { c.DefaultRole = "" }, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
