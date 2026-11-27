@@ -1295,7 +1295,7 @@ func (h *OrganizationHandler) ListOrgShares(c *gin.Context) {
 	shares, err = filterOrgMineKBShares(ctx, tenantID, shares)
 	if err != nil {
 		logger.Errorf(ctx, "Failed to filter organization shares by ACL: %v", err)
-		c.Error(apperrors.NewInternalServerError("Failed to list shares"))
+		_ = c.Error(apperrors.NewInternalServerError("Failed to list shares"))
 		return
 	}
 
@@ -1531,7 +1531,7 @@ func (h *OrganizationHandler) ListOrgAgentShares(c *gin.Context) {
 	shares, err = filterOrgMineAgentShares(ctx, tenantID, shares)
 	if err != nil {
 		logger.Errorf(ctx, "Failed to filter organization agent shares by ACL: %v", err)
-		c.Error(apperrors.NewInternalServerError("Failed to list shares"))
+		_ = c.Error(apperrors.NewInternalServerError("Failed to list shares"))
 		return
 	}
 	response := make([]types.AgentShareResponse, 0, len(shares))
