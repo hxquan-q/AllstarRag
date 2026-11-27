@@ -58,10 +58,10 @@ func cp3R2HandlerForUser(t *testing.T, user *types.User) *AuthHandler {
 	require.NoError(t, types.LoadBuiltinAgentsConfig(filepath.Join("..", "..", "config")))
 	agents := &bindingAgentService{agents: map[uint64]map[string]*types.CustomAgent{
 		cp3FilterTenant: {
-			"agent-allowed":      {ID: "agent-allowed", TenantID: cp3FilterTenant},
+			"agent-allowed":       {ID: "agent-allowed", TenantID: cp3FilterTenant},
 			"agent-sysadmin-only": {ID: "agent-sysadmin-only", TenantID: cp3FilterTenant},
-			"agent-disabled":     {ID: "agent-disabled", TenantID: cp3FilterTenant},
-			"agent-secret":       {ID: "agent-secret", TenantID: cp3FilterTenant},
+			"agent-disabled":      {ID: "agent-disabled", TenantID: cp3FilterTenant},
+			"agent-secret":        {ID: "agent-secret", TenantID: cp3FilterTenant},
 		},
 	}}
 	return &AuthHandler{
@@ -242,8 +242,8 @@ func TestCP3R2M5OIDCCallbackFiltersBindings(t *testing.T) {
 		},
 	}}
 	h := &AuthHandler{
-		userService: svc,
-		configInfo:  &config.Config{Tenant: &config.TenantConfig{}},
+		userService:        svc,
+		configInfo:         &config.Config{Tenant: &config.TenantConfig{}},
 		customAgentService: agents,
 		disabledAgentRepo: &bindingDisabledRepo{byTenant: map[uint64][]string{
 			cp3FilterTenant: {"agent-disabled"},
