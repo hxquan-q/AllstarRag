@@ -8,6 +8,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/logger"
 	ssoyunzhijia "github.com/Tencent/WeKnora/internal/sso/yunzhijia"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
+	"github.com/redis/go-redis/v9"
 )
 
 // provideUserService 构造 UserService，并接线云之家员工目录反向钩子。
@@ -38,6 +39,26 @@ func provideYunzhijiaAccountLifecycle(
 	lifecycle *service.YunzhijiaLifecycle,
 ) interfaces.YunzhijiaAccountLifecycle {
 	return lifecycle
+}
+
+// provideYunzhijiaSyncService 接线同步服务的跨域依赖。目标空间校验防止
+// 配置指向不存在的空间时员工创建系统性失败却被记为成功；Redis 锁防止
+// 多实例下 startup/cron/manual 并发变更同一批账号。
+func provideYunzhijiaSyncService(
+	cfg *config.YunzhijiaSSOConfig,
+	client ssoyunzhijia.Client,
+	employeeRepo interfaces.YunzhijiaEmployeeRepository,
+	runRepo interfaces.YunzhijiaSyncRunRepository,
+	lifecycle interfaces.YunzhijiaAccountLifecycle,
+	tenantService interfaces.TenantService,
+	redisClient *redis.Client,
+) *service.YunzhijiaSyncService {
+	svc := service.NewYunzhijiaSyncService(cfg, client, employeeRepo, runRepo, lifecycle)
+	svc.WithTenantService(tenantService)
+	if redisClient != nil {
+		svc.WithRedisClient(redisClient)
+	}
+	return svc
 }
 
 // initYunzhijiaSSOConfig 暴露 config.Config 里的云之家配置段。
