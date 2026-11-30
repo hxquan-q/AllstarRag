@@ -16,7 +16,13 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func p2SeedMember(f *fakeMemberService, userID string, tenantID uint64, role types.TenantRole, status types.TenantMemberStatus) {
+func p2SeedMember(
+	f *fakeMemberService,
+	userID string,
+	tenantID uint64,
+	role types.TenantRole,
+	status types.TenantMemberStatus,
+) {
 	f.members[memberKey(userID, tenantID)] = &types.TenantMember{
 		UserID: userID, TenantID: tenantID, Role: role, Status: status,
 	}

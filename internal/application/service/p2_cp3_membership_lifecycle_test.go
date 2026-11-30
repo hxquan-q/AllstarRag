@@ -113,7 +113,7 @@ func (e *p2LifecycleEnv) login(t *testing.T, email string) *types.LoginResponse 
 func p2TokenTenant(t *testing.T, token string) uint64 {
 	t.Helper()
 	require.NotEmpty(t, token, "成功登录应签发 access token")
-	parsed, err := jwt.Parse(token, func(tk *jwt.Token) (interface{}, error) {
+	parsed, err := jwt.Parse(token, func(_ *jwt.Token) (interface{}, error) {
 		return []byte(getJwtSecret()), nil
 	})
 	require.NoError(t, err)
