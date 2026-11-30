@@ -69,36 +69,36 @@ func t08Router(reg func(*gin.Engine), handlers ...gin.HandlerFunc) *gin.Engine {
 
 func TestT08RegisterForcesJoinDefaultAndKeepsModeLimit(t *testing.T) {
 	cases := []struct {
-		name         string
-		mode         string
-		defaultMode  string
-		attach       bool
-		enabled      bool
-		wantStatus   int
-		wantMode     types.TenantProvisioningMode
-		wantCalled   bool
+		name        string
+		mode        string
+		defaultMode string
+		attach      bool
+		enabled     bool
+		wantStatus  int
+		wantMode    types.TenantProvisioningMode
+		wantCalled  bool
 	}{
 		{
 			name: "self_serve + enabled 强制 join_default", mode: config.AuthRegistrationModeSelfServe,
 			defaultMode: config.AuthDefaultTenantModeCreatePersonal,
-			attach: true, enabled: true, wantStatus: http.StatusCreated,
+			attach:      true, enabled: true, wantStatus: http.StatusCreated,
 			wantMode: types.TenantProvisioningJoinDefault, wantCalled: true,
 		},
 		{
 			name: "default_tenant_mode=tenantless 也被覆盖", mode: config.AuthRegistrationModeSelfServe,
 			defaultMode: config.AuthDefaultTenantModeTenantless,
-			attach: true, enabled: true, wantStatus: http.StatusCreated,
+			attach:      true, enabled: true, wantStatus: http.StatusCreated,
 			wantMode: types.TenantProvisioningJoinDefault, wantCalled: true,
 		},
 		{
 			name: "invite_only 原限制不变（enabled 也 403）", mode: config.AuthRegistrationModeInviteOnly,
 			defaultMode: config.AuthDefaultTenantModeCreatePersonal,
-			attach: true, enabled: true, wantStatus: http.StatusForbidden, wantCalled: false,
+			attach:      true, enabled: true, wantStatus: http.StatusForbidden, wantCalled: false,
 		},
 		{
 			name: "关闭外壳恢复 create_personal", mode: config.AuthRegistrationModeSelfServe,
 			defaultMode: config.AuthDefaultTenantModeCreatePersonal,
-			attach: true, enabled: false, wantStatus: http.StatusCreated,
+			attach:      true, enabled: false, wantStatus: http.StatusCreated,
 			wantMode: types.TenantProvisioningCreatePersonal, wantCalled: true,
 		},
 	}
@@ -176,6 +176,7 @@ func (s *t08InvitationService) AcceptByToken(context.Context, string, string) (*
 }
 
 func (s *t08InvitationService) ReserveRegistrationQuota(context.Context, uint64) error { return nil }
+
 func (s *t08InvitationService) ReleaseRegistrationQuota(context.Context, uint64) error { return nil }
 
 type t08MemberAdd struct {
@@ -222,12 +223,12 @@ func t08InviteHandler(t *testing.T, invTenant uint64, invRole types.TenantRole, 
 		configInfo: &config.Config{Auth: &config.AuthConfig{
 			RegistrationMode: config.AuthRegistrationModeSelfServe,
 		}},
-		userService:      users,
-		invitationSvc:    invites,
-		memberService:    members,
-		tenantService:    t08TenantNameService{},
+		userService:        users,
+		invitationSvc:      invites,
+		memberService:      members,
+		tenantService:      t08TenantNameService{},
 		customAgentService: &bindingAgentService{agents: map[uint64]map[string]*types.CustomAgent{}},
-		disabledAgentRepo: &bindingDisabledRepo{byTenant: map[uint64][]string{}},
+		disabledAgentRepo:  &bindingDisabledRepo{byTenant: map[uint64][]string{}},
 	}
 	h.singleTenant = t07ShellSwitch{enabled: enabled, defaultID: 10024, platformID: 10000, role: "viewer"}
 	return h, users, invites, members
@@ -244,7 +245,7 @@ func t08PostInvite(t *testing.T, h *AuthHandler) *httptest.ResponseRecorder {
 }
 
 type t08InviteResponse struct {
-	Success      bool               `json:"success"`
+	Success      bool `json:"success"`
 	ActiveTenant struct {
 		ID uint64 `json:"id"`
 	} `json:"active_tenant"`
@@ -377,7 +378,7 @@ func TestT08LoginDisablesCanCreateTenant(t *testing.T) {
 			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 
 			var payload struct {
-				Memberships []types.Membership `json:"memberships"`
+				Memberships  []types.Membership `json:"memberships"`
 				Capabilities struct {
 					CanCreateTenant *bool `json:"can_create_tenant"`
 				} `json:"capabilities"`
@@ -465,7 +466,7 @@ func TestT08AuthMeKeepsCrossTenantFlagButFiltersMemberships(t *testing.T) {
 			User struct {
 				CanAccessAllTenants bool `json:"can_access_all_tenants"`
 			} `json:"user"`
-			Memberships []types.Membership `json:"memberships"`
+			Memberships  []types.Membership `json:"memberships"`
 			Capabilities struct {
 				CanCreateTenant *bool `json:"can_create_tenant"`
 			} `json:"capabilities"`
@@ -715,23 +716,23 @@ func TestT08D41BindingFilterStillRunsWhenShellDisabled(t *testing.T) {
 			// 开启态的行为由 TestT08SwitchTenantRejectsNonDefault 覆盖。
 			if !sc.attach || !sc.shell.enabled {
 				t.Run("switch-tenant", func(t *testing.T) {
-				user := cp3HistoricUser()
-				h := cp3BindingHandler(t, user)
-				h.userService = &cp3BindingUserService{
-					user: user, activeTenant: cp3FilterTenant,
-					switchResp: &types.LoginResponse{
-						Success: true, User: user,
-						ActiveTenant: &types.Tenant{ID: cp3FilterTenant},
-					},
-				}
-				if sc.attach {
-					h.singleTenant = sc.shell
-				}
-				w := cp3Serve(cp3BindingACLContext(), t, h, http.MethodPost, "/auth/switch-tenant",
-					`{"tenant_id":7}`, nil)
-				require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-				requireCP3FilteredBindings(t, cp3PrefsFromUserBody(t, w.Body.Bytes(), false))
-			})
+					user := cp3HistoricUser()
+					h := cp3BindingHandler(t, user)
+					h.userService = &cp3BindingUserService{
+						user: user, activeTenant: cp3FilterTenant,
+						switchResp: &types.LoginResponse{
+							Success: true, User: user,
+							ActiveTenant: &types.Tenant{ID: cp3FilterTenant},
+						},
+					}
+					if sc.attach {
+						h.singleTenant = sc.shell
+					}
+					w := cp3Serve(cp3BindingACLContext(), t, h, http.MethodPost, "/auth/switch-tenant",
+						`{"tenant_id":7}`, nil)
+					require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+					requireCP3FilteredBindings(t, cp3PrefsFromUserBody(t, w.Body.Bytes(), false))
+				})
 			}
 		})
 	}
@@ -938,8 +939,8 @@ func t08FilterCallSiteHits(t *testing.T, path string) (hits []string, calls int)
 
 func TestT08D41FilterCallsNotGatedByShellSwitch(t *testing.T) {
 	cases := []struct {
-		path      string
-		minCalls  int
+		path     string
+		minCalls int
 	}{
 		{"auth.go", 6},                    // Login / OIDC / me / switch / auto-setup / validate
 		{"auth_yunzhijia.go", 1},          // 云之家免密登录

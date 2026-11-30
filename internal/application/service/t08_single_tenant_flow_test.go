@@ -36,10 +36,10 @@ type t08Shell struct {
 	enabled bool
 }
 
-func (s t08Shell) IsEnabled() bool            { return s.enabled }
-func (s t08Shell) DefaultTenantID() uint64    { return t08DefaultTenant }
-func (s t08Shell) PlatformTenantID() uint64   { return t08PlatformTenant }
-func (s t08Shell) DefaultRole() string        { return string(types.TenantRoleViewer) }
+func (s t08Shell) IsEnabled() bool          { return s.enabled }
+func (s t08Shell) DefaultTenantID() uint64  { return t08DefaultTenant }
+func (s t08Shell) PlatformTenantID() uint64 { return t08PlatformTenant }
+func (s t08Shell) DefaultRole() string      { return string(types.TenantRoleViewer) }
 
 // ---------------------------------------------------------------------------
 // 空间服务替身
