@@ -9757,9 +9757,6 @@ export default {
       transferBody: '選擇新的擁有者。目前擁有者將變為一般管理員。',
       transferTarget: '新的擁有者',
       transferTargetRequired: '請選擇新的擁有者',
-      transferRequired: '請先透過「交接所有權」完成交接',
-      transferOwnerOnly: '只有擁有者需要交接所有權',
-      ownerProtected: '擁有者帳號只能由系統管理員處理',
     },
     tenantMember: {
       sectionDescription: '邀請成員加入本系統並分配角色。只有 Owner 可以新增或移除成員。',

@@ -9760,9 +9760,6 @@ export default {
       transferBody: '选择新的拥有者。当前拥有者将变为普通管理员。',
       transferTarget: '新的拥有者',
       transferTargetRequired: '请选择新的拥有者',
-      transferRequired: '请先通过「交接所有权」完成交接',
-      transferOwnerOnly: '只有拥有者需要交接所有权',
-      ownerProtected: '拥有者账号只能由系统管理员处理',
     },
     tenantMember: {
       sectionDescription: '邀请成员加入本系统并分配角色。只有 Owner 可以新增或移除成员。',

@@ -9761,9 +9761,6 @@ export default {
       transferBody: '새 소유자를 선택하세요. 현재 소유자는 일반 관리자가 됩니다.',
       transferTarget: '새 소유자',
       transferTargetRequired: '새 소유자를 선택하세요',
-      transferRequired: '먼저 "소유권 이전"으로 이전을 완료하세요',
-      transferOwnerOnly: '소유권 이전이 필요한 것은 소유자뿐입니다',
-      ownerProtected: '소유자 계정은 시스템 관리자만 처리할 수 있습니다',
     },
     tenantMember: {
       sectionDescription: '멤버를 이 시스템에 초대하고 역할을 할당합니다. 멤버 추가/제거는 Owner만 가능합니다.',

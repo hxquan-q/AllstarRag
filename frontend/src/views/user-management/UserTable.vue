@@ -68,6 +68,7 @@
               :can-reset-password="canResetPassword"
               :scope="scope"
               :t="t"
+              :single-tenant="singleTenant"
               @ban="emit('ban', $event)"
               @unban="emit('unban', $event)"
               @purge="emit('purge', $event)"

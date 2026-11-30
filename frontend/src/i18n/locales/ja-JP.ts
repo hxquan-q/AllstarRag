@@ -9761,9 +9761,6 @@ export default {
       transferBody: '新しい所有者を選択します。現在の所有者は一般管理者になります。',
       transferTarget: '新しい所有者',
       transferTargetRequired: '新しい所有者を選択してください',
-      transferRequired: '先に「所有権を移譲」で移譲を完了してください',
-      transferOwnerOnly: '所有権の移譲が必要なのは所有者のみです',
-      ownerProtected: '所有者アカウントはシステム管理者のみ操作できます',
     },
     tenantMember: {
       sectionDescription: 'メンバーを本システムに招待し、ロールを割り当てます。メンバーの追加・削除は Owner のみ可能です。',

@@ -9767,9 +9767,6 @@ export default {
       transferBody: 'Choose the new owner. The current owner becomes a regular administrator.',
       transferTarget: 'New owner',
       transferTargetRequired: 'Select the new owner',
-      transferRequired: 'Complete the transfer via "Transfer ownership" first',
-      transferOwnerOnly: 'Only the owner needs to transfer ownership',
-      ownerProtected: 'Owner accounts can only be handled by a system administrator',
     },
     tenantMember: {
       sectionDescription: 'Invite members to this system and assign roles. Only the Owner can add or remove members.',
