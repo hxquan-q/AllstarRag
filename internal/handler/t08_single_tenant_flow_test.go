@@ -40,7 +40,16 @@ func t08DisabledShell() t07ShellSwitch {
 	return t07ShellSwitch{enabled: false, defaultID: 10024, platformID: 10000, role: "viewer"}
 }
 
-func t08JSONRequest(t *testing.T, r http.Handler, method, path, body string, ctx context.Context) *httptest.ResponseRecorder {
+func t08JSONRequest(
+	t *testing.T, r http.Handler, method, path, body string,
+) *httptest.ResponseRecorder {
+	t.Helper()
+	return t08JSONRequestCtx(context.Background(), t, r, method, path, body)
+}
+
+func t08JSONRequestCtx(
+	ctx context.Context, t *testing.T, r http.Handler, method, path, body string,
+) *httptest.ResponseRecorder {
 	t.Helper()
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
@@ -106,11 +115,13 @@ func TestT08RegisterForcesJoinDefaultAndKeepsModeLimit(t *testing.T) {
 		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
 			calls := 0
-			us := &stubRegisterUserService{register: func(_ context.Context, req *types.RegisterRequest) (*types.User, error) {
-				calls++
-				require.Equal(t, tc.wantMode, req.TenantProvisioning)
-				return &types.User{ID: "u-t08", TenantID: 10024}, nil
-			}}
+			us := &stubRegisterUserService{
+				register: func(_ context.Context, req *types.RegisterRequest) (*types.User, error) {
+					calls++
+					require.Equal(t, tc.wantMode, req.TenantProvisioning)
+					return &types.User{ID: "u-t08", TenantID: 10024}, nil
+				},
+			}
 			h := &AuthHandler{
 				configInfo: &config.Config{Auth: &config.AuthConfig{
 					RegistrationMode:  tc.mode,
@@ -119,7 +130,9 @@ func TestT08RegisterForcesJoinDefaultAndKeepsModeLimit(t *testing.T) {
 				userService: us,
 			}
 			if tc.attach {
-				h.singleTenant = t07ShellSwitch{enabled: tc.enabled, defaultID: 10024, platformID: 10000, role: "viewer"}
+				h.singleTenant = t07ShellSwitch{
+					enabled: tc.enabled, defaultID: 10024, platformID: 10000, role: "viewer",
+				}
 			}
 			w := doRegister(t, newRegisterTestRouter(h), validRegisterBody())
 			require.Equal(t, tc.wantStatus, w.Code, w.Body.String())
@@ -205,7 +218,9 @@ func (s t08TenantNameService) GetTenantByID(_ context.Context, id uint64) (*type
 	return &types.Tenant{ID: id, Name: fmt.Sprintf("space-%d", id), Status: "active"}, nil
 }
 
-func t08InviteHandler(t *testing.T, invTenant uint64, invRole types.TenantRole, enabled bool) (*AuthHandler, *t08InviteUserService, *t08InvitationService, *t08HandlerMemberService) {
+func t08InviteHandler(
+	t *testing.T, invTenant uint64, invRole types.TenantRole, enabled bool,
+) (*AuthHandler, *t08InviteUserService, *t08InvitationService, *t08HandlerMemberService) {
 	t.Helper()
 	users := &t08InviteUserService{
 		user: &types.User{
@@ -362,8 +377,10 @@ func TestT08LoginDisablesCanCreateTenant(t *testing.T) {
 				Preferences: types.UserPreferences{},
 			}
 			us := &t08AuthUserService{
-				user:        user,
-				memberships: []types.Membership{{TenantID: 10024, TenantName: "space-10024", Role: types.TenantRoleViewer}},
+				user: user,
+				memberships: []types.Membership{{
+					TenantID: 10024, TenantName: "space-10024", Role: types.TenantRoleViewer,
+				}},
 			}
 			h := &AuthHandler{
 				configInfo:       &config.Config{Tenant: &config.TenantConfig{EnableCrossTenantAccess: true}},
@@ -458,7 +475,7 @@ func TestT08AuthMeKeepsCrossTenantFlagButFiltersMemberships(t *testing.T) {
 	r := t08Router(func(r *gin.Engine) { r.GET("/auth/me", h.GetCurrentUser) })
 
 	ctx := context.WithValue(context.Background(), types.TenantIDContextKey, uint64(10024))
-	w := t08JSONRequest(t, r, http.MethodGet, "/auth/me", "", ctx)
+	w := t08JSONRequestCtx(ctx, t, r, http.MethodGet, "/auth/me", "")
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 
 	var payload struct {
@@ -525,7 +542,7 @@ type t08OwnerService struct {
 }
 
 func (s *t08OwnerService) ProvisionOwnerSpace(
-	_ context.Context, targetUserID, spaceName string,
+	_ context.Context, _, spaceName string,
 ) (*types.Tenant, error) {
 	s.calls++
 	return &types.Tenant{ID: 30001, Name: spaceName}, nil
@@ -774,7 +791,10 @@ func TestT08D41OIDCCallbackStillFiltersWhenShellDisabled(t *testing.T) {
 		ID: "t08-oidc-d41",
 		Preferences: types.UserPreferences{
 			BoundAgentIDsByTenant: map[string][]string{
-				"7": {types.BuiltinQuickAnswerID, types.BuiltinWikiFixerID, "agent-allowed", "agent-disabled", "agent-secret"},
+				"7": {
+					types.BuiltinQuickAnswerID, types.BuiltinWikiFixerID,
+					"agent-allowed", "agent-disabled", "agent-secret",
+				},
 				"8": {"other-tenant-agent"},
 			},
 		},
@@ -867,8 +887,8 @@ func TestT08D41YunzhijiaLoginStillFiltersWhenShellDisabled(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
 	r.POST("/auth/yunzhijia/login", h.Login)
-	w := t08JSONRequest(t, r, http.MethodPost, "/auth/yunzhijia/login",
-		`{"ticket":"t08-ticket"}`, ctx)
+	w := t08JSONRequestCtx(ctx, t, r, http.MethodPost, "/auth/yunzhijia/login",
+		`{"ticket":"t08-ticket"}`)
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	requireCP3FilteredBindings(t, cp3PrefsFromUserBody(t, w.Body.Bytes(), false))
 }
