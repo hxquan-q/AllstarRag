@@ -710,7 +710,11 @@ func TestT08D41BindingFilterStillRunsWhenShellDisabled(t *testing.T) {
 				requireCP3FilteredBindings(t, cp3PrefsFromUserBody(t, w.Body.Bytes(), false))
 			})
 
-			t.Run("switch-tenant", func(t *testing.T) {
+			// 单租户开启时切到非默认空间会被 T08 拦截（403），D41 的
+			// 「开关关闭仍过滤」只在 unwired / enabled=false 下验证切换出口；
+			// 开启态的行为由 TestT08SwitchTenantRejectsNonDefault 覆盖。
+			if !sc.attach || !sc.shell.enabled {
+				t.Run("switch-tenant", func(t *testing.T) {
 				user := cp3HistoricUser()
 				h := cp3BindingHandler(t, user)
 				h.userService = &cp3BindingUserService{
@@ -728,6 +732,7 @@ func TestT08D41BindingFilterStillRunsWhenShellDisabled(t *testing.T) {
 				require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 				requireCP3FilteredBindings(t, cp3PrefsFromUserBody(t, w.Body.Bytes(), false))
 			})
+			}
 		})
 	}
 }
