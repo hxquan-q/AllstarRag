@@ -50,7 +50,11 @@ func (s *tenantInvitationService) applyToExistingMembership(
 	}
 	switch existing.Status {
 	case types.TenantMemberStatusActive:
-		if existing.Role != inv.Role {
+		// 只升级「非 home 空间」的既有 active 关系：单租户登录会自动把
+		// 默认空间补成 viewer，这类关系不是用户 home，接受邀请时应按邀请
+		// 角色生效（A6）。用户 home 空间的真实成员关系保持原角色，沿用
+		// 「邀请不覆盖真实成员」的既有幂等语义。
+		if existing.Role != inv.Role && s.isNonHomeMembership(ctx, inv) {
 			if err := s.memberSvc.UpdateRole(ctx, inv.InviteeUserID, inv.TenantID, inv.Role); err != nil {
 				return nil, err
 			}
@@ -70,6 +74,21 @@ func (s *tenantInvitationService) applyToExistingMembership(
 		return nil, errors.New("membership disappeared after applying invitation")
 	}
 	return updated, nil
+}
+
+// isNonHomeMembership 判断邀请目标空间是否不是用户的 home 空间。能确认
+// 「非 home」时才允许按邀请角色升级既有 active 关系；读不到 home（测试
+// 替身无 userRepo 等）时返回 false，保持既有幂等语义。
+func (s *tenantInvitationService) isNonHomeMembership(
+	ctx context.Context,
+	inv *types.TenantInvitation,
+) bool {
+	reader, ok := s.memberSvc.(userHomeTenantReader)
+	if !ok {
+		return false
+	}
+	home, ok := reader.getUserHomeTenant(ctx, inv.InviteeUserID)
+	return ok && home != inv.TenantID
 }
 
 // activateInvitedMembership 委托会员服务的可选能力把 invited 行激活。

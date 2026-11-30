@@ -218,14 +218,6 @@ func (s *tenantMemberService) addMemberLocked(
 			}
 			return s.reactivateSuspendedLocked(ctx, userID, tenantID, role, invitedBy)
 		}
-		// invited 行：接受邀请时激活为 active 并写入邀请角色，不能把邀请
-		// 角色静默丢掉（A11）。
-		if existing.Status == types.TenantMemberStatusInvited {
-			if err := s.assertSingleSpaceMembership(ctx, userID, tenantID); err != nil {
-				return nil, err
-			}
-			return s.activateInvited(ctx, userID, tenantID, role, invitedBy)
-		}
 		return nil, ErrMembershipAlreadyExists
 	}
 	// 同租户已有成员关系不触发跨空间拒绝（幂等/重复错误交给上面）；这里
