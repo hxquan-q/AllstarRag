@@ -4,7 +4,11 @@
     @close="modalShell.requestClose">
     <template #nav>
       <template v-for="group in navGroups" :key="group.key">
-        <div class="nav-group-title">{{ group.label }}</div>
+        <div class="nav-group-title">{{
+          group.key === 'workspace' && authStore.singleTenant
+            ? $t('settings.navGroups.management')
+            : group.label
+        }}</div>
         <template v-for="item in group.items" :key="item.key">
           <div :class="['nav-item', {
             'active': currentSection === item.key,
@@ -510,8 +514,7 @@ const navGroups = computed<NavGroup[]>(() => {
     },
     {
       key: 'workspace',
-      // 单租户下不再使用「空间」概念，分组改叫「管理」。
-      label: t(authStore.singleTenant ? 'settings.navGroups.management' : 'settings.navGroups.workspace'),
+      label: t('settings.navGroups.workspace'),
       items: pickItems(['tenant', 'user-management', 'defaults', 'chathistory', 'memory']),
     },
     {

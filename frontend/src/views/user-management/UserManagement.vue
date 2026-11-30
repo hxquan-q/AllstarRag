@@ -49,7 +49,7 @@
         :title="t('userManagement.directory.title')"
         :entries="directoryEntries"
         :selected="selectedRole"
-        :show-scope-filter="isSystemAdmin && !authStore.singleTenant"
+        :show-scope-filter="isSystemAdmin && !singleTenant"
         :scope="scope"
         @select="selectRole"
         @scope-change="selectScope"
@@ -153,7 +153,6 @@ import InviteManagement from './InviteManagement.vue'
 import OperationLog from './OperationLog.vue'
 import YunzhijiaSyncPanel from '@/views/system/YunzhijiaSyncPanel.vue'
 import { useUserManagement } from './useUserManagement'
-import { useAuthStore } from '@/stores/auth'
 import {
   usesPlatformAccountActions,
   type UserActionMode,
@@ -162,7 +161,6 @@ import {
 } from './types'
 
 const { t } = useI18n()
-const authStore = useAuthStore()
 
 const {
   can,
@@ -170,6 +168,7 @@ const {
   capabilitiesPending,
   currentUserId,
   isSystemAdmin,
+  singleTenant,
   actorRole,
   ownerCount,
   directoryEntries,
