@@ -84,7 +84,6 @@ import {
   unbanMember,
 } from '@/api/user-management'
 import type { UserActionMode, UserRow } from './types'
-import { useAuthStore } from '@/stores/auth'
 
 const props = defineProps<{
   tenantId: number | string | null
@@ -97,6 +96,8 @@ const props = defineProps<{
    * 不传当前 tenantId；false：当前空间沿用空间内成员接口。
    */
   usePlatformApi?: boolean
+  /** 单租户外壳：对话框文案切到「系统」口径。 */
+  singleTenant?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -105,7 +106,6 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
-const authStore = useAuthStore()
 const submitting = ref(false)
 
 const form = reactive({
@@ -122,7 +122,7 @@ const dialogTitle = computed(() => {
   if (props.mode === 'unban') return t('userManagement.dialogs.unbanTitle')
   if (props.mode === 'purge') return t('userManagement.dialogs.purgeTitle')
   if (props.mode === 'transfer') {
-    return authStore.singleTenant
+    return props.singleTenant
       ? t('singleTenant.userManagement.transferTitle')
       : t('userManagement.dialogs.transferTitle')
   }
@@ -131,14 +131,14 @@ const dialogTitle = computed(() => {
 
 const dialogBody = computed(() => {
   if (props.mode === 'ban') {
-    return authStore.singleTenant
+    return props.singleTenant
       ? t('singleTenant.userManagement.banBody')
       : t('userManagement.dialogs.banBody')
   }
   if (props.mode === 'unban') return t('userManagement.dialogs.unbanBody')
   if (props.mode === 'purge') return t('userManagement.dialogs.purgeBody')
   if (props.mode === 'transfer') {
-    return authStore.singleTenant
+    return props.singleTenant
       ? t('singleTenant.userManagement.transferBody')
       : t('userManagement.dialogs.transferBody')
   }
@@ -146,7 +146,7 @@ const dialogBody = computed(() => {
 })
 
 const transferTargetLabel = computed(() =>
-  authStore.singleTenant
+  props.singleTenant
     ? t('singleTenant.userManagement.transferTarget')
     : t('userManagement.dialogs.transferTarget'),
 )
@@ -258,7 +258,7 @@ async function submitTransfer(): Promise<boolean> {
   // 交接是空间内操作：多空间视图只能先切到账号所在空间再交接（Q44）。
   if (props.usePlatformApi || props.tenantId == null || !props.target) return false
   if (!transferForm.toUserId) {
-    MessagePlugin.error(authStore.singleTenant
+    MessagePlugin.error(props.singleTenant
       ? t('singleTenant.userManagement.transferTargetRequired')
       : t('userManagement.dialogs.transferTargetRequired'))
     return false

@@ -77,12 +77,14 @@ import { listAuditLog, type AuditLog, type AuditOutcome } from '@/api/tenant/aud
 import { listUsers, resolveUserManagementError } from '@/api/user-management'
 import { auditActionLabel } from '@/i18n/auditActionLabel'
 import { AUDIT_ACTION_I18N_ROOTS, OPERATION_LOG_AUDIT_ACTIONS } from '@/i18n/auditActionRegistry'
-import { useAuthStore } from '@/stores/auth'
 
-const props = defineProps<{ tenantId: number | null | undefined }>()
+const props = defineProps<{
+  tenantId: number | null | undefined
+  /** 单租户外壳：角色名切到「拥有者」。 */
+  singleTenant?: boolean
+}>()
 
 const { t, tm, locale } = useI18n()
-const authStore = useAuthStore()
 
 const PAGE_SIZE = 50
 // 操作记录只展示「成员治理 + 知识库/文档核心写行为」两类动作；
@@ -175,7 +177,7 @@ function roleDiff(row: AuditLog): string {
 // admin 之外的残余角色（如迁移前的 contributor）归并到普通管理员。
 function roleLabel(role: string): string {
   if (role === 'owner') {
-    return authStore.singleTenant ? t('singleTenant.role.owner') : t('userManagement.roles.owner')
+    return props.singleTenant ? t('singleTenant.role.owner') : t('userManagement.roles.owner')
   }
   if (role === 'viewer') return t('userManagement.roles.viewer')
   return t('userManagement.roles.admin')

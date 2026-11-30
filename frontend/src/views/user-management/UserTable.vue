@@ -114,7 +114,6 @@ import UserMembershipsCell from './UserMembershipsCell.vue'
 import UserStatusCell from './UserStatusCell.vue'
 import UserActionsCell from './UserActionsCell.vue'
 import { formatDateTime, roleLabel, statusLabel, statusTheme } from './userTableLabels'
-import { useAuthStore } from '@/stores/auth'
 
 const PAGE_SIZE_OPTIONS = [10, 20, 50, 100]
 
@@ -146,8 +145,10 @@ const props = withDefaults(
     scope?: UserManagementListScope
     /** 是否显示「重置密码」行操作（owner/系统管理员）；后端仍逐接口校验（C4）。 */
     canResetPassword?: boolean
+    /** 单租户外壳：owner 角色显示「拥有者」；由页面壳按能力投影传入。 */
+    singleTenant?: boolean
   }>(),
-  { scope: 'current', canResetPassword: false },
+  { scope: 'current', canResetPassword: false, singleTenant: false },
 )
 
 const emit = defineEmits<{
@@ -166,8 +167,7 @@ const emit = defineEmits<{
 }>()
 
 const { t, locale } = useI18n()
-const authStore = useAuthStore()
-const roleLabelOf = (role: string) => roleLabel(role, t, authStore.singleTenant === true)
+const roleLabelOf = (role: string) => roleLabel(role, t, props.singleTenant === true)
 const statusLabelOf = (status: UserRow['status']) => statusLabel(status, t)
 const formatCreatedAt = (value: string) => formatDateTime(value, locale.value)
 

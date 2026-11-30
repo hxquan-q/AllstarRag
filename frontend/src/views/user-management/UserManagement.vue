@@ -71,6 +71,7 @@
           :owner-count="ownerCount"
           :scope="scope"
           :can-reset-password="canResetPassword"
+          :single-tenant="singleTenant"
           @change="onPageChange"
           @retry="load"
           @change-role="onChangeRole"
@@ -90,6 +91,7 @@
         <InviteManagement
           v-if="canSeeInvites && activeTab === 'invites'"
           :tenant-id="tenantId"
+          :single-tenant="singleTenant"
         />
       </KeepAlive>
 
@@ -98,6 +100,7 @@
         <OperationLog
           v-if="canSeeOperations && activeTab === 'operations'"
           :tenant-id="tenantId"
+          :single-tenant="singleTenant"
         />
       </KeepAlive>
 
@@ -115,6 +118,7 @@
       :mode="actionMode"
       :candidates="transferCandidates"
       :use-platform-api="platformAccountActions"
+      :single-tenant="singleTenant"
       @close="closeAction"
       @completed="onActionCompleted"
     />
@@ -126,6 +130,7 @@
       :is-system-admin="isSystemAdmin"
       :can-create="canCreateUser"
       :can-invite="canInviteUser"
+      :single-tenant="singleTenant"
       @completed="reload"
     />
 
