@@ -60,7 +60,7 @@ export interface YunzhijiaPreviewResult {
   inactive_count: number
   tenant_default_count: number
   tenant_hr_count: number
-  anomalies: YunzhijiaSyncAnomaly[]
+  anomalies?: YunzhijiaSyncAnomaly[] | null
 }
 
 /** 手动同步接口直接返回运行记录（不含 duration_ms，展示以随后刷新为准）。 */

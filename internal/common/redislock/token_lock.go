@@ -157,14 +157,10 @@ func WithRenewableLock(
 	lease time.Duration,
 	renewInterval time.Duration,
 	fn func(context.Context) error,
-) (resultErr error) {
-	if fn == nil {
-		return errors.New("redis lock callback is required")
+) error {
+	if err := validateRenewableCallback(lease, renewInterval, fn); err != nil {
+		return err
 	}
-	if renewInterval <= 0 || renewInterval >= lease {
-		return errors.New("redis lock renewal interval must be positive and shorter than the lease")
-	}
-
 	token, err := NewToken()
 	if err != nil {
 		return err
@@ -172,7 +168,60 @@ func WithRenewableLock(
 	if err := Acquire(ctx, client, key, token, lease); err != nil {
 		return err
 	}
+	return withAcquiredRenewableLock(ctx, client, key, token, lease, renewInterval, fn)
+}
 
+// WithTryRenewableLock attempts one acquisition instead of waiting for the
+// current owner. It reports acquired=false when another owner holds key.
+// Once acquired, renewal and release semantics match WithRenewableLock.
+func WithTryRenewableLock(
+	ctx context.Context,
+	client redis.UniversalClient,
+	key string,
+	lease time.Duration,
+	renewInterval time.Duration,
+	fn func(context.Context) error,
+) (bool, error) {
+	if err := validateRenewableCallback(lease, renewInterval, fn); err != nil {
+		return false, err
+	}
+	token, err := NewToken()
+	if err != nil {
+		return false, err
+	}
+	acquired, err := TryAcquire(ctx, client, key, token, lease)
+	if err != nil || !acquired {
+		return acquired, err
+	}
+	return true, withAcquiredRenewableLock(ctx, client, key, token, lease, renewInterval, fn)
+}
+
+func validateRenewableCallback(
+	lease time.Duration,
+	renewInterval time.Duration,
+	fn func(context.Context) error,
+) error {
+	if fn == nil {
+		return errors.New("redis lock callback is required")
+	}
+	if renewInterval <= 0 || renewInterval >= lease {
+		return errors.New("redis lock renewal interval must be positive and shorter than the lease")
+	}
+	return nil
+}
+
+// withAcquiredRenewableLock owns the renewal/release lifecycle for a token
+// that has already acquired key. Renewal failure cancels the context passed
+// to fn; callers must treat that cancellation as loss of exclusive access.
+func withAcquiredRenewableLock(
+	ctx context.Context,
+	client redis.UniversalClient,
+	key string,
+	token string,
+	lease time.Duration,
+	renewInterval time.Duration,
+	fn func(context.Context) error,
+) (resultErr error) {
 	lockCtx, cancelLock := context.WithCancelCause(ctx)
 	ownershipCtx, cancelOwnership := context.WithCancelCause(context.Background())
 	lockCtx = context.WithValue(lockCtx, ownershipContextKey{}, ownershipCtx)

@@ -15,12 +15,12 @@
 
       <h4 class="yzj-preview__title">
         {{ t('system.globalSettings.yunzhijiaSync.previewAnomalies') }}
-        <span class="yzj-preview__count">{{ result.anomalies.length }}</span>
+        <span class="yzj-preview__count">{{ anomalyList.length }}</span>
       </h4>
 
       <t-table
-        v-if="result.anomalies.length > 0"
-        :data="result.anomalies"
+        v-if="anomalyList.length > 0"
+        :data="anomalyList"
         :columns="columns"
         size="medium"
         hover
@@ -52,10 +52,12 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { YunzhijiaPreviewResult } from '@/api/system/yunzhijia'
 
-defineProps<{
+const props = defineProps<{
   visible: boolean
   result: YunzhijiaPreviewResult | null
 }>()
+
+const anomalyList = computed(() => props.result?.anomalies ?? [])
 
 const emit = defineEmits<{ close: [] }>()
 

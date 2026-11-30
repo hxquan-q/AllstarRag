@@ -14,11 +14,13 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/Tencent/WeKnora/internal/common/redislock"
 	"github.com/Tencent/WeKnora/internal/config"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/sso/yunzhijia"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
+	"github.com/redis/go-redis/v9"
 )
 
 var (
@@ -63,13 +65,21 @@ func (c *yzjRunCounters) add(result types.YunzhijiaAccountResult) {
 
 // YunzhijiaSyncService 编排一轮员工同步或预检。
 type YunzhijiaSyncService struct {
-	cfg          *config.YunzhijiaSSOConfig
-	client       yunzhijia.Client
-	employeeRepo interfaces.YunzhijiaEmployeeRepository
-	runRepo      interfaces.YunzhijiaSyncRunRepository
-	lifecycle    interfaces.YunzhijiaAccountLifecycle
-	running      atomic.Bool
+	cfg           *config.YunzhijiaSSOConfig
+	client        yunzhijia.Client
+	employeeRepo  interfaces.YunzhijiaEmployeeRepository
+	runRepo       interfaces.YunzhijiaSyncRunRepository
+	lifecycle     interfaces.YunzhijiaAccountLifecycle
+	tenantService interfaces.TenantService
+	redis         redis.UniversalClient
+	running       atomic.Bool
 }
+
+const (
+	yunzhijiaSyncLockKey   = "weknora-yunzhijia-sync-lock"
+	yunzhijiaSyncLockLease = 2 * time.Minute
+	yunzhijiaSyncLockRenew = 30 * time.Second
+)
 
 // NewYunzhijiaSyncService 构造同步服务。
 func NewYunzhijiaSyncService(
@@ -88,6 +98,17 @@ func NewYunzhijiaSyncService(
 	}
 }
 
+// WithTenantService 注入空间服务，供同步前校验配置目标空间存在。
+// 单测可继续用窄生命周期替身构造服务，生产容器必须注入。
+func (s *YunzhijiaSyncService) WithTenantService(tenantService interfaces.TenantService) {
+	s.tenantService = tenantService
+}
+
+// WithRedisClient 注入 Redis 后可跨进程互斥；没有 Redis 时退化为进程内互斥。
+func (s *YunzhijiaSyncService) WithRedisClient(client redis.UniversalClient) {
+	s.redis = client
+}
+
 // Run 执行一轮同步并同步返回运行记录。
 // trigger 由调用方给出（manual / startup / cron）；enabled 开关不影响手动同步。
 func (s *YunzhijiaSyncService) Run(
@@ -98,6 +119,18 @@ func (s *YunzhijiaSyncService) Run(
 	}
 	defer s.running.Store(false)
 
+	var run *types.YunzhijiaSyncRun
+	err := s.withDistributedLock(ctx, func(lockCtx context.Context) error {
+		var runErr error
+		run, runErr = s.run(lockCtx, trigger)
+		return runErr
+	})
+	return run, err
+}
+
+func (s *YunzhijiaSyncService) run(
+	ctx context.Context, trigger types.YunzhijiaSyncTrigger,
+) (*types.YunzhijiaSyncRun, error) {
 	run, err := s.startRun(ctx, trigger)
 	if err != nil {
 		return nil, err
@@ -133,6 +166,9 @@ func (s *YunzhijiaSyncService) Run(
 		return s.failRun(ctx, run, err)
 	}
 	anomalies = append(anomalies, missingAnomalies...)
+	if err := context.Cause(ctx); err != nil {
+		return s.failRun(ctx, run, err)
+	}
 
 	encoded, err := marshalAnomalies(anomalies)
 	if err != nil {
@@ -161,6 +197,18 @@ func (s *YunzhijiaSyncService) Preview(
 	}
 	defer s.running.Store(false)
 
+	var result *YunzhijiaPreviewResult
+	err := s.withDistributedLock(ctx, func(lockCtx context.Context) error {
+		var previewErr error
+		result, previewErr = s.preview(lockCtx)
+		return previewErr
+	})
+	return result, err
+}
+
+func (s *YunzhijiaSyncService) preview(
+	ctx context.Context,
+) (*YunzhijiaPreviewResult, error) {
 	run, err := s.startRun(ctx, types.YunzhijiaSyncTriggerPreview)
 	if err != nil {
 		return nil, err
@@ -174,7 +222,7 @@ func (s *YunzhijiaSyncService) Preview(
 	result := &YunzhijiaPreviewResult{
 		ActiveCount:   len(fetched.active),
 		InactiveCount: len(fetched.inactive),
-		Anomalies:     plan.anomalies,
+		Anomalies:     append([]types.YunzhijiaSyncAnomaly{}, plan.anomalies...),
 	}
 	for _, employee := range plan.active {
 		tenantID, _ := s.departmentTenant(employee.Department)
@@ -199,6 +247,24 @@ func (s *YunzhijiaSyncService) Preview(
 		return nil, err
 	}
 	return result, nil
+}
+
+func (s *YunzhijiaSyncService) withDistributedLock(
+	ctx context.Context, fn func(context.Context) error,
+) error {
+	if s.redis == nil {
+		return fn(ctx)
+	}
+	acquired, err := redislock.WithTryRenewableLock(
+		ctx, s.redis, yunzhijiaSyncLockKey, yunzhijiaSyncLockLease, yunzhijiaSyncLockRenew, fn,
+	)
+	if err != nil {
+		return err
+	}
+	if !acquired {
+		return ErrSyncRunning
+	}
+	return nil
 }
 
 // applyActive upsert 在职员工，重新读出库内行后判断 blocked 并交给生命周期。
@@ -431,7 +497,9 @@ func (s *YunzhijiaSyncService) finishRun(
 ) error {
 	now := time.Now()
 	run.FinishedAt = &now
-	if err := s.runRepo.Finish(ctx, run); err != nil {
+	finishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if err := s.runRepo.Finish(finishCtx, run); err != nil {
 		return fmt.Errorf("yunzhijia: 更新同步运行记录失败: %w", err)
 	}
 	return nil
@@ -445,7 +513,9 @@ func (s *YunzhijiaSyncService) failRun(
 	run.Status = types.YunzhijiaSyncStatusFailed
 	run.FinishedAt = &now
 	run.ErrorSummary = cause.Error()
-	if err := s.runRepo.Finish(ctx, run); err != nil {
+	finishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if err := s.runRepo.Finish(finishCtx, run); err != nil {
 		return run, errors.Join(cause, fmt.Errorf("yunzhijia: 更新失败运行记录失败: %w", err))
 	}
 	return run, cause
