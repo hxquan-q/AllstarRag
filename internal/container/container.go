@@ -867,7 +867,7 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		return handler.NewAuthHandler(
 			cfg, userService, tenantService, systemSettingSvc,
 			invitationSvc, customAgentService, disabledAgentRepo, memberService,
-		).WithSingleTenant(singleTenant)
+		).WithTenantShell(singleTenant)
 	}))
 	must(container.Provide(func(
 		cfg *config.YunzhijiaSSOConfig,
