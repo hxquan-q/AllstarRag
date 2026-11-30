@@ -86,7 +86,7 @@ export const useMenuStore = defineStore('menuStore', () => {
       if (authStore.isLiteMode && liteHiddenPaths.has(item.path)) {
         return false
       }
-      if (item.path === 'organizations' && !authStore.hasRole('admin')) {
+      if (item.path === 'organizations' && (authStore.singleTenant || !authStore.hasRole('admin'))) {
         return false
       }
       if (!deploymentCapabilities.isSupported(item.requiredCapability)) {

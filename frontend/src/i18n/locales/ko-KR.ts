@@ -6612,6 +6612,8 @@ export default {
   common: {
     add: '추가',
     me: '나',
+    otherMembers: '다른 구성원',
+    viewOnly: '읽기 전용',
     systemAdminOnly: '이 기능은 시스템 관리자만 사용할 수 있습니다',
     confirm: '확인',
     cancel: '취소',
@@ -6745,6 +6747,9 @@ export default {
       create: '공간 만들기',
       invitations: '초대 보기',
       loadingPolicy: '사용 가능한 공간 참여 방식을 확인하고 있습니다…',
+      singleTenantTitle: '액세스를 준비하는 중',
+      singleTenantDescription: '시스템이 액세스 권한을 할당하고 있습니다. 이 화면이 오래 지속되면 관리자에게 문의하세요.',
+      singleTenantLoading: '액세스 권한을 확인하는 중…',
       policyLoadFailed: '공간 권한을 불러올 수 없습니다. 네트워크를 확인한 후 다시 시도하세요.',
       retry: '다시 불러오기',
       inviteOnlyTitle: '작업 공간 초대 대기',
@@ -8039,6 +8044,7 @@ export default {
     navGroups: {
       account: '계정',
       workspace: '공간',
+      management: '관리',
       modelsRuntime: '모델',
       dataExtensions: '데이터 및 확장',
       systemAdministration: '시스템 관리',

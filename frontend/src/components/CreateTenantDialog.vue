@@ -2,7 +2,7 @@
   <!-- 自助创建新工作区弹窗。任意已登录用户均可调用 POST /api/v1/tenants
        （后端 router 已去掉 g.CrossTenant() 守卫），handler 会自动把当前
        用户 EnsureOwner 成新空间的 Owner。 -->
-  <t-dialog :visible="visible" width="480px" :on-confirm="handleSubmit" :on-close="handleClose"
+  <t-dialog :visible="dialogVisible" width="480px" :on-confirm="handleSubmit" :on-close="handleClose"
     :confirm-btn="{ content: $t('tenant.create.submit'), loading: submitting, theme: 'primary' }"
     :cancel-btn="{ content: $t('tenant.create.cancel') }" :close-on-overlay-click="!submitting"
     :close-on-esc-keydown="!submitting" @update:visible="onVisibleUpdate">
@@ -29,10 +29,11 @@
 </template>
 
 <script setup lang="ts">
-import { reactive, ref, watch } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { MessagePlugin, type FormInstanceFunctions, type FormRule } from 'tdesign-vue-next'
 import { createTenant, type TenantInfo } from '@/api/tenant'
+import { useAuthStore } from '@/stores/auth'
 
 const props = defineProps<{
   visible: boolean
@@ -45,6 +46,11 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+const authStore = useAuthStore()
+
+// 单租户外壳开启时后端一律拒绝建空间；这里直接不显示弹窗，
+// 避免任何调用方漏掉入口门控。
+const dialogVisible = computed(() => props.visible && authStore.singleTenant !== true)
 
 const formRef = ref<FormInstanceFunctions | null>(null)
 const submitting = ref(false)

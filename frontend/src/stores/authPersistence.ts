@@ -40,6 +40,9 @@ export function persistLoginResponseToStore(authStore: AuthStore, response: Logi
   if (typeof capabilities?.access_revoked === 'boolean') {
     authStore.setAccessRevoked(capabilities.access_revoked)
   }
+  if (typeof capabilities?.single_tenant === 'boolean') {
+    authStore.setSingleTenant(capabilities.single_tenant)
+  }
   // 后端若按上次活跃空间登录，设置覆盖；否则清掉上一个账号残留。
   const activeIdNum = Number(activeTenant?.id)
   const homeIdNum = Number(homeTenantIdRaw)

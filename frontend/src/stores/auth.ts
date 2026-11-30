@@ -68,6 +68,9 @@ export const useAuthStore = defineStore('auth', () => {
   // 为 true 表示用户已被移出所有空间:引导页隐藏创建/邀请入口,后端拒绝
   // POST /tenants。仅用于 UI;真实权限以服务端为准(与 canCreateTenant 同)。
   const accessRevoked = ref(false)
+  // 单租户外壳开关。由 /auth/capabilities 的 single_tenant 投影写入
+  // （capabilities store 统一落库）；缺省 false = 旧后端/测试保持多空间现状。
+  const singleTenant = ref(false)
 
   const autoAcceptInvitation = ref(false)
 
@@ -326,6 +329,10 @@ export const useAuthStore = defineStore('auth', () => {
     accessRevoked.value = revoked === true
   }
 
+  const setSingleTenant = (enabled: boolean) => {
+    singleTenant.value = enabled === true
+  }
+
   const setAutoAcceptInvitation = (enabled: boolean) => {
     autoAcceptInvitation.value = enabled
   }
@@ -420,6 +427,11 @@ export const useAuthStore = defineStore('auth', () => {
 
     setAccessRevoked(response.data?.capabilities?.access_revoked === true)
 
+    const singleTenantCapability = response.data?.capabilities?.single_tenant
+    if (typeof singleTenantCapability === 'boolean') {
+      setSingleTenant(singleTenantCapability)
+    }
+
     setAutoAcceptInvitation(response.data?.capabilities?.auto_accept_invitation === true)
 
     authMeSynced = true
@@ -480,6 +492,7 @@ export const useAuthStore = defineStore('auth', () => {
     pendingInvitationCount.value = 0
     canCreateTenant.value = false
     accessRevoked.value = false
+    singleTenant.value = false
     autoAcceptInvitation.value = false
     authMeSynced = false
     // 飞行中的 /auth/me 作废：登出之后才返回的响应不能再 setUser / setTenant。
@@ -610,6 +623,7 @@ export const useAuthStore = defineStore('auth', () => {
     pendingInvitationCount,
     canCreateTenant,
     accessRevoked,
+    singleTenant,
     autoAcceptInvitation,
 
     // 计算属性
@@ -638,6 +652,7 @@ export const useAuthStore = defineStore('auth', () => {
     setPendingInvitationCount,
     setCanCreateTenant,
     setAccessRevoked,
+    setSingleTenant,
     setAutoAcceptInvitation,
     fetchPendingInvitationCount,
     refreshFromAuthMe,

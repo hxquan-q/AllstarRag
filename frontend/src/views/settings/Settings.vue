@@ -385,6 +385,9 @@ const canSeeSection = (key: string): boolean => {
   // 旧「成员管理」入口隐藏（Q31）：组件与后端接口保留，旧链接经
   // normalizeSettingsSection 跳到 user-management。
   if (key === 'members') return false
+  // 单租户外壳开启后不展示空间信息/空间成员设置（AC-3）；
+  // 用户管理仍保留给管理员。
+  if (authStore.singleTenant && key === 'tenant') return false
   if (isIntegrationSection(key)) {
     const tab = integrationTabFromSection(key)
     // T03 裁定清单（admin-feature-surface）：claw 全角色删除；chrome / cli
@@ -507,7 +510,8 @@ const navGroups = computed<NavGroup[]>(() => {
     },
     {
       key: 'workspace',
-      label: t('settings.navGroups.workspace'),
+      // 单租户下不再使用「空间」概念，分组改叫「管理」。
+      label: t(authStore.singleTenant ? 'settings.navGroups.management' : 'settings.navGroups.workspace'),
       items: pickItems(['tenant', 'user-management', 'defaults', 'chathistory', 'memory']),
     },
     {

@@ -6613,6 +6613,8 @@ export default {
   common: {
     add: '添加',
     me: '我',
+    otherMembers: '其他成员',
+    viewOnly: '仅查看',
     systemAdminOnly: '该能力仅系统管理员可用',
     confirm: '确认',
     cancel: '取消',
@@ -6746,6 +6748,9 @@ export default {
       create: '创建空间',
       invitations: '查看邀请',
       loadingPolicy: '正在确认可用的空间加入方式…',
+      singleTenantTitle: '正在为你开通访问',
+      singleTenantDescription: '系统正在分配访问权限，请稍候。若长时间停留在此页面，请联系管理员。',
+      singleTenantLoading: '正在确认访问权限…',
       policyLoadFailed: '暂时无法获取空间权限，请检查网络后重试。',
       retry: '重新加载',
       inviteOnlyTitle: '等待加入工作空间',
@@ -8040,6 +8045,7 @@ export default {
     navGroups: {
       account: '账户',
       workspace: '空间',
+      management: '管理',
       modelsRuntime: '模型',
       dataExtensions: '数据与扩展',
       systemAdministration: '系统管理',

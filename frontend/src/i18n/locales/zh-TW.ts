@@ -6613,6 +6613,8 @@ export default {
   common: {
     add: '新增',
     me: '我',
+    otherMembers: '其他成員',
+    viewOnly: '僅查看',
     systemAdminOnly: '此能力僅系統管理員可用',
     confirm: '確認',
     cancel: '取消',
@@ -6746,6 +6748,9 @@ export default {
       create: '建立空間',
       invitations: '查看邀請',
       loadingPolicy: '正在確認可用的空間加入方式…',
+      singleTenantTitle: '正在為你開通存取',
+      singleTenantDescription: '系統正在分配存取權限，請稍候。若長時間停留在此頁面，請聯絡管理員。',
+      singleTenantLoading: '正在確認存取權限…',
       policyLoadFailed: '暫時無法獲取空間權限，請檢查網路後重試。',
       retry: '重新載入',
       inviteOnlyTitle: '等待加入工作空間',
@@ -8040,6 +8045,7 @@ export default {
     navGroups: {
       account: '帳戶',
       workspace: '空間',
+      management: '管理',
       modelsRuntime: '模型',
       dataExtensions: '資料與擴展',
       systemAdministration: '系統管理',

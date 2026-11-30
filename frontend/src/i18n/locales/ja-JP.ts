@@ -2258,6 +2258,7 @@ export default {
     navGroups: {
       account: 'アカウント',
       workspace: 'ワークスペース',
+      management: '管理',
       modelsRuntime: 'モデル',
       dataExtensions: 'データ・拡張',
       systemAdministration: 'システム管理',
@@ -3076,6 +3077,9 @@ export default {
       create: 'ワークスペースを作成',
       invitations: '招待を表示',
       loadingPolicy: '利用できるワークスペースの選択肢を確認中…',
+      singleTenantTitle: 'アクセスを準備しています',
+      singleTenantDescription: 'システムがアクセス権を割り当てています。この画面が長く続く場合は管理者に連絡してください。',
+      singleTenantLoading: 'アクセス権を確認しています…',
       policyLoadFailed: 'ワークスペースの権限を読み込めませんでした。接続を確認して再試行してください。',
       retry: '再読み込み',
       inviteOnlyTitle: 'ワークスペースへの招待待ち',
@@ -3098,6 +3102,8 @@ export default {
   common: {
     add: '追加',
     me: '自分',
+    otherMembers: '他のメンバー',
+    viewOnly: '閲覧のみ',
     systemAdminOnly: 'この機能はシステム管理者のみ利用できます',
     confirm: '確認',
     cancel: 'キャンセル',

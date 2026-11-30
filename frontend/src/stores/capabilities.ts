@@ -27,6 +27,8 @@ export type Capability =
 export interface CapabilitiesPayload {
   role: string
   is_system_admin: boolean
+  // 部署级单租户外壳开关（T07）；缺失按 false，兼容旧后端。
+  single_tenant?: boolean
   capabilities: string[]
 }
 
@@ -40,6 +42,8 @@ export const useCapabilitiesStore = defineStore('capabilities', () => {
   const capabilities = ref<Set<string>>(new Set())
   const role = ref('')
   const isSystemAdmin = ref(false)
+  // 部署级单租户外壳开关，不随空间切换变化。
+  const singleTenant = ref(false)
   const loaded = ref(false)
   const loading = ref(false)
 
@@ -75,6 +79,7 @@ export const useCapabilitiesStore = defineStore('capabilities', () => {
   const apply = (payload: CapabilitiesPayload) => {
     role.value = payload.role || ''
     isSystemAdmin.value = payload.is_system_admin === true
+    singleTenant.value = payload.single_tenant === true
     capabilities.value = new Set(payload.capabilities ?? [])
     loaded.value = true
   }
@@ -121,6 +126,7 @@ export const useCapabilitiesStore = defineStore('capabilities', () => {
     capabilities.value = new Set()
     role.value = ''
     isSystemAdmin.value = false
+    singleTenant.value = false
     loaded.value = false
     loading.value = false
   }
@@ -129,6 +135,7 @@ export const useCapabilitiesStore = defineStore('capabilities', () => {
     capabilities,
     role,
     isSystemAdmin,
+    singleTenant,
     loaded,
     loading,
     refresh,

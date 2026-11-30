@@ -18,7 +18,7 @@ import {
   isCustomerViewer,
   normalizeSettingsSection as normalizeCustomerSettingsSection,
 } from '@/config/customerAccess'
-
+import { installSingleTenantRouteGuard } from './singleTenantGuard'
 /** Lite /桌面 WebView 硬刷新时可能只打开 `/`，用 session 记住上次页面以便恢复 */
 const LITE_LAST_PATH_KEY = 'weknora_lite_last_path'
 
@@ -271,6 +271,7 @@ const router = createRouter({
     }] : []),
   ],
 });
+installSingleTenantRouteGuard(router)
 
 // 持久化 auto-setup / login 返回的认证信息到 store
 function persistLoginResponse(authStore: ReturnType<typeof useAuthStore>, response: any) {

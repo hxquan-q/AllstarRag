@@ -7,6 +7,7 @@ import ProtectedResourcePreview from '@/components/ProtectedResourcePreview.vue'
 import ManualKnowledgeEditor from '@/components/manual-knowledge-editor.vue'
 import UploadConfirmHost from '@/components/UploadConfirmHost.vue'
 import { useAuthStore } from '@/stores/auth'
+import { useCapabilitiesStore } from '@/stores/capabilities'
 import { isCustomerViewer } from '@/config/customerAccess'
 import { useSettingsStore } from '@/stores/settings'
 import { getCurrentUser, userInfoFromApi } from '@/api/auth'
@@ -27,6 +28,14 @@ const { locale, t, tm } = useI18n()
 const { formatRole, roleIcon } = useRoleLabel()
 const router = useRouter()
 const authStore = useAuthStore()
+const capabilitiesStore = useCapabilitiesStore()
+// /auth/capabilities 是 single_tenant 的权威投影；镜像到 auth store，
+// 组件与路由统一消费 authStore.singleTenant（缺失 = false，兼容旧后端）。
+watch(
+  () => capabilitiesStore.singleTenant,
+  (enabled) => authStore.setSingleTenant(enabled === true),
+  { immediate: true },
+)
 const settingsStore = useSettingsStore()
 // 登录 → 主界面的整页过渡只给客户版（AC-27）。管理员把 css 关掉，
 // Transition 只负责切换组件、不挂任何过渡类，行为与改造前一致（C6）。
@@ -88,6 +97,11 @@ const syncOIDCUserContext = async () => {
   }
   if (typeof capabilities?.can_create_tenant === 'boolean') {
     authStore.setCanCreateTenant(capabilities.can_create_tenant)
+  }
+  // /auth/me 目前未投影 single_tenant（权威值在 /auth/capabilities），
+  // 若后端将来补上则同步；缺失不动，避免覆盖能力 store 已写入的值。
+  if (typeof capabilities?.single_tenant === 'boolean') {
+    authStore.setSingleTenant(capabilities.single_tenant)
   }
   authStore.setAccessRevoked(capabilities?.access_revoked === true)
   // Same active-vs-home reconciliation as Login.vue: if the OIDC login

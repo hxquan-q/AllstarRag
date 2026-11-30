@@ -2258,6 +2258,7 @@ export default {
     navGroups: {
       account: 'Account',
       workspace: 'Workspace',
+      management: 'Management',
       modelsRuntime: 'Models',
       dataExtensions: 'Data & Extensions',
       systemAdministration: 'System Administration',
@@ -3076,6 +3077,9 @@ export default {
       create: 'Create workspace',
       invitations: 'View invitations',
       loadingPolicy: 'Checking the available workspace options…',
+      singleTenantTitle: 'Preparing your access',
+      singleTenantDescription: 'The system is assigning your access. If this page does not continue shortly, contact your administrator.',
+      singleTenantLoading: 'Checking your access…',
       policyLoadFailed: 'Workspace permissions could not be loaded. Check your connection and try again.',
       retry: 'Reload',
       inviteOnlyTitle: 'Waiting for a workspace invitation',
@@ -3098,6 +3102,8 @@ export default {
   common: {
     add: 'Add',
     me: 'Me',
+    otherMembers: 'Other members',
+    viewOnly: 'View only',
     systemAdminOnly: 'This capability is available to system administrators only',
     confirm: 'Confirm',
     cancel: 'Cancel',

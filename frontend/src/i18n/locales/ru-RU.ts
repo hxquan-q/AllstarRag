@@ -6612,6 +6612,8 @@ export default {
   common: {
     add: 'Добавить',
     me: 'Я',
+    otherMembers: 'Другие участники',
+    viewOnly: 'Только просмотр',
     systemAdminOnly: 'Эта функция доступна только системным администраторам',
     confirm: 'Подтвердить',
     cancel: 'Отмена',
@@ -6745,6 +6747,9 @@ export default {
       create: 'Создать пространство',
       invitations: 'Посмотреть приглашения',
       loadingPolicy: 'Проверяем доступные способы присоединения…',
+      singleTenantTitle: 'Подготавливаем доступ',
+      singleTenantDescription: 'Система назначает вам доступ. Если страница не изменится, обратитесь к администратору.',
+      singleTenantLoading: 'Проверяем доступ…',
       policyLoadFailed: 'Не удалось загрузить разрешения пространства. Проверьте подключение и повторите попытку.',
       retry: 'Повторить',
       inviteOnlyTitle: 'Ожидание приглашения в пространство',
@@ -8039,6 +8044,7 @@ export default {
     navGroups: {
       account: 'Аккаунт',
       workspace: 'Пространство',
+      management: 'Управление',
       modelsRuntime: 'Модели',
       dataExtensions: 'Данные и расширения',
       systemAdministration: 'Системное администрирование',

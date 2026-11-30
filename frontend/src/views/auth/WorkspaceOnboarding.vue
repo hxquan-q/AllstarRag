@@ -25,9 +25,13 @@
       </template>
 
       <template v-else>
-        <h1 v-if="surfaces.showCreate">{{ $t('auth.workspaceOnboarding.title') }}</h1>
+        <h1 v-if="authStore.singleTenant">{{ $t('auth.workspaceOnboarding.singleTenantTitle') }}</h1>
+        <h1 v-else-if="surfaces.showCreate">{{ $t('auth.workspaceOnboarding.title') }}</h1>
         <h1 v-else>{{ $t('auth.workspaceOnboarding.inviteOnlyTitle') }}</h1>
-        <p v-if="surfaces.showCreate" class="workspace-description">
+        <p v-if="authStore.singleTenant" class="workspace-description">
+          {{ $t('auth.workspaceOnboarding.singleTenantDescription') }}
+        </p>
+        <p v-else-if="surfaces.showCreate" class="workspace-description">
           {{ $t('auth.workspaceOnboarding.description') }}
         </p>
         <p v-else class="workspace-description">
@@ -36,7 +40,9 @@
 
         <div v-if="policyLoading" class="policy-loading">
           <t-loading size="small" />
-          <span>{{ $t('auth.workspaceOnboarding.loadingPolicy') }}</span>
+          <span>{{ authStore.singleTenant
+            ? $t('auth.workspaceOnboarding.singleTenantLoading')
+            : $t('auth.workspaceOnboarding.loadingPolicy') }}</span>
         </div>
         <div v-else-if="policyLoadFailed" class="policy-error" role="alert">
           <t-icon name="error-circle" size="20px" aria-hidden="true" />
@@ -47,12 +53,12 @@
         </div>
 
         <template v-else>
-          <div v-if="!surfaces.showCreate" class="invite-only-notice">
+          <div v-if="!surfaces.showCreate && !authStore.singleTenant" class="invite-only-notice">
             <t-icon name="lock-on" size="20px" aria-hidden="true" />
             <span>{{ $t('auth.workspaceOnboarding.inviteOnlyNotice') }}</span>
           </div>
 
-          <div class="workspace-actions" :class="{ 'workspace-actions--single': !surfaces.showCreate }">
+          <div v-if="surfaces.showCreate || surfaces.showInvitations" class="workspace-actions" :class="{ 'workspace-actions--single': !surfaces.showCreate }">
             <t-button v-if="surfaces.showCreate" theme="primary" size="large" @click="createVisible = true">
               <template #icon><t-icon name="add" /></template>
               {{ $t('auth.workspaceOnboarding.create') }}
@@ -76,7 +82,7 @@
         <p v-if="!policyLoading && !policyLoadFailed && surfaces.showCreate" class="workspace-help">
           {{ $t('auth.workspaceOnboarding.help') }}
         </p>
-        <p v-else-if="!policyLoading && !policyLoadFailed" class="workspace-help">
+        <p v-else-if="!policyLoading && !policyLoadFailed && !authStore.singleTenant" class="workspace-help">
           {{ $t('auth.workspaceOnboarding.inviteOnlyHelp') }}
         </p>
       </template>
@@ -86,9 +92,9 @@
       </button>
     </section>
 
-    <CreateTenantDialog v-if="!surfaces.showAccessRevoked" v-model:visible="createVisible" @created="onTenantCreated" />
+    <CreateTenantDialog v-if="!surfaces.showAccessRevoked && !authStore.singleTenant" v-model:visible="createVisible" @created="onTenantCreated" />
     <!-- 收件箱弹窗两种状态都挂载:撤销态的「查看邀请」恢复入口与正常态共用。 -->
-    <MyInvitationsDialog v-model:visible="invitationsVisible" />
+    <MyInvitationsDialog v-if="!authStore.singleTenant" v-model:visible="invitationsVisible" />
   </main>
 </template>
 
@@ -111,7 +117,9 @@ const policyLoadFailed = ref(false)
 
 // 被移出所有空间时保留退出登录与「查看邀请」恢复入口;正常用户的创建/邀请分支与之前完全一致。
 const surfaces = computed(() =>
-  resolveOnboardingSurfaces(authStore.canCreateTenant, authStore.accessRevoked)
+  authStore.singleTenant
+    ? { showCreate: false, showInvitations: false, showAccessRevoked: false }
+    : resolveOnboardingSurfaces(authStore.canCreateTenant, authStore.accessRevoked)
 )
 
 async function loadPolicy() {
