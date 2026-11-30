@@ -118,7 +118,8 @@ test('singleTenant=true：/platform/tenant 的 redirect 来源重定向首页', 
   const result = await navigate({
     path: '/platform/settings',
     name: 'settings',
-    query: { section: 'tenant' },
+    // 非隐藏分区，单独验证 redirectedFrom=/platform/tenant 这条分支。
+    query: { section: 'general' },
     redirectedFrom: { path: '/platform/tenant' },
   })
   assert.equal(result.nextArg, '/landing?from=/platform/knowledge-bases')
