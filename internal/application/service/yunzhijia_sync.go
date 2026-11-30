@@ -166,6 +166,9 @@ func (s *YunzhijiaSyncService) run(
 		return s.failRun(ctx, run, err)
 	}
 	anomalies = append(anomalies, missingAnomalies...)
+	if err := context.Cause(ctx); err != nil {
+		return s.failRun(ctx, run, err)
+	}
 
 	encoded, err := marshalAnomalies(anomalies)
 	if err != nil {
@@ -494,7 +497,9 @@ func (s *YunzhijiaSyncService) finishRun(
 ) error {
 	now := time.Now()
 	run.FinishedAt = &now
-	if err := s.runRepo.Finish(context.WithoutCancel(ctx), run); err != nil {
+	finishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if err := s.runRepo.Finish(finishCtx, run); err != nil {
 		return fmt.Errorf("yunzhijia: 更新同步运行记录失败: %w", err)
 	}
 	return nil
@@ -508,7 +513,9 @@ func (s *YunzhijiaSyncService) failRun(
 	run.Status = types.YunzhijiaSyncStatusFailed
 	run.FinishedAt = &now
 	run.ErrorSummary = cause.Error()
-	if err := s.runRepo.Finish(context.WithoutCancel(ctx), run); err != nil {
+	finishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if err := s.runRepo.Finish(finishCtx, run); err != nil {
 		return run, errors.Join(cause, fmt.Errorf("yunzhijia: 更新失败运行记录失败: %w", err))
 	}
 	return run, cause
