@@ -40,7 +40,7 @@ import {
 
 const props = withDefaults(defineProps<{
   link: AssistantPageLink
-  /** Single-tenant shell: organization links are retired, so don't render them. */
+  /** 单租户模式：组织链接已停用，不再渲染。 */
   singleTenant?: boolean
 }>(), { singleTenant: false })
 

@@ -41,9 +41,9 @@ export interface PageLinkLocation {
   query: Record<string, string>
 }
 
-/** Caller-supplied context used to suppress links that don't exist in this deployment. */
+/** 调用方传入的上下文：用于在当前部署中不产出不存在的链接。 */
 export interface PageLinkLocationOptions {
-  /** Single-tenant shell: organization pages are retired, so don't produce a dead link. */
+  /** 单租户模式：组织页已停用，不产出死链。 */
   singleTenant?: boolean
 }
 
