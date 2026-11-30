@@ -622,6 +622,10 @@ func (s *userService) LoginWithOIDC(
 	if strings.TrimSpace(redirectURI) == "" {
 		return nil, errors.New("redirect_uri is required")
 	}
+	// 单租户外壳开启时，OIDC 首次自动建号直接加入默认空间（T08 / AC-5）。
+	if s.singleTenantEnabled() {
+		provisioning = types.TenantProvisioningJoinDefault
+	}
 
 	cfg, err := s.getOIDCConfig(ctx)
 	if err != nil {
@@ -1209,6 +1213,10 @@ func (s *userService) AdminCreateUser(
 ) (*types.User, string, error) {
 	if req == nil || strings.TrimSpace(req.Username) == "" || strings.TrimSpace(req.Email) == "" {
 		return nil, "", errors.New("username and email are required")
+	}
+	// 单租户外壳开启时，管理员建号同样直接加入默认空间（T08 / AC-5）。
+	if s.singleTenantEnabled() {
+		provisioning = types.TenantProvisioningJoinDefault
 	}
 
 	password := ""

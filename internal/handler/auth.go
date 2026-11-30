@@ -272,6 +272,11 @@ func (h *AuthHandler) Register(c *gin.Context) {
 	req.Username = secutils.SanitizeForLog(req.Username)
 	req.Email = secutils.SanitizeForLog(req.Email)
 	req.TenantProvisioning = h.resolveDefaultTenantMode(ctx)
+	// 单租户外壳开启时，自助注册固定加入默认空间，覆盖
+	// auth.default_tenant_mode 的 create_personal / tenantless（T08 / AC-5）。
+	if h.tenantShellEnabled() {
+		req.TenantProvisioning = types.TenantProvisioningJoinDefault
+	}
 	// Call service to register user
 	user, err := h.userService.Register(ctx, &req)
 	if err != nil {
