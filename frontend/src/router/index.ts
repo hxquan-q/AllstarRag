@@ -272,7 +272,6 @@ const router = createRouter({
   ],
 });
 installSingleTenantRouteGuard(router)
-
 // 持久化 auto-setup / login 返回的认证信息到 store
 function persistLoginResponse(authStore: ReturnType<typeof useAuthStore>, response: any) {
   const activeTenant = response.active_tenant || response.tenant
