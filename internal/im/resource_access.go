@@ -28,6 +28,9 @@ func (s *Service) authorizeOutboundResource(
 	if caller.TenantID != tenant.ID {
 		return access.ErrUnauthorized
 	}
+	// A13/M1：反查前先规范化引用，否则 local:///、//、/./ 等编码变体会让
+	// location hash 落空，回落路径租户校验后越权放行。
+	reference = secutils.NormalizeStorageReference(reference)
 	physical, resource, err := s.resourceCatalog.ResolvePath(ctx, reference)
 	if err != nil {
 		return err
@@ -48,10 +51,10 @@ func (s *Service) authorizeOutboundResource(
 		interfaces.MessageFileBindingLookup
 	})
 	if !ok {
-		if resource != nil {
-			return access.ErrForbidden
-		}
-		return secutils.ValidateStoragePathTenant(physical, owner)
+		// A14/M2：目录无法回答「引用属于哪些 KB」时，不能假定它不在任何
+		// 知识库里。此处已无从反查绑定，直接拒绝（此前用同一 physical 解析的
+		// owner 做路径校验，恒真放行）。
+		return access.ErrForbidden
 	}
 	origins, err := bindings.GetMessageFileBindings(ctx, owner, reference, "")
 	if err != nil {
@@ -102,8 +105,10 @@ func (s *Service) authorizeOutboundResource(
 }
 
 // channelAgent 解析 channel 绑定的 agent，并按机器主体的有效集合收窄。
-// 显式拒绝按「无 agent」处理（A11/L16）；解析器缺失时不丢弃 agent——那属
-// 装配故障，下游 KB/文件读路径仍会 fail-closed，不把故障误判成撤权。
+// 显式拒绝按「无 agent」处理（A11/L16）；agent 无归属租户时同样按未绑定
+// 处理（A19/B-L3，与 CheckAgentRead 对 owner=0 的拒绝口径一致）；解析器
+// 缺失时保留 agent——那属装配故障，下游 KB/文件读路径仍会 fail-closed，
+// 不把故障误判成撤权。
 func (s *Service) channelAgent(ctx context.Context, agentID string) (*types.CustomAgent, string) {
 	if agentID == "" {
 		return nil, ""
@@ -114,10 +119,9 @@ func (s *Service) channelAgent(ctx context.Context, agentID string) (*types.Cust
 		return nil, agentID
 	}
 	if agent.TenantID == 0 {
-		// 没有归属租户就无从判定有效集合，属数据/装配异常；下游 KB/文件读路径
-		// 仍 fail-closed，不把这种异常当成一次授权撤销。
-		logger.Warnf(ctx, "[IM] Channel agent %s has no tenant; downstream reads stay fail-closed", agentID)
-		return agent, agentID
+		// 没有归属租户就无从判定有效集合，按未绑定处理，不得继续使用该 agent。
+		logger.Warnf(ctx, "[IM] Channel agent %s has no tenant; treating the channel as unbound", agentID)
+		return nil, ""
 	}
 	allowed, aclErr := access.CheckAgentRead(ctx, agent.ID, agent.TenantID)
 	if aclErr != nil {

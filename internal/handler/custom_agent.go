@@ -840,7 +840,8 @@ func (h *CustomAgentHandler) DeleteAgent(c *gin.Context) {
 // @Param        id   path      string  true  "智能体ID"  extensions(x-agent=agent_id)
 // @Success      201  {object}  handler.DataResponse{data=types.CustomAgent}  "复制成功"
 // @Failure      400  {object}  errors.AppError         "请求参数错误"
-// @Failure      404  {object}  errors.AppError         "智能体不存在"
+// @Failure      404  {object}  errors.AppError         "智能体不存在或不可读"
+// @Failure      503  {object}  errors.AppError         "权限校验服务不可用"
 // @Security     Bearer
 // @Security     ApiKeyAuth
 // @x-agent      {"id":"agent.copy","risk":"write","target":"agent.get","label":"name"}
@@ -879,6 +880,12 @@ func (h *CustomAgentHandler) CopyAgent(c *gin.Context) {
 	}
 	if err := authorizeAgentKnowledgeScope(ctx, sourceAgent.Config); err != nil {
 		c.Error(err)
+		return
+	}
+
+	// A15/M3：复制属 agent 使用路径，源 agent 不可读时按不存在拒绝；
+	// 解析器缺失/报错同样拒绝（D41），未授权不得复制、不得回显配置。
+	if !requireAgentReadable(c, sourceAgent) {
 		return
 	}
 

@@ -73,19 +73,7 @@ func (c *InfoCommand) Execute(ctx context.Context, cmdCtx *CommandContext, _ []s
 		}
 	} else if len(cfg.KnowledgeBases) > 0 {
 		// fail-closed：取不到有效集合时不回显任何库名（含配置 ID）。
-		if kbs, err := c.kbService.ListKnowledgeBases(ctx); err == nil {
-			nameMap := make(map[string]string, len(kbs))
-			for _, kb := range kbs {
-				nameMap[kb.ID] = kb.Name
-			}
-			for _, id := range cfg.KnowledgeBases {
-				name, ok := nameMap[id]
-				if !ok {
-					continue
-				}
-				fmt.Fprintf(&sb, "  · %s\n", name)
-			}
-		}
+		writeSelectedKBNames(&sb, c.kbService, ctx, cfg.KnowledgeBases)
 	} else {
 		sb.WriteString("  未配置\n")
 	}
@@ -129,4 +117,26 @@ func (c *InfoCommand) Execute(ctx context.Context, cmdCtx *CommandContext, _ []s
 	sb.WriteString("\n---\n发送 `/help` 查看所有可用指令")
 
 	return &CommandResult{Content: sb.String()}, nil
+}
+
+// writeSelectedKBNames 回显 agent 显式选择的知识库名称，只认机器主体有效
+// 集合内的条目（ListKnowledgeBases 已按 ACL 过滤）。取不到集合时什么都
+// 不写，fail-closed。
+func writeSelectedKBNames(
+	sb *strings.Builder, kbService interfaces.KnowledgeBaseService,
+	ctx context.Context, ids []string,
+) {
+	kbs, err := kbService.ListKnowledgeBases(ctx)
+	if err != nil {
+		return
+	}
+	nameMap := make(map[string]string, len(kbs))
+	for _, kb := range kbs {
+		nameMap[kb.ID] = kb.Name
+	}
+	for _, id := range ids {
+		if name, ok := nameMap[id]; ok {
+			fmt.Fprintf(sb, "  · %s\n", name)
+		}
+	}
 }

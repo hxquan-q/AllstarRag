@@ -182,44 +182,15 @@ func newFileServeHandler(
 			c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized: workspace context missing"})
 			return
 		}
-		reference := filePath
-		filePath, resourceResolved, ok := resolveCatalogResource(c, resourceCatalog, filePath, tenant.ID)
+		// A13/M1：先规范化引用，再反查资源与 KB 绑定；否则 local:///、//、/./ 等
+		// 编码变体会让 location hash 落空，绕过 KB 读 ACL。
+		reference := secutils.NormalizeStorageReference(filePath)
+		filePath, resourceResolved, ok := resolveCatalogResource(c, resourceCatalog, reference, tenant.ID)
 		if !ok {
 			return
 		}
-
-		// T21/AC-28：所有引用（含裸物理路径）都先反查所属知识库并过读 ACL。
-		// A5/M-3：非 resource:// 的路径由目录按 tenant location hash 反查，
-		// 命中绑定 KB 时必须过 ACL，不能只校验路径租户。
-		if resourceCatalog != nil {
-			state, aclErr := checkResourceKBRead(
-				c.Request.Context(), resourceCatalog, reference, tenant.ID)
-			if aclErr != nil {
-				logger.Warnf(c.Request.Context(),
-					"[Router] /files denied: KB read ACL unavailable: tenant_id=%d reference=%q err=%v",
-					tenant.ID, reference, aclErr)
-				c.Status(http.StatusServiceUnavailable)
-				return
-			}
-			if state == resourceKBForbidden {
-				c.JSON(http.StatusForbidden, gin.H{"error": "forbidden: resource not accessible"})
-				return
-			}
-			// A9/F1：已注册资源且无 KB 绑定时，租户以 resource.TenantID 为权威
-			// （resolveCatalogResource 已校验），不再按物理路径首段数字误判；
-			// 未注册路径（查不到资源与绑定）仍保留既有的路径租户校验。
-			if state == resourceKBNotBound && !resourceResolved {
-				if err := secutils.ValidateStoragePathTenant(filePath, tenant.ID); err != nil {
-					c.JSON(http.StatusForbidden, gin.H{"error": "forbidden: file path not accessible"})
-					return
-				}
-			}
-		} else if err := secutils.ValidateStoragePathTenant(filePath, tenant.ID); err != nil {
-			// 没有资源目录时无法反查绑定，沿用既有的路径租户校验。
-			logger.Warnf(c.Request.Context(),
-				"[Router] /files denied cross-tenant or invalid path: tenant_id=%d file_path=%q err=%v",
-				tenant.ID, filePath, err)
-			c.JSON(http.StatusForbidden, gin.H{"error": "forbidden: file path not accessible"})
+		// A17/B-L1：ACL 判定整段收进 file_kb_acl.go，此处只保留调用。
+		if !authorizeFileServeACL(c, resourceCatalog, reference, filePath, tenant.ID, resourceResolved) {
 			return
 		}
 

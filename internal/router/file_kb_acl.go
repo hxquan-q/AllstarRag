@@ -7,9 +7,13 @@ package router
 
 import (
 	"context"
+	"net/http"
 
 	"github.com/Tencent/WeKnora/internal/application/access"
+	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
+	secutils "github.com/Tencent/WeKnora/internal/utils"
+	"github.com/gin-gonic/gin"
 )
 
 // resourceKBReadState 表示已注册资源与知识库的绑定关系及调用者的读权限。
@@ -55,4 +59,50 @@ func checkResourceKBRead(
 		}
 	}
 	return resourceKBForbidden, nil
+}
+
+// authorizeFileServeACL 执行 /files 直取入口的 T21/AC-28 KB 读 ACL 判定。
+// 返回 false 表示已经写好拒绝响应，调用方须直接返回。
+func authorizeFileServeACL(
+	c *gin.Context,
+	catalog interfaces.ResourceCatalog,
+	reference, physicalPath string,
+	tenantID uint64,
+	resourceResolved bool,
+) bool {
+	// 没有资源目录时无法反查绑定，沿用既有的路径租户校验。
+	if catalog == nil {
+		return authorizeStoragePathTenant(c, physicalPath, tenantID)
+	}
+	state, aclErr := checkResourceKBRead(c.Request.Context(), catalog, reference, tenantID)
+	if aclErr != nil {
+		logger.Warnf(c.Request.Context(),
+			"[Router] /files denied: KB read ACL unavailable: tenant_id=%d reference=%q err=%v",
+			tenantID, reference, aclErr)
+		c.Status(http.StatusServiceUnavailable)
+		return false
+	}
+	if state == resourceKBForbidden {
+		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden: resource not accessible"})
+		return false
+	}
+	// A9/F1：已注册资源且无 KB 绑定时，租户以 resource.TenantID 为权威
+	// （resolveCatalogResource 已校验），不再按物理路径首段数字误判；
+	// 未注册路径（查不到资源与绑定）仍保留既有的路径租户校验。
+	if state == resourceKBNotBound && !resourceResolved {
+		return authorizeStoragePathTenant(c, physicalPath, tenantID)
+	}
+	return true
+}
+
+// authorizeStoragePathTenant 对无资源目录或未注册的物理路径沿用路径租户校验。
+func authorizeStoragePathTenant(c *gin.Context, physicalPath string, tenantID uint64) bool {
+	if err := secutils.ValidateStoragePathTenant(physicalPath, tenantID); err != nil {
+		logger.Warnf(c.Request.Context(),
+			"[Router] /files denied cross-tenant or invalid path: tenant_id=%d file_path=%q err=%v",
+			tenantID, physicalPath, err)
+		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden: file path not accessible"})
+		return false
+	}
+	return true
 }

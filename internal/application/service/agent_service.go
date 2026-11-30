@@ -1628,7 +1628,9 @@ func (s *agentService) getKnowledgeBaseInfos(ctx context.Context, kbIDs []string
 		}
 
 		// T21/AC-32/D44：同租户知识库必须通过读 ACL 才能把名称与文档元数据
-		// 写进 system prompt；跨租户（共享 agent）元数据沿用既有共享授权口径。
+		// 写进 system prompt；跨租户（共享 agent）元数据只认 buildSearchTargets
+		// 已授权的集合（kbTenantMap[kbID] == kb.TenantID），只凭 UUID 不得
+		// 把别租户 KB 的名称/描述带进 prompt（A16/A-L1）。
 		if kb.TenantID == caller.TenantID {
 			allowed, aclErr := access.CheckKBRead(ctx, kb.ID, kb.TenantID)
 			if aclErr != nil {
@@ -1637,6 +1639,10 @@ func (s *agentService) getKnowledgeBaseInfos(ctx context.Context, kbIDs []string
 			if !allowed {
 				continue
 			}
+		} else if kbTenantMap[kbID] != kb.TenantID {
+			logger.Debugf(ctx, "Skipping cross-tenant knowledge base %s outside authorized set",
+				secutils.SanitizeForLog(kbID))
+			continue
 		}
 
 		// Document/FAQ listing below is tenant-scoped, so a directly shared KB
