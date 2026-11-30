@@ -18,6 +18,9 @@ import (
 // 有效集合内的知识库；解析器收到的身份是 IM 机器 viewer。
 func TestT22IMEntryDynamicInfoUsesRuntimeACL(t *testing.T) {
 	agent := t22AgentAllMode()
+	// A19/B-L3：零租户 agent 按未绑定处理；此用例要覆盖「有归属租户且可读」
+	// 的正常绑定路径，故与 channel.TenantID 对齐（断言不变）。
+	agent.TenantID = 1
 	agent.Name = "T22 agent"
 	acl := &t22DynACL{allowed: t22KBSet("kb-all")}
 	fx := newT22DynFixture(t, acl, agent)
@@ -45,6 +48,8 @@ func TestT22IMEntryDynamicInfoUsesRuntimeACL(t *testing.T) {
 // 只有无 KB 绑定的非 KB 资源才回落路径租户校验。
 func TestT22IMEntryDynamicOutboundUsesRuntimeACL(t *testing.T) {
 	agent := t22AgentAllMode()
+	// A19/B-L3：与 channel.TenantID 对齐，覆盖正常绑定的出站 ACL 路径。
+	agent.TenantID = 1
 	acl := &t22DynACL{allowed: t22KBSet("kb-all")}
 	fx := newT22DynFixture(t, acl, agent)
 
@@ -92,6 +97,8 @@ func TestT22IMEntryDynamicOutboundUsesRuntimeACL(t *testing.T) {
 // 容器/装配没有提供解析器时，/info 不回显任何库名，出站文件即便已授权也拒绝。
 func TestT22IMEntryDynamicFailsClosedWithoutResolver(t *testing.T) {
 	agent := t22AgentAllMode()
+	// A19/B-L3：与 channel.TenantID 对齐；缺解析器时下游读路径仍 fail-closed。
+	agent.TenantID = 1
 	agent.Name = "T22 agent"
 	fx := newT22DynFixture(t, nil, agent)
 
