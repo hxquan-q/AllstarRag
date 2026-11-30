@@ -27,7 +27,7 @@ type t07SwaggerOperation struct {
 }
 
 type t07SwaggerDoc struct {
-	Definitions map[string]t07SwaggerSchema `yaml:"definitions" json:"definitions"`
+	Definitions map[string]t07SwaggerSchema               `yaml:"definitions" json:"definitions"`
 	Paths       map[string]map[string]t07SwaggerOperation `yaml:"paths" json:"paths"`
 }
 
