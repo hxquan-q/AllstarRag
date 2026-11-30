@@ -488,9 +488,9 @@ test('preview posts once and opens a t-dialog with read-only counts and its anom
   assert.equal(emptyDescriptions(dialog).length, 0)
 })
 
-test('preview with no anomalies shows t-empty inside the dialog', async (t) => {
+test('preview with null anomalies shows t-empty inside the dialog', async (t) => {
   const { root } = mountPanel(t, {
-    preview: async () => ({ ...previewPayload(), anomalies: [] }),
+    preview: async () => ({ ...previewPayload(), anomalies: null }),
   })
   await settle()
 

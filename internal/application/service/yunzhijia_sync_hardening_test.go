@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -94,5 +95,27 @@ func TestYunzhijiaDistributedLockRejectsConcurrentSyncAndPreview(t *testing.T) {
 	}
 	if _, err := second.Run(context.Background(), types.YunzhijiaSyncTriggerManual); err != nil {
 		t.Fatalf("锁释放后第二个实例应能同步，实际 %v", err)
+	}
+}
+
+func TestYunzhijiaPreviewSerializesEmptyAnomaliesAsArray(t *testing.T) {
+	cfg := yzjT05Config(2, true)
+	client := newYZJT05Client()
+	client.setPage(yunzhijia.StatusActive, 1, yzjT05Page(1, 2, 1,
+		yzjT05Employee("open-a", "员工甲", "金蝶社区"),
+	))
+	client.setPage(yunzhijia.StatusInactive, 1, yzjT05Page(1, 2, 0))
+	svc := NewYunzhijiaSyncService(cfg, client, newYZJT05EmployeeRepo(), &yzjT05RunRepo{}, newYZJT05Lifecycle())
+
+	result, err := svc.Preview(context.Background())
+	if err != nil {
+		t.Fatalf("Preview 应成功: %v", err)
+	}
+	encoded, err := json.Marshal(result)
+	if err != nil {
+		t.Fatalf("序列化预检结果失败: %v", err)
+	}
+	if !strings.Contains(string(encoded), `"anomalies":[]`) {
+		t.Fatalf("无异常时 anomalies 应序列化为空数组而非 null，实际 %s", encoded)
 	}
 }

@@ -219,7 +219,7 @@ func (s *YunzhijiaSyncService) preview(
 	result := &YunzhijiaPreviewResult{
 		ActiveCount:   len(fetched.active),
 		InactiveCount: len(fetched.inactive),
-		Anomalies:     plan.anomalies,
+		Anomalies:     append([]types.YunzhijiaSyncAnomaly{}, plan.anomalies...),
 	}
 	for _, employee := range plan.active {
 		tenantID, _ := s.departmentTenant(employee.Department)
