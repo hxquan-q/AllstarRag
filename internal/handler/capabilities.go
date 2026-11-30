@@ -15,6 +15,7 @@ import (
 type CapabilitiesResponse struct {
 	Role          string   `json:"role"`
 	IsSystemAdmin bool     `json:"is_system_admin"`
+	SingleTenant  bool     `json:"single_tenant"`
 	Capabilities  []string `json:"capabilities"`
 }
 
@@ -31,7 +32,7 @@ type GetCapabilitiesResponse struct {
 //
 // GetCapabilities godoc
 // @Summary      获取当前用户能力
-// @Description  返回当前工作区角色、是否系统管理员，以及由唯一能力矩阵投影出的能力列表。前端据此门控菜单与按钮；真正的权限由后端逐接口校验。
+// @Description  返回当前工作区角色、是否系统管理员、单租户外壳开关，以及由唯一能力矩阵投影出的能力列表。前端据此门控菜单与按钮；真正的权限由后端逐接口校验。
 // @Tags         认证
 // @Accept       json
 // @Produce      json
@@ -64,7 +65,20 @@ func (h *AuthHandler) GetCapabilities(c *gin.Context) {
 		"data": CapabilitiesResponse{
 			Role:          string(role),
 			IsSystemAdmin: isSystemAdmin,
+			SingleTenant:  h.singleTenantEnabled(),
 			Capabilities:  names,
 		},
 	})
+}
+
+// singleTenantEnabled 返回能力投影里的外壳开关值。
+//
+// 只读服务层入口，不让 handler 直接解释 config.SingleTenantConfig（T07-5）；
+// 未接线（测试夹具）时按配置缺省 true 处理，与 SingleTenantConfig.IsEnabled
+// 的 D47 语义一致。外壳关闭时 ACL 仍照常生效（D41 / AC-26）。
+func (h *AuthHandler) singleTenantEnabled() bool {
+	if h.singleTenant == nil {
+		return true
+	}
+	return h.singleTenant.IsEnabled()
 }

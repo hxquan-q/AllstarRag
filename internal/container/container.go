@@ -268,6 +268,8 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(service.NewTenantService))
 	must(container.Provide(service.NewTenantAPIKeyService))
 	must(container.Provide(service.NewTenantMemberService))
+	// T07：单租户外壳开关的唯一读取入口（能力投影与后续 T08 外壳拦截共用）。
+	must(container.Provide(service.NewSingleTenantService))
 	// 用户管理服务构造时已会自动探测 AuditLogService 是否实现
 	// interfaces.LatestBanAuditLookup；这里再通过可选 setter 显式接线一次，
 	// 让"最近一次 ban"查询的依赖在容器层可见。
@@ -851,7 +853,22 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(handler.NewMeEnvVarHandler))
 	must(container.Provide(handler.NewEvaluationHandler))
 	must(container.Provide(handler.NewInitializationHandler))
-	must(container.Provide(handler.NewAuthHandler))
+	must(container.Provide(func(
+		cfg *config.Config,
+		userService interfaces.UserService,
+		tenantService interfaces.TenantService,
+		systemSettingSvc interfaces.SystemSettingService,
+		invitationSvc interfaces.TenantInvitationService,
+		customAgentService interfaces.CustomAgentService,
+		disabledAgentRepo interfaces.TenantDisabledSharedAgentRepository,
+		memberService interfaces.TenantMemberService,
+		singleTenant interfaces.SingleTenantService,
+	) *handler.AuthHandler {
+		return handler.NewAuthHandler(
+			cfg, userService, tenantService, systemSettingSvc,
+			invitationSvc, customAgentService, disabledAgentRepo, memberService,
+		).WithSingleTenant(singleTenant)
+	}))
 	must(container.Provide(func(
 		cfg *config.YunzhijiaSSOConfig,
 		loginSvc interfaces.YunzhijiaLoginService,

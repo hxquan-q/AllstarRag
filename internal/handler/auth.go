@@ -71,6 +71,10 @@ type AuthHandler struct {
 	// nil(部分单测/局部 DI)时按未撤销处理,不影响登录;
 	// POST /tenants 的硬拦截在 TenantHandler 里独立执行。
 	memberService interfaces.TenantMemberService
+	// singleTenant 是单租户外壳开关的唯一读取入口（T07-5）。
+	// nil 只出现在直接构造 handler 的测试夹具里；未接线时能力投影按
+	// 配置缺省值 true 处理（D47）。生产路径由容器注入。
+	singleTenant interfaces.SingleTenantService
 }
 
 // NewAuthHandler creates a new auth handler instance with the provided services
@@ -113,6 +117,15 @@ func NewAuthHandler(configInfo *config.Config,
 		disabledAgentRepo:  disabledAgentRepo,
 		memberService:      memberService,
 	}
+}
+
+// WithSingleTenant 注入单租户外壳服务。
+//
+// 用可选 setter 而不是扩展构造函数签名，保持既有调用方与测试夹具不变；
+// 容器装配时统一调用，保证外壳开关只有一个读取入口（T07-5）。
+func (h *AuthHandler) WithSingleTenant(svc interfaces.SingleTenantService) *AuthHandler {
+	h.singleTenant = svc
+	return h
 }
 
 // resolveRegistrationMode returns the currently active registration mode.
