@@ -10,18 +10,6 @@ import (
 	"github.com/Tencent/WeKnora/internal/types"
 )
 
-// singleTenantSwitch 是外壳开关在本包的消费面（T07-5）。
-//
-// 只暴露只读方法，具体实现由容器注入 service.SingleTenantService；
-// handler 不直接解释 config.SingleTenantConfig。能力投影目前只用
-// IsEnabled，其余方法供 T08 的外壳行为复用。
-type singleTenantSwitch interface {
-	IsEnabled() bool
-	DefaultTenantID() uint64
-	PlatformTenantID() uint64
-	DefaultRole() string
-}
-
 // CapabilitiesResponse 是 GET /auth/capabilities 的 data 载荷。
 // 前端用它做菜单/按钮门控，真正的权限以后端逐接口校验为准（C4）。
 type CapabilitiesResponse struct {
@@ -93,4 +81,13 @@ func (h *AuthHandler) singleTenantEnabled() bool {
 		return true
 	}
 	return h.singleTenant.IsEnabled()
+}
+
+// tenantShellEnabled 判断外壳行为是否生效。
+//
+// 与能力投影不同：投影未接线时按 D47 默认 true，行为面则要求真实注入，
+// 未接线保持上游多空间语义（避免测试夹具/局部装配被误拦截）。生产容器
+// 一定会注入，漏接会在启动时被 provideUserService / 容器断言发现。
+func (h *AuthHandler) tenantShellEnabled() bool {
+	return h.singleTenant != nil && h.singleTenant.IsEnabled()
 }

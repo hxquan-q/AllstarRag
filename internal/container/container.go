@@ -802,7 +802,23 @@ func BuildContainer(container *dig.Container) *dig.Container {
 
 	// HTTP handlers layer
 	logger.Debugf(ctx, "[Container] Registering HTTP handlers...")
-	must(container.Provide(handler.NewTenantHandler))
+	// T08：TenantHandler 通过可选 setter 注入外壳开关，保持构造函数不变。
+	must(container.Provide(func(
+		tenantService interfaces.TenantService,
+		apiKeyService interfaces.TenantAPIKeyService,
+		userService interfaces.UserService,
+		memberService interfaces.TenantMemberService,
+		kbService interfaces.KnowledgeBaseService,
+		cfg *config.Config,
+		systemSettingSvc interfaces.SystemSettingService,
+		modelService interfaces.ModelService,
+		singleTenant interfaces.SingleTenantService,
+	) *handler.TenantHandler {
+		return handler.NewTenantHandler(
+			tenantService, apiKeyService, userService, memberService,
+			kbService, cfg, systemSettingSvc, modelService,
+		).WithSingleTenantService(singleTenant)
+	}))
 	must(container.Provide(handler.NewTenantMemberHandler))
 	must(container.Provide(handler.NewTenantInvitationHandler))
 	must(container.Provide(handler.NewAuditLogHandler))
@@ -812,8 +828,11 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(func(
 		svc interfaces.UserManagementService,
 		cfg *config.Config,
+		singleTenant interfaces.SingleTenantService,
 	) *handler.OwnerManagementHandler {
-		return handler.NewOwnerManagementHandler(svc).WithConfig(cfg)
+		return handler.NewOwnerManagementHandler(svc).
+			WithConfig(cfg).
+			WithSingleTenantService(singleTenant)
 	}))
 	must(container.Provide(handler.NewKnowledgeBaseHandler))
 	must(container.Provide(handler.NewGraphSearchHandler))
@@ -867,7 +886,7 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		return handler.NewAuthHandler(
 			cfg, userService, tenantService, systemSettingSvc,
 			invitationSvc, customAgentService, disabledAgentRepo, memberService,
-		).WithTenantShell(singleTenant)
+		).WithSingleTenantService(singleTenant)
 	}))
 	must(container.Provide(func(
 		cfg *config.YunzhijiaSSOConfig,

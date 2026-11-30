@@ -71,9 +71,10 @@ type AuthHandler struct {
 	// nil(部分单测/局部 DI)时按未撤销处理,不影响登录;
 	// POST /tenants 的硬拦截在 TenantHandler 里独立执行。
 	memberService interfaces.TenantMemberService
-	// singleTenant 是外壳开关的唯一读取入口；生产路径由容器注入。
-	// 能力投影只调用本包内的包装方法，不在 handler 里解释配置结构。
-	singleTenant singleTenantSwitch
+	// singleTenant 是单租户外壳的唯一读取入口；生产路径由容器注入。
+	// 未接线时能力投影按 D47 默认 true，但注册/登录/切换等外壳行为保持
+	// 上游多空间语义（见 tenantShellEnabled）。
+	singleTenant interfaces.SingleTenantService
 }
 
 // NewAuthHandler creates a new auth handler instance with the provided services
@@ -118,11 +119,11 @@ func NewAuthHandler(configInfo *config.Config,
 	}
 }
 
-// WithTenantShell 注入外壳开关服务。
+// WithSingleTenantService 注入外壳开关服务。
 //
 // 用可选 setter 而不是扩展构造函数签名，保持既有调用方与测试夹具不变；
-// 容器装配时统一调用，保证外壳开关只有一个读取入口（T07-5）。
-func (h *AuthHandler) WithTenantShell(svc singleTenantSwitch) *AuthHandler {
+// 容器装配时统一调用，保证外壳开关只有一个读取入口（T07-5 / T08）。
+func (h *AuthHandler) WithSingleTenantService(svc interfaces.SingleTenantService) *AuthHandler {
 	h.singleTenant = svc
 	return h
 }
@@ -210,6 +211,8 @@ func (h *SystemHandler) complexPasswordEnabled(ctx context.Context) bool {
 // Register godoc
 // @Summary      用户注册
 // @Description  注册新用户账号
+// @Description  单租户外壳开启时注册直接加入默认空间（viewer），不创建个人空间；
+// @Description  auth.registration_mode 原有限制不变。
 // @Tags         认证
 // @Accept       json
 // @Produce      json
@@ -369,6 +372,10 @@ func (h *AuthHandler) Login(c *gin.Context) {
 	canCreateTenant := response.User != nil &&
 		(response.User.IsSystemAdmin || response.User.CanAccessAllTenants)
 	if accessRevoked {
+		canCreateTenant = false
+	}
+	// 单租户外壳开启时禁止建空间（AC-1），系统管理员也不例外。
+	if h.tenantShellEnabled() {
 		canCreateTenant = false
 	}
 	response.Capabilities = &types.LoginCapabilities{
@@ -797,6 +804,10 @@ func (h *AuthHandler) GetCurrentUser(c *gin.Context) {
 	if accessRevoked {
 		canCreateTenant = false
 	}
+	// 单租户外壳开启时禁止建空间（AC-1），系统管理员也不例外。
+	if h.tenantShellEnabled() {
+		canCreateTenant = false
+	}
 	autoAcceptInvitation := h.systemSettingSvc != nil &&
 		h.systemSettingSvc.GetBool(ctx, "tenant.auto_accept_invitation", "WEKNORA_TENANT_AUTO_ACCEPT_INVITATION", false)
 	c.JSON(http.StatusOK, gin.H{
@@ -1016,6 +1027,7 @@ func (h *AuthHandler) GetAuthConfig(c *gin.Context) {
 // @Description  为当前用户在目标空间重新签发访问令牌；要求该用户在目标空间存在 active 成员关系（跨租户超级用户和系统管理员除外）。
 // @Description  成功换签会把目标空间写入「最近活跃租户」偏好，下次登录与 refresh 都落在该空间（refresh JWT 不含 tenant_id）。
 // @Description  该偏好是账号级的：一次换签会改变该用户所有设备的下次登录/refresh 落点。偏好写入失败则整次换签失败，不会发出新 token。
+// @Description  单租户外壳开启时只允许切换到默认空间，其他空间一律 403。
 // @Tags         认证
 // @Accept       json
 // @Produce      json
@@ -1046,6 +1058,14 @@ func (h *AuthHandler) SwitchTenant(c *gin.Context) {
 	if err != nil || user == nil {
 		appErr := errors.NewUnauthorizedError("not authenticated")
 		c.Error(appErr)
+		return
+	}
+
+	// 单租户外壳开启时只允许停留在默认空间，切换到其他空间一律 403（AC-4）。
+	if h.tenantShellEnabled() && req.TenantID != h.singleTenant.DefaultTenantID() {
+		logger.Warnf(ctx, "Workspace switch denied by single-tenant mode: user=%s target=%d", user.ID, req.TenantID)
+		_ = c.Error(errors.NewForbiddenError("workspace switching is disabled in single-tenant mode").
+			WithDetails("single_tenant.switch_disabled"))
 		return
 	}
 

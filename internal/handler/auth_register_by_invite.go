@@ -123,6 +123,7 @@ func (h *AuthHandler) LookupInvitationByToken(c *gin.Context) {
 // @Summary      使用共享链接注册
 // @Description  通过共享邀请链接 token 完成注册，仅 self_serve / invite_register 模式允许。
 // @Description  注册者自填邮箱（与 token 不绑定）；注册成功后自动加入对应空间。
+// @Description  单租户外壳开启时邀请指向非默认空间会被强制加入默认空间并降为 viewer。
 // @Tags         认证
 // @Accept       json
 // @Produce      json
@@ -172,6 +173,9 @@ func (h *AuthHandler) RegisterByInvite(c *gin.Context) {
 		replyInvitationGone(c)
 		return
 	}
+
+	// 单租户外壳：邀请指向非默认空间时改投默认空间并降为 viewer（T08）。
+	targetTenantID, targetRole, forcedDefault := h.singleTenantInviteTarget(inv)
 
 	// If the email already has an account we shouldn't quietly succeed
 	// here: register would fail with a duplicate-email error, but the
@@ -227,7 +231,7 @@ func (h *AuthHandler) RegisterByInvite(c *gin.Context) {
 	}
 
 	// The invited tenant becomes the user's initial/default tenant. No
-	user.TenantID = inv.TenantID
+	user.TenantID = targetTenantID
 	if err := h.userService.UpdateUser(ctx, user); err != nil {
 		logger.Errorf(ctx, "register-by-invite: failed to set home tenant for user %s: %v", user.ID, err)
 		_ = h.userService.DeleteUser(ctx, user.ID)
@@ -235,7 +239,24 @@ func (h *AuthHandler) RegisterByInvite(c *gin.Context) {
 		return
 	}
 
-	if _, err := h.invitationSvc.AcceptByToken(ctx, req.Token, user.ID); err != nil {
+	if forcedDefault {
+		// 改投默认空间：不写邀请租户的成员关系，避免把账号带进其他空间。
+		if h.memberService == nil {
+			_ = h.userService.DeleteUser(ctx, user.ID)
+			c.Error(apperrors.NewInternalServerError("membership service unavailable"))
+			return
+		}
+		if _, joinErr := h.memberService.AddMember(
+			ctx, user.ID, targetTenantID, targetRole, nil,
+		); joinErr != nil {
+			logger.Errorf(ctx, "register-by-invite: join default workspace failed for user %s: %v",
+				user.ID, joinErr)
+			_ = h.userService.DeleteUser(ctx, user.ID)
+			c.Error(apperrors.NewInternalServerError("failed to finalise invited account").
+				WithDetails(joinErr.Error()))
+			return
+		}
+	} else if _, err := h.invitationSvc.AcceptByToken(ctx, req.Token, user.ID); err != nil {
 		// Race: link was revoked between Lookup and Accept. Keep the new
 		// account, but restore it to tenantless so it does not point at a
 		// tenant for which no membership was created. If even that repair
@@ -254,7 +275,7 @@ func (h *AuthHandler) RegisterByInvite(c *gin.Context) {
 		return
 	}
 	// owner 邀请创建的 pending 空间在第一个成员接受后激活（T04-2）。
-	activatePendingTenant(ctx, h.tenantService, inv.TenantID)
+	activatePendingTenant(ctx, h.tenantService, targetTenantID)
 
 	// 账号与成员关系都已建立，视为一次成功注册：后续签发 token
 	// 失败不再释放名额。
@@ -267,18 +288,18 @@ func (h *AuthHandler) RegisterByInvite(c *gin.Context) {
 		return
 	}
 
-	tenant, _ := h.tenantService.GetTenantByID(ctx, inv.TenantID)
+	tenant, _ := h.tenantService.GetTenantByID(ctx, targetTenantID)
 	memberships := []types.Membership{{
-		TenantID:   inv.TenantID,
+		TenantID:   targetTenantID,
 		TenantName: tenantNameOrEmpty(tenant),
-		Role:       inv.Role,
+		Role:       targetRole,
 	}}
 
 	// T21：注册也是序列化出口，过滤邀请空间的历史 agent 绑定；其他工作区
 	// 的键原样保留。过滤失败只回显空集，不得阻断注册成功返回。
-	filterCtx := boundAgentFilterContext(ctx, user, inv.TenantID, memberships)
+	filterCtx := boundAgentFilterContext(ctx, user, targetTenantID, memberships)
 	user.Preferences = h.filterActiveTenantBoundAgents(
-		filterCtx, user.Preferences, inv.TenantID)
+		filterCtx, user.Preferences, targetTenantID)
 
 	c.JSON(http.StatusCreated, dto.NewAuthLoginResponse(&types.LoginResponse{
 		Success:      true,

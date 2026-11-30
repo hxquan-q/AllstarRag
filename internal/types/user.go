@@ -260,10 +260,15 @@ type TenantProvisioningMode string
 const (
 	TenantProvisioningCreatePersonal TenantProvisioningMode = "create_personal"
 	TenantProvisioningTenantless     TenantProvisioningMode = "tenantless"
+	// TenantProvisioningJoinDefault 让注册直接加入单租户默认空间（viewer），
+	// 不创建个人空间。只有外壳开关开启时由 UserService.Register 采用（T08）。
+	TenantProvisioningJoinDefault TenantProvisioningMode = "join_default"
 )
 
 func (m TenantProvisioningMode) IsValid() bool {
-	return m == TenantProvisioningCreatePersonal || m == TenantProvisioningTenantless
+	return m == TenantProvisioningCreatePersonal ||
+		m == TenantProvisioningTenantless ||
+		m == TenantProvisioningJoinDefault
 }
 
 // LoginResponse represents a login response

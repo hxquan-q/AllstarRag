@@ -20,6 +20,7 @@ func provideUserService(
 	memberService interfaces.TenantMemberService,
 	systemSettingSvc interfaces.SystemSettingService,
 	yzjLifecycle *service.YunzhijiaLifecycle,
+	singleTenant interfaces.SingleTenantService,
 ) interfaces.UserService {
 	svc := service.NewUserService(
 		configInfo, userRepo, tokenRepo, tenantService, memberService, systemSettingSvc,
@@ -28,6 +29,10 @@ func provideUserService(
 	svc.(interface {
 		WithYunzhijiaEmployeeState(interfaces.YunzhijiaEmployeeState)
 	}).WithYunzhijiaEmployeeState(yzjLifecycle)
+	// T08：外壳开关只注入一次；漏接会被类型断言拦下，避免单租户行为静默失效。
+	svc.(interface {
+		WithSingleTenantService(interfaces.SingleTenantService)
+	}).WithSingleTenantService(singleTenant)
 	return svc
 }
 

@@ -128,6 +128,9 @@ type userService struct {
 	sandboxReleaser  SandboxOwnerReleaser
 	// yunzhijiaState 可选：人工停用后反向标记员工目录。nil 时保持旧行为。
 	yunzhijiaState interfaces.YunzhijiaEmployeeState
+	// singleTenant 是单租户外壳开关的只读入口；nil 时保持上游多空间行为，
+	// 生产由容器通过 WithSingleTenantService 注入（T08）。
+	singleTenant interfaces.SingleTenantService
 }
 
 // NewUserService creates a new user service instance
@@ -147,6 +150,13 @@ func NewUserService(
 		config:           configInfo,
 		systemSettingSvc: systemSettingSvc,
 	}
+}
+
+// WithSingleTenantService 注入单租户外壳开关（T08）。用可选 setter 保持
+// NewUserService 签名不变；容器装配时调用，漏接不会被静默忽略（见
+// provideUserService 的类型断言）。
+func (s *userService) WithSingleTenantService(svc interfaces.SingleTenantService) {
+	s.singleTenant = svc
 }
 
 func (s *userService) complexPasswordEnabled(ctx context.Context) bool {
@@ -192,6 +202,15 @@ func (s *userService) Register(ctx context.Context, req *types.RegisterRequest) 
 	}
 	if !provisioning.IsValid() {
 		return nil, fmt.Errorf("invalid tenant provisioning mode %q", provisioning)
+	}
+	// 单租户外壳开启时，所有「建个人空间」的注册路径（自助注册、管理员
+	// 建号、OIDC 自动建号）统一改为加入默认空间；tenantless 保持原样，
+	// 由邀请流程自行落成员关系（T08 / AC-5）。
+	if s.singleTenantEnabled() && provisioning == types.TenantProvisioningCreatePersonal {
+		provisioning = types.TenantProvisioningJoinDefault
+	}
+	if provisioning == types.TenantProvisioningJoinDefault && s.memberService == nil {
+		return nil, errors.New("membership service unavailable")
 	}
 
 	// T04 一号一空间：先生成用户 ID，并在建空间之前拿同一把按用户锁，
@@ -271,6 +290,16 @@ func (s *userService) Register(ctx context.Context, req *types.RegisterRequest) 
 		}
 	}
 
+	// 单租户外壳：注册直接成为默认空间 viewer，没有个人空间需要回滚。
+	if provisioning == types.TenantProvisioningJoinDefault {
+		writer, _ := s.memberService.(singleSpaceMemberWriter)
+		if joinErr := s.joinDefaultSpaceForRegistration(ctx, user, writer, lockMemberWrites); joinErr != nil {
+			logger.Errorf(ctx, "Failed to join default workspace for user %s: %v", user.ID, joinErr)
+			_ = s.userRepo.DeleteUser(ctx, user.ID)
+			return nil, errors.New("failed to join the default workspace")
+		}
+	}
+
 	logger.Info(ctx, "User registered successfully")
 	return user, nil
 }
@@ -324,6 +353,29 @@ func (s *userService) Login(ctx context.Context, req *types.LoginRequest) (*type
 		}, nil
 	}
 	logger.Info(ctx, "Password verification successful")
+
+	// 单租户外壳：登录固定落默认空间；缺成员关系时自动加入 viewer，
+	// 不删除其他空间的旧成员关系（用户 2026-11-30 裁决，P4 处理旧空间）。
+	if s.singleTenantEnabled() {
+		tenant, memberships, accessToken, refreshToken, sessionErr := s.singleTenantSession(ctx, user)
+		if sessionErr != nil {
+			logger.Errorf(ctx, "Single-tenant login failed: %v", sessionErr)
+			return &types.LoginResponse{
+				Success: false,
+				Message: "Login failed",
+			}, nil
+		}
+		logger.Info(ctx, "User logged in successfully (single tenant)")
+		return &types.LoginResponse{
+			Success:      true,
+			Message:      "Login successful",
+			User:         user,
+			ActiveTenant: tenant,
+			Memberships:  memberships,
+			Token:        accessToken,
+			RefreshToken: refreshToken,
+		}, nil
+	}
 
 	// Generate tokens. Resolve the target tenant once so the JWT claim
 	// and the tenant we return below agree — otherwise an honoured
@@ -387,6 +439,23 @@ func (s *userService) BuildLoginMemberships(
 }
 
 func (s *userService) buildMembershipsForUser(
+	ctx context.Context,
+	user *types.User,
+	activeTenant *types.Tenant,
+) []types.Membership {
+	memberships := s.buildMembershipsUnfiltered(ctx, user, activeTenant)
+	if !s.singleTenantEnabled() {
+		return memberships
+	}
+	// AC-4：外壳开启时成员列表只保留默认空间。
+	tenantID, _, err := s.singleTenantDefault()
+	if err != nil {
+		return memberships
+	}
+	return s.singleTenantOnlyMemberships(memberships, tenantID)
+}
+
+func (s *userService) buildMembershipsUnfiltered(
 	ctx context.Context,
 	user *types.User,
 	activeTenant *types.Tenant,
@@ -587,6 +656,24 @@ func (s *userService) LoginWithOIDC(
 
 	if !user.IsActive {
 		return &types.OIDCCallbackResponse{Success: false, Message: "Account is disabled"}, nil
+	}
+
+	// 单租户外壳：OIDC 登录与密码登录同口径，固定默认空间并自动补成员关系。
+	if s.singleTenantEnabled() {
+		tenant, memberships, accessToken, refreshToken, sessionErr := s.singleTenantSession(ctx, user)
+		if sessionErr != nil {
+			return nil, fmt.Errorf("single-tenant OIDC login: %w", sessionErr)
+		}
+		return &types.OIDCCallbackResponse{
+			Success:      true,
+			Message:      "登录成功",
+			User:         user,
+			Tenant:       tenant,
+			Memberships:  memberships,
+			Token:        accessToken,
+			RefreshToken: refreshToken,
+			IsNewUser:    isNewUser,
+		}, nil
 	}
 
 	// Resolve target tenant once so the JWT claim and the tenant we
@@ -1252,6 +1339,13 @@ func (s *userService) GenerateTokens(
 func (s *userService) resolveLoginTenantID(ctx context.Context, user *types.User) uint64 {
 	if user == nil {
 		return 0
+	}
+	// 单租户外壳：refresh / GenerateTokens 等重新签发路径也固定默认空间，
+	// 避免旧偏好把会话带回已退役空间（T08 / AC-4）。
+	if s.singleTenantEnabled() {
+		if tenantID, _, err := s.singleTenantDefault(); err == nil {
+			return tenantID
+		}
 	}
 	pref := user.Preferences.LastActiveTenantID
 	if pref == nil || *pref == 0 || *pref == user.TenantID {

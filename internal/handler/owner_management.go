@@ -18,6 +18,7 @@ import (
 type OwnerManagementHandler struct {
 	userManagementService interfaces.UserManagementService
 	config                *config.Config
+	singleTenant          interfaces.SingleTenantService
 }
 
 // NewOwnerManagementHandler 注入用户管理服务。config 由容器通过
@@ -34,6 +35,14 @@ func (h *OwnerManagementHandler) WithConfig(cfg *config.Config) *OwnerManagement
 	return h
 }
 
+// WithSingleTenantService 注入单租户外壳开关（T08）；未接线保持上游行为。
+func (h *OwnerManagementHandler) WithSingleTenantService(
+	svc interfaces.SingleTenantService,
+) *OwnerManagementHandler {
+	h.singleTenant = svc
+	return h
+}
+
 // provisionOwnerSpaceRequest 是设 owner 空间的请求体；space_name 可选。
 type provisionOwnerSpaceRequest struct {
 	SpaceName string `json:"space_name"`
@@ -43,6 +52,7 @@ type provisionOwnerSpaceRequest struct {
 //
 //	@Summary      设置账号为 owner
 //	@Description  系统管理员把已有账号设为 owner：已有独立空间则复用，否则新建空间并成为唯一 owner
+//	@Description  单租户外壳开启时一律 403（不再产生新空间）。
 //	@Tags         系统管理
 //	@Produce      json
 //	@Param        user_id  path  string                     true  "用户 ID"
@@ -56,6 +66,15 @@ type provisionOwnerSpaceRequest struct {
 //	@Router       /system/admin/users/{user_id}/owner-space [post]
 func (h *OwnerManagementHandler) ProvisionOwnerSpace(c *gin.Context) {
 	ctx := c.Request.Context()
+
+	// 单租户外壳开启时，owner 开通空间同样属于「新建空间」，一律 403（T08）。
+	if h.singleTenant != nil && h.singleTenant.IsEnabled() {
+		logger.Warn(ctx, "Owner workspace provisioning denied by single-tenant mode")
+		_ = c.Error(apperrors.NewForbiddenError(
+			"workspace provisioning is disabled in single-tenant mode").
+			WithDetails("single_tenant.workspace_creation_disabled"))
+		return
+	}
 
 	var req provisionOwnerSpaceRequest
 	if err := c.ShouldBindJSON(&req); err != nil {

@@ -38,6 +38,9 @@ type TenantHandler struct {
 	systemSettingSvc interfaces.SystemSettingService
 	// modelService validates the models chosen as workspace defaults.
 	modelService interfaces.ModelService
+	// singleTenant 是单租户外壳开关；nil 时保持上游多空间行为，生产由
+	// 容器注入（T08）。
+	singleTenant interfaces.SingleTenantService
 }
 
 // NewTenantHandler creates a new tenant handler instance with the provided service
@@ -77,6 +80,18 @@ func NewTenantHandler(
 		systemSettingSvc: systemSettingSvc,
 		modelService:     modelService,
 	}
+}
+
+// WithSingleTenantService 注入单租户外壳开关（T08）。保持构造函数签名
+// 不变，容器装配时调用。
+func (h *TenantHandler) WithSingleTenantService(svc interfaces.SingleTenantService) *TenantHandler {
+	h.singleTenant = svc
+	return h
+}
+
+// tenantShellEnabled 判断外壳行为是否生效；未接线保持上游多空间语义。
+func (h *TenantHandler) tenantShellEnabled() bool {
+	return h.singleTenant != nil && h.singleTenant.IsEnabled()
 }
 
 // createTenantRequest is the JSON body for POST /tenants. Only fields a
@@ -220,6 +235,7 @@ func (h *TenantHandler) resolveMaxOwnedTenantsPerUser(ctx context.Context) int {
 // @Description  或持有 system_tenants_manage 的平台 API Key。其余角色
 // @Description  （owner/admin/contributor/viewer）一律返回 403，与上游
 // @Description  tenant.self_service_creation_enabled 开关无关。
+// @Description  单租户外壳开启时一律 403，系统管理员也不例外。
 // @Description  调用方会被自动设为该空间的 Owner。
 // @Description  当 tenant.auto_create_api_key（或 WEKNORA_TENANT_AUTO_CREATE_API_KEY）
 // @Description  开启时，会自动创建一个 full_access API Key，并在响应体的 data.api_key 字段返回其明文 token。
@@ -236,6 +252,15 @@ func (h *TenantHandler) CreateTenant(c *gin.Context) {
 	ctx := c.Request.Context()
 
 	logger.Info(ctx, "Start creating tenant")
+
+	// 单租户外壳开启时一律禁止建空间（AC-1），系统管理员也不例外；
+	// 维护走操作流程/审计，不靠关闭开关（D41）。
+	if h.tenantShellEnabled() {
+		logger.Warn(ctx, "Workspace creation denied by single-tenant mode")
+		_ = c.Error(errors.NewForbiddenError("workspace creation is disabled in single-tenant mode").
+			WithDetails("single_tenant.workspace_creation_disabled"))
+		return
+	}
 
 	// Resolve the caller; required so we can bootstrap the Owner
 	// membership and so we can branch on cross-tenant superuser status
@@ -1221,6 +1246,7 @@ func (h *TenantHandler) ListAllTenants(c *gin.Context) {
 		}
 		return
 	}
+	tenants = h.filterPlatformTenant(tenants)
 
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
@@ -1290,6 +1316,18 @@ func (h *TenantHandler) SearchTenants(c *gin.Context) {
 			c.Error(errors.NewInternalServerError("Failed to search workspaces").WithDetails(err.Error()))
 		}
 		return
+	}
+	if platformID := h.platformTenantHidden(); platformID != 0 {
+		if tenantID == platformID {
+			// 显式搜索平台空间：过滤后必为空，不泄露其存在。
+			tenants = nil
+			total = 0
+		} else {
+			before := len(tenants)
+			tenants = h.filterPlatformTenant(tenants)
+			// 平台空间最多一条；命中当前页时同步修正总数。
+			total -= int64(before - len(tenants))
+		}
 	}
 
 	c.JSON(http.StatusOK, gin.H{
