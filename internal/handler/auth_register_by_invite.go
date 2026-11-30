@@ -243,7 +243,7 @@ func (h *AuthHandler) RegisterByInvite(c *gin.Context) {
 		// 改投默认空间：不写邀请租户的成员关系，避免把账号带进其他空间。
 		if h.memberService == nil {
 			_ = h.userService.DeleteUser(ctx, user.ID)
-			c.Error(apperrors.NewInternalServerError("membership service unavailable"))
+			_ = c.Error(apperrors.NewInternalServerError("membership service unavailable"))
 			return
 		}
 		if _, joinErr := h.memberService.AddMember(
@@ -252,7 +252,7 @@ func (h *AuthHandler) RegisterByInvite(c *gin.Context) {
 			logger.Errorf(ctx, "register-by-invite: join default workspace failed for user %s: %v",
 				user.ID, joinErr)
 			_ = h.userService.DeleteUser(ctx, user.ID)
-			c.Error(apperrors.NewInternalServerError("failed to finalise invited account").
+			_ = c.Error(apperrors.NewInternalServerError("failed to finalise invited account").
 				WithDetails(joinErr.Error()))
 			return
 		}
