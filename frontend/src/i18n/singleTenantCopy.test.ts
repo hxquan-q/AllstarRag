@@ -117,6 +117,7 @@ const T_MAP: Record<string, string> = {
   'userManagement.invites.linksDesc': '自动加入本空间',
   'singleTenant.userManagement.inviteLinksDesc': '自动加入本系统',
   'userManagement.dialogs.transferAction': '交接空间',
+  'userManagement.actions.transfer': '交接空间',
   'singleTenant.userManagement.transferAction': '交接所有权',
   'userManagement.dialogs.transferTitle': '交接空间',
   'singleTenant.userManagement.transferTitle': '交接所有权',
@@ -213,8 +214,8 @@ test('C3 useRoleLabel.formatRole 同口径（成员页/菜单）', () => {
 
 test('C2 资源徽标 tenant/creator 回退：true → 本系统，false → 本空间', async (t: TestContext) => {
   const BADGE = new URL('../components/ResourceOriginBadge.vue', import.meta.url)
+  const f = fixture(t)
   const mount = async (singleTenant: boolean, variant: string) => {
-    const f = fixture(t)
     const { vm } = f.component(BADGE, {
       'tdesign-vue-next': { Icon: {} },
       'vue-i18n': { useI18n: () => ({ t: tStub }) },
@@ -335,7 +336,7 @@ test('C6 成员页说明/权限/移除/建号：true → 系统口径；false �
     })
     return exports.__r
   }
-  assert.deepEqual(run(true), {
+  const expectedOn = {
     section: '当前系统',
     permissions: '每个角色在当前系统内能做的事情',
     owner: '拥有者',
@@ -343,8 +344,8 @@ test('C6 成员页说明/权限/移除/建号：true → 系统口径；false �
     manage: '修改系统配置',
     readAll: '查看系统内容',
     other: 'tenantMember.permissions.view',
-  })
-  assert.deepEqual(run(false), {
+  }
+  const expectedOff = {
     section: '当前空间',
     permissions: '每个角色在当前空间内能做的事情',
     owner: '空间拥有者',
@@ -352,7 +353,13 @@ test('C6 成员页说明/权限/移除/建号：true → 系统口径；false �
     manage: '修改空间配置',
     readAll: '查看空间内容',
     other: 'tenantMember.permissions.view',
-  })
+  }
+  const on = run(true)
+  const off = run(false)
+  for (const key of Object.keys(expectedOn) as Array<keyof typeof expectedOn>) {
+    assert.equal(on[key], expectedOn[key], `singleTenant=true ${key}`)
+    assert.equal(off[key], expectedOff[key], `singleTenant=false ${key}`)
+  }
 })
 
 test('C3 用户管理目录 owner 标签按能力切换（静态接线，行为由 roleLabel/useRoleLabel 覆盖）', () => {

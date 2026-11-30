@@ -86,7 +86,8 @@ function loadGuard(options: LoadOptions = {}) {
     const next = (arg?: unknown) => {
       nextArg = arg
     }
-    await handler(to, { path: '/previous' }, next)
+    const normalized: RouteTo = { ...to, query: to.query ?? {} }
+    await handler(normalized, { path: '/previous' }, next)
     return { nextArg, ...state, nextCalled: nextArg !== '__not-called__' }
   }
   return { navigate, state }

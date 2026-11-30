@@ -13,7 +13,7 @@
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import test, { type TestContext } from 'node:test'
+import test from 'node:test'
 import { runInNewContext } from 'node:vm'
 import { compile } from '@vue/compiler-dom'
 import { parse as parseSfc } from '@vue/compiler-sfc'
@@ -142,8 +142,7 @@ function selectorStore(singleTenant: boolean) {
   })
 }
 
-async function mountTenantSelector(t: TestContext, singleTenant: boolean) {
-  const f = fixture(t)
+async function mountTenantSelector(f: ReturnType<typeof fixture>, singleTenant: boolean) {
   const store = selectorStore(singleTenant)
   const { vm } = f.component(TENANT_SELECTOR, {
     '@/stores/auth': { useAuthStore: () => store },
@@ -165,9 +164,10 @@ async function mountTenantSelector(t: TestContext, singleTenant: boolean) {
 }
 
 test('E1 TenantSelector：singleTenant=true 根节点不渲染；false 恢复', async t => {
-  const hidden = await mountTenantSelector(t, true)
+  const f = fixture(t)
+  const hidden = await mountTenantSelector(f, true)
   assert.equal(classPresent(renderWith(hidden.vm, renderTenantSelector), 'tenant-selector'), false)
-  const shown = await mountTenantSelector(t, false)
+  const shown = await mountTenantSelector(f, false)
   assert.equal(classPresent(renderWith(shown.vm, renderTenantSelector), 'tenant-selector'), true)
 })
 
@@ -177,8 +177,7 @@ const SWITCH_PANEL = new URL('../components/TenantSwitchPanel.vue', import.meta.
 const SWITCH_PANEL_SOURCE = readFileSync(SWITCH_PANEL, 'utf8')
 const renderSwitchPanel = compileTemplate(SWITCH_PANEL, SWITCH_PANEL_SOURCE)
 
-async function mountSwitchPanel(t: TestContext, singleTenant: boolean) {
-  const f = fixture(t)
+async function mountSwitchPanel(f: ReturnType<typeof fixture>, singleTenant: boolean) {
   const store = vue.reactive({
     singleTenant,
     canCreateTenant: true,
@@ -221,12 +220,13 @@ async function mountSwitchPanel(t: TestContext, singleTenant: boolean) {
 }
 
 test('E2 TenantSwitchPanel：singleTenant=true 面板与创建入口不渲染；false 恢复', async t => {
-  const hidden = await mountSwitchPanel(t, true)
+  const f = fixture(t)
+  const hidden = await mountSwitchPanel(f, true)
   const hiddenNodes = renderWith(hidden.vm, renderSwitchPanel)
   assert.equal(classPresent(hiddenNodes, 'tenant-switch-panel'), false)
   assert.equal(classPresent(hiddenNodes, 'tenant-submenu-create'), false)
 
-  const shown = await mountSwitchPanel(t, false)
+  const shown = await mountSwitchPanel(f, false)
   const shownNodes = renderWith(shown.vm, renderSwitchPanel)
   assert.equal(classPresent(shownNodes, 'tenant-switch-panel'), true)
   assert.equal(classPresent(shownNodes, 'tenant-submenu-create'), true)
@@ -258,8 +258,7 @@ function userMenuStore(singleTenant: boolean) {
   }
 }
 
-async function mountUserMenu(t: TestContext, singleTenant: boolean) {
-  const f = fixture(t)
+async function mountUserMenu(f: ReturnType<typeof fixture>, singleTenant: boolean) {
   const store = userMenuStore(singleTenant)
   const uiStore = { sidebarCollapsed: false, openSettings() {} }
   const capabilitiesStore = { can: () => true }
@@ -288,7 +287,8 @@ async function mountUserMenu(t: TestContext, singleTenant: boolean) {
 }
 
 test('E3 UserMenu：singleTenant=true 身份行/空间面板/空间设置不渲染；false 恢复', async t => {
-  const hidden = await mountUserMenu(t, true)
+  const f = fixture(t)
+  const hidden = await mountUserMenu(f, true)
   assert.equal(hidden.vm.singleTenant, true)
   assert.equal(hidden.vm.showTenantIdentityLine, false, '身份行应隐藏')
   assert.equal(hidden.vm.showTenantSwitcher, false, '空间切换应关闭')
@@ -297,7 +297,7 @@ test('E3 UserMenu：singleTenant=true 身份行/空间面板/空间设置不渲�
   assert.equal(classPresent(hiddenNodes, 'dropdown-tenant-panel'), false, '空间面板应隐藏')
   assert.equal(texts(hiddenNodes).includes('settings.workspaceSettings'), false, '「空间设置」菜单项应隐藏')
 
-  const shown = await mountUserMenu(t, false)
+  const shown = await mountUserMenu(f, false)
   assert.equal(shown.vm.showTenantIdentityLine, true)
   assert.equal(shown.vm.showTenantSwitcher, true)
   const shownNodes = renderWith(shown.vm, renderUserMenu)
@@ -306,13 +306,14 @@ test('E3 UserMenu：singleTenant=true 身份行/空间面板/空间设置不渲�
 })
 
 test('E4 UserMenu：singleTenant=true 跨空间邀请铃不渲染；false 恢复', async t => {
+  const f = fixture(t)
   const named = (nodes: VNode[], name: string) =>
     nodes.some(n => typeof n.type === 'object' && n.type !== null && (n.type as any).name === name)
 
-  const hidden = await mountUserMenu(t, true)
+  const hidden = await mountUserMenu(f, true)
   assert.equal(named(renderWith(hidden.vm, renderUserMenu), 'GlobalInvitationBell'), false)
 
-  const shown = await mountUserMenu(t, false)
+  const shown = await mountUserMenu(f, false)
   assert.equal(named(renderWith(shown.vm, renderUserMenu), 'GlobalInvitationBell'), true)
 })
 
@@ -320,8 +321,7 @@ test('E4 UserMenu：singleTenant=true 跨空间邀请铃不渲染；false 恢复
 
 const CREATE_DIALOG = new URL('../components/CreateTenantDialog.vue', import.meta.url)
 
-async function mountCreateDialog(t: TestContext, singleTenant: boolean, visible: boolean) {
-  const f = fixture(t)
+async function mountCreateDialog(f: ReturnType<typeof fixture>, singleTenant: boolean, visible: boolean) {
   const store = { singleTenant, canCreateTenant: true }
   const { vm } = f.component(CREATE_DIALOG, {
     'vue-i18n': { useI18n: () => ({ t: (key: string) => key }) },
@@ -334,11 +334,12 @@ async function mountCreateDialog(t: TestContext, singleTenant: boolean, visible:
 }
 
 test('E5 CreateTenantDialog：单租户下即使 visible=true 也不显示；false 恢复', async t => {
-  const hidden = await mountCreateDialog(t, true, true)
+  const f = fixture(t)
+  const hidden = await mountCreateDialog(f, true, true)
   assert.equal(hidden.vm.dialogVisible, false)
-  const shown = await mountCreateDialog(t, false, true)
+  const shown = await mountCreateDialog(f, false, true)
   assert.equal(shown.vm.dialogVisible, true)
-  const closed = await mountCreateDialog(t, false, false)
+  const closed = await mountCreateDialog(f, false, false)
   assert.equal(closed.vm.dialogVisible, false)
 })
 
@@ -361,7 +362,7 @@ function loadMenuStore(singleTenant: boolean, role: 'admin' | 'viewer') {
     require(name: string) {
       if (name === 'vue') return vue
       if (name === 'pinia') return { defineStore: (_id: string, setup: () => unknown) => () => setup() }
-      if (name === '@/i18n') return { default: { global: { t: (k: string) => k, locale: { value: 'zh-CN' } } } }
+      if (name === '@/i18n') return { global: { t: (k: string) => k, locale: { value: 'zh-CN' } } }
       if (name === '@/stores/auth') return { useAuthStore: () => authStore }
       if (name === '@/stores/deploymentCapabilities') {
         return { useDeploymentCapabilitiesStore: () => ({ isSupported: () => true }) }
@@ -430,8 +431,7 @@ const RESOURCE_TOOLBAR = new URL('../components/ResourceListToolbar.vue', import
 const RESOURCE_TOOLBAR_SOURCE = readFileSync(RESOURCE_TOOLBAR, 'utf8')
 const renderToolbar = compileTemplate(RESOURCE_TOOLBAR, RESOURCE_TOOLBAR_SOURCE)
 
-async function mountToolbar(t: TestContext, singleTenant: boolean) {
-  const f = fixture(t)
+async function mountToolbar(f: ReturnType<typeof fixture>, singleTenant: boolean) {
   const fetchCalls: number[] = []
   const orgStore = {
     organizations: [{ id: 5, name: 'Org5' }],
@@ -448,7 +448,8 @@ async function mountToolbar(t: TestContext, singleTenant: boolean) {
 }
 
 test('E8 资源工具栏：单租户隐藏组织筛选、不拉组织、mine 改「我创建的」；恢复反之', async t => {
-  const hidden = await mountToolbar(t, true)
+  const f = fixture(t)
+  const hidden = await mountToolbar(f, true)
   const hiddenNodes = renderWith(hidden.vm, renderToolbar)
   assert.equal(classPresent(hiddenNodes, 'space-filter'), false, '组织筛选下拉应隐藏')
   assert.equal(hidden.vm.spaceOptions.length, 1, '数据仍在，只隐藏 UI')
@@ -456,7 +457,7 @@ test('E8 资源工具栏：单租户隐藏组织筛选、不拉组织、mine 改
   const hiddenMine = hidden.vm.scopes.find((s: any) => s.value === 'mine')
   assert.equal(hiddenMine.label, 'knowledgeList.sections.mine')
 
-  const shown = await mountToolbar(t, false)
+  const shown = await mountToolbar(f, false)
   const shownNodes = renderWith(shown.vm, renderToolbar)
   assert.equal(classPresent(shownNodes, 'space-filter'), true)
   assert.equal(shown.fetchCalls.length, 1, '关闭时恢复拉取组织列表')
@@ -556,12 +557,14 @@ function onboardingSurfaces(singleTenant: boolean, canCreateTenant = true, acces
 }
 
 test('E11 引导页：单租户关闭创建/邀请入口；false 恢复原分支', () => {
-  assert.deepEqual(onboardingSurfaces(true, true, false), {
-    showCreate: false, showInvitations: false, showAccessRevoked: false,
-  })
-  assert.deepEqual(onboardingSurfaces(false, true, false), {
-    showCreate: true, showInvitations: true, showAccessRevoked: false,
-  })
+  const hidden = onboardingSurfaces(true, true, false)
+  assert.equal(hidden.showCreate, false)
+  assert.equal(hidden.showInvitations, false)
+  assert.equal(hidden.showAccessRevoked, false)
+  const shown = onboardingSurfaces(false, true, false)
+  assert.equal(shown.showCreate, true)
+  assert.equal(shown.showInvitations, true)
+  assert.equal(shown.showAccessRevoked, false)
   // 模板层：创建/邀请弹窗挂载条件都带 !authStore.singleTenant。
   assert.match(ONBOARDING_SOURCE, /<CreateTenantDialog v-if="!surfaces\.showAccessRevoked && !authStore\.singleTenant"/)
   assert.match(ONBOARDING_SOURCE, /<MyInvitationsDialog v-if="!authStore\.singleTenant"/)
