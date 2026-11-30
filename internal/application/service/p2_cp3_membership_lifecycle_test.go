@@ -32,13 +32,13 @@ func bcryptHashForP2(password string) (string, error) {
 const p2DefaultTenant = uint64(10024)
 
 type p2LifecycleEnv struct {
-	db         *gorm.DB
-	users      interfaces.UserRepository
-	members    interfaces.TenantMemberRepository
+	db          *gorm.DB
+	users       interfaces.UserRepository
+	members     interfaces.TenantMemberRepository
 	invitations interfaces.TenantInvitationRepository
-	memberSvc  interfaces.TenantMemberService
-	inviteSvc  interfaces.TenantInvitationService
-	userSvc    interfaces.UserService
+	memberSvc   interfaces.TenantMemberService
+	inviteSvc   interfaces.TenantInvitationService
+	userSvc     interfaces.UserService
 }
 
 func newP2LifecycleEnv(t *testing.T, enabled bool) *p2LifecycleEnv {

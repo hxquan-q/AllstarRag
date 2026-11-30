@@ -11,7 +11,7 @@ import test from 'node:test'
 import * as vue from 'vue'
 import { fixture } from '../test-utils/vueFixture.ts'
 import {
-  compileTemplate, renderWith, evaluate, authWith, type VNode,
+  compileTemplate, renderWith, classPresent, evaluate, authWith, type VNode,
 } from './singleTenantSurfaces.helpers.ts'
 
 // ---------------- E7 设置 tenant 分区 ----------------

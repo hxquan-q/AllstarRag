@@ -308,4 +308,3 @@ func TestT08InviteRegistrationTargetsDefaultSpace(t *testing.T) {
 		require.Empty(t, members.adds)
 	})
 }
-

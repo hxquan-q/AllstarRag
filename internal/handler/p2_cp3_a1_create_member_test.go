@@ -103,7 +103,7 @@ func TestP2A1CreateMemberAccountWithShellEnabled(t *testing.T) {
 				"单租户下建号不得 409/500；body=%s", w.Body.String())
 
 			var resp struct {
-				Success bool                      `json:"success"`
+				Success bool                       `json:"success"`
 				Data    types.TenantMemberResponse `json:"data"`
 			}
 			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
