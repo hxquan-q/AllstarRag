@@ -391,7 +391,7 @@ func TestT08LoginDisablesCanCreateTenant(t *testing.T) {
 
 			r := t08Router(func(r *gin.Engine) { r.POST("/auth/login", h.Login) })
 			w := t08JSONRequest(t, r, http.MethodPost, "/auth/login",
-				`{"email":"t08-login@example.com","password":"secret"}`, nil)
+				`{"email":"t08-login@example.com","password":"secret"}`)
 			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 
 			var payload struct {
@@ -563,7 +563,7 @@ func TestT08OwnerProvisionBlocked(t *testing.T) {
 				r.POST("/system/admin/users/:user_id/owner-space", h.ProvisionOwnerSpace)
 			})
 			w := t08JSONRequest(t, r, http.MethodPost,
-				"/system/admin/users/target-user/owner-space", `{}`, nil)
+				"/system/admin/users/target-user/owner-space", `{}`)
 			if enabled {
 				require.Equal(t, http.StatusForbidden, w.Code, w.Body.String())
 				require.Zero(t, svc.calls, "单租户开启时不得产生新空间")
