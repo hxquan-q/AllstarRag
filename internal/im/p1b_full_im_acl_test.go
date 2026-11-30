@@ -220,3 +220,44 @@ func TestP1bFullIMChannelAgentReadableStaysBound(t *testing.T) {
 	require.NotNil(t, agent, "已授权 channel agent 必须照常使用")
 	assert.Equal(t, "agent-p1b-bound", agentID)
 }
+
+// B3 组合守卫（IM 出站）：storage://<backendID>/ 包裹后再叠加裸路径编码变体。
+const (
+	p1bIMWrappedRegistered = "storage://minio/local://1/p1b-full/a.pdf"
+	p1bIMWrappedRawVariant = "storage://minio/local:///1/p1b-full/a.pdf"
+)
+
+func p1bIMWrappedBoundCatalog() *p1bIMHashCatalog {
+	return &p1bIMHashCatalog{kBByHash: map[string][]string{
+		p1bIMHash(p1bIMWrappedRegistered): {p1bIMBoundKB},
+	}}
+}
+
+// TestP1bFullIMOutboundRejectsWrappedRawPathVariantOfBoundResource 覆盖 B3：
+// IM 出站对 storage:// 包裹变体同样必须先 unwrap + 清洗内层路径，
+// 未授权时以 ErrForbidden 拒绝。
+func TestP1bFullIMOutboundRejectsWrappedRawPathVariantOfBoundResource(t *testing.T) {
+	catalog := p1bIMWrappedBoundCatalog()
+	svc := p1bIMOutboundService(catalog)
+	ctx := t22IMContext(p1bIMTenant, t22KBAcl{kbIDs: t22KBSet(p1bIMReadableKB)})
+
+	err := svc.authorizeOutboundResource(
+		ctx, &types.Tenant{ID: p1bIMTenant}, t22AgentAllMode(), nil, p1bIMWrappedRawVariant)
+	require.Error(t, err, "包裹变体绑定到不可读 KB，IM 出站必须拒绝")
+	assert.True(t, errors.Is(err, access.ErrForbidden),
+		"应以 ErrForbidden 拒绝，实际 err=%v", err)
+	t.Logf("catalog lookups: %v", catalog.lookups)
+}
+
+// TestP1bFullIMOutboundServesWrappedRawPathVariantWhenAuthorized 是 B3 守卫：
+// 机器主体可读绑定 KB 时，包裹变体必须照常放行。
+func TestP1bFullIMOutboundServesWrappedRawPathVariantWhenAuthorized(t *testing.T) {
+	catalog := p1bIMWrappedBoundCatalog()
+	svc := p1bIMOutboundService(catalog)
+	ctx := t22IMContext(p1bIMTenant, t22KBAcl{kbIDs: t22KBSet(p1bIMBoundKB)})
+
+	err := svc.authorizeOutboundResource(
+		ctx, &types.Tenant{ID: p1bIMTenant}, t22AgentAllMode(), nil, p1bIMWrappedRawVariant)
+	require.NoError(t, err, "包裹变体绑定到可读 KB，IM 出站必须放行")
+	t.Logf("catalog lookups: %v", catalog.lookups)
+}

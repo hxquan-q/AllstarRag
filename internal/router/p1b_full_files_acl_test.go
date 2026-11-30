@@ -115,3 +115,45 @@ func TestP1bFullFilesServesRawPathVariantWhenAuthorized(t *testing.T) {
 		})
 	}
 }
+
+// B3 组合守卫：storage://<backendID>/ 包裹后再叠加裸路径编码变体。
+// 规范化必须同时 unwrap storage:// 并清洗内层 provider 路径，否则包裹形态
+// 仍会让 location hash 落空、绕过 KB 读 ACL。
+const p1bWrappedRegisteredPath = "storage://minio/local://42/p1b-full/a.png"
+
+var p1bWrappedRawVariant = "storage://minio/local:///42/p1b-full/a.png"
+
+func p1bWrappedBoundCatalog() *p1bHashBoundCatalog {
+	return &p1bHashBoundCatalog{
+		bindings: map[string]*types.MessageFileBindings{
+			p1bLocationHash(p1bWrappedRegisteredPath): {
+				KnowledgeBaseIDs: []string{p1bFullFilesKB},
+			},
+		},
+	}
+}
+
+// TestP1bFullFilesRejectsWrappedRawPathVariantOfBoundResource 覆盖 B3：
+// 未授权调用者用 storage:// 包裹的三层斜杠变体请求已绑定 KB 的文件，
+// 必须 403 且不得打开存储。
+func TestP1bFullFilesRejectsWrappedRawPathVariantOfBoundResource(t *testing.T) {
+	catalog := p1bWrappedBoundCatalog()
+	code, called, _ := cp3ServeFiles(t, cp3ACL(), catalog, p1bWrappedRawVariant)
+
+	assert.False(t, called, "未授权 KB 绑定文件不得打开存储")
+	assert.Equal(t, http.StatusForbidden, code,
+		"storage:// 包裹变体绑定到不可读 KB，必须 403（unwrap + 清洗内层路径）")
+	t.Logf("catalog lookups: %v", catalog.lookups)
+}
+
+// TestP1bFullFilesServesWrappedRawPathVariantWhenAuthorized 是 B3 守卫：
+// 已授权调用者用同样的包裹变体必须照常读到文件。
+func TestP1bFullFilesServesWrappedRawPathVariantWhenAuthorized(t *testing.T) {
+	catalog := p1bWrappedBoundCatalog()
+	code, called, _ := cp3ServeFiles(t, cp3ACL(p1bFullFilesKB), catalog, p1bWrappedRawVariant)
+
+	assert.True(t, called, "已授权 KB 绑定的包裹路径应照常读取")
+	assert.Equal(t, http.StatusOK, code,
+		"storage:// 包裹变体绑定到可读 KB，必须放行")
+	t.Logf("catalog lookups: %v", catalog.lookups)
+}

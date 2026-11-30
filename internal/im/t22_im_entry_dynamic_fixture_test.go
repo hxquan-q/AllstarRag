@@ -28,6 +28,7 @@ import (
 type t22DynACL struct {
 	mu      sync.Mutex
 	allowed map[string]struct{}
+	agents  map[string]struct{}
 	callers []types.Caller
 }
 
@@ -35,7 +36,7 @@ func (a *t22DynACL) EffectiveAccess(_ context.Context, caller types.Caller) (typ
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.callers = append(a.callers, caller)
-	return types.EffectiveAccess{KBIDs: a.allowed}, nil
+	return types.EffectiveAccess{KBIDs: a.allowed, AgentIDs: a.agents}, nil
 }
 
 func (a *t22DynACL) snapshot() []types.Caller {

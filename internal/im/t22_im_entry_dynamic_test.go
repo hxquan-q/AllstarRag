@@ -19,10 +19,14 @@ import (
 func TestT22IMEntryDynamicInfoUsesRuntimeACL(t *testing.T) {
 	agent := t22AgentAllMode()
 	// A19/B-L3：零租户 agent 按未绑定处理；此用例要覆盖「有归属租户且可读」
-	// 的正常绑定路径，故与 channel.TenantID 对齐（断言不变）。
+	// 的正常绑定路径，故与 channel.TenantID 对齐（断言不变）。A11 要求 channel
+	// agent 在机器主体有效集合内，这里把该 agent 一并授权，代表正常绑定。
 	agent.TenantID = 1
 	agent.Name = "T22 agent"
-	acl := &t22DynACL{allowed: t22KBSet("kb-all")}
+	acl := &t22DynACL{
+		allowed: t22KBSet("kb-all"),
+		agents:  map[string]struct{}{"agent-1": {}},
+	}
 	fx := newT22DynFixture(t, acl, agent)
 
 	fx.handleInfo(t)
@@ -48,9 +52,13 @@ func TestT22IMEntryDynamicInfoUsesRuntimeACL(t *testing.T) {
 // 只有无 KB 绑定的非 KB 资源才回落路径租户校验。
 func TestT22IMEntryDynamicOutboundUsesRuntimeACL(t *testing.T) {
 	agent := t22AgentAllMode()
-	// A19/B-L3：与 channel.TenantID 对齐，覆盖正常绑定的出站 ACL 路径。
+	// A19/B-L3：与 channel.TenantID 对齐，覆盖正常绑定的出站 ACL 路径；
+	// A11 要求 channel agent 在机器主体有效集合内。
 	agent.TenantID = 1
-	acl := &t22DynACL{allowed: t22KBSet("kb-all")}
+	acl := &t22DynACL{
+		allowed: t22KBSet("kb-all"),
+		agents:  map[string]struct{}{"agent-1": {}},
+	}
 	fx := newT22DynFixture(t, acl, agent)
 
 	fx.handleInfo(t)
