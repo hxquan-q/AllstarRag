@@ -87,6 +87,7 @@ import { createMemberAccount, type TenantRole } from '@/api/tenant/members'
 import { createInvitation } from '@/api/tenant/invitations'
 import { resolveUserManagementError } from '@/api/user-management'
 import { allowedCreateRoles } from '@/utils/memberRoles'
+import { useAuthStore } from '@/stores/auth'
 import PlatformAccountForm from './PlatformAccountForm.vue'
 
 type AddUserTab = 'create' | 'invite' | 'platform'
@@ -107,6 +108,7 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+const authStore = useAuthStore()
 const formRef = ref<FormInstanceFunctions | null>(null)
 const submitting = ref(false)
 const activeTab = ref<AddUserTab>('create')
@@ -135,8 +137,12 @@ const roleOptions = computed(() =>
 
 const description = computed(() =>
   activeTab.value === 'create'
-    ? t('userManagement.addUser.createDesc')
-    : t('userManagement.addUser.inviteDesc'),
+    ? (authStore.singleTenant
+      ? t('singleTenant.userManagement.addUserCreateDesc')
+      : t('userManagement.addUser.createDesc'))
+    : (authStore.singleTenant
+      ? t('singleTenant.userManagement.addUserInviteDesc')
+      : t('userManagement.addUser.inviteDesc')),
 )
 
 function emailRules(): FormRule[] {
@@ -242,7 +248,9 @@ async function submitCreate(tenantId: number) {
   if (!response.success) throw new Error(response.message || 'create account failed')
   // 密码只用于本次请求，成功后立刻从内存清掉。
   form.password = ''
-  MessagePlugin.success(t('userManagement.addUser.toasts.created'))
+  MessagePlugin.success(authStore.singleTenant
+    ? t('singleTenant.userManagement.addUserCreated')
+    : t('userManagement.addUser.toasts.created'))
 }
 
 /** 邀请统一走 invitations，角色只可能是 admin/viewer。 */

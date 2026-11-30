@@ -9738,4 +9738,47 @@ export default {
     docs: '대상 문서: {docs}',
     recoverAt: '할당량은 {time}경에 복구될 예정입니다',
   },
+  // 单租户外壳文案（T09 补充）：能力开启时主界面用「系统」口径，
+  // 关闭或能力缺失时回退到原 key，旧部署文案不变。
+  singleTenant: {
+    role: {
+      owner: '소유자',
+    },
+    resourceOrigin: {
+      tenant: '이 시스템',
+      tenantTooltip: '이 시스템의 다른 멤버가 생성',
+    },
+    userManagement: {
+      subtitle: '이 시스템의 멤버, 역할, 계정 상태를 관리합니다.',
+      noPermission: '이 시스템의 사용자를 관리할 권한이 없습니다.',
+      addUserCreateDesc: '새 계정을 만들어 이 시스템에 추가합니다.',
+      addUserInviteDesc: '등록된 계정에 초대를 보내고, 수락하면 이 시스템에 참여합니다.',
+      addUserCreated: '계정이 생성되어 이 시스템에 추가되었습니다',
+      inviteLinksDesc: '공유 링크를 생성합니다. 새 사용자는 가입 후 이 시스템에 자동으로 참여합니다.',
+      banBody: '이 계정은 로그인할 수 없게 됩니다.',
+      transferAction: '소유권 이전',
+      transferTitle: '소유권 이전',
+      transferBody: '새 소유자를 선택하세요. 현재 소유자는 일반 관리자가 됩니다.',
+      transferTarget: '새 소유자',
+      transferTargetRequired: '새 소유자를 선택하세요',
+      transferRequired: '먼저 "소유권 이전"으로 이전을 완료하세요',
+      transferOwnerOnly: '소유권 이전이 필요한 것은 소유자뿐입니다',
+      ownerProtected: '소유자 계정은 시스템 관리자만 처리할 수 있습니다',
+    },
+    tenantMember: {
+      sectionDescription: '멤버를 이 시스템에 초대하고 역할을 할당합니다. 멤버 추가/제거는 Owner만 가능합니다.',
+      listTitle: '멤버',
+      auditDescription: '이 시스템의 멤버 변경 및 접근 거부 이벤트를 최신순으로 기록합니다. 1분 이내의 중복 거부는 자동으로 제거됩니다.',
+      leaveConfirmTitle: '현재 시스템에서 나가시겠습니까?',
+      leaveConfirmBody: '나가면 현재 시스템의 모든 지식 베이스와 에이전트에 접근할 수 없게 됩니다. 나중에 다시 초대받을 수 있습니다.',
+      leaveSuccess: '현재 시스템에서 나갔습니다',
+      removeConfirmBody: '{name} 님을 현재 시스템에서 제거하시겠습니까? 이 사용자는 즉시 접근 권한을 잃습니다.',
+      createDescription: '이 이메일은 아직 등록되지 않았습니다. 정보를 입력하면 계정을 만들고 현재 시스템에 참여할 수 있습니다.',
+      createSuccess: '계정이 생성되어 현재 시스템에 추가되었습니다. 초기 비밀번호를 본인에게 전달하세요.',
+      notFound: '이 사용자는 현재 시스템의 멤버가 아닙니다',
+      permissionsDesc: '각 역할이 현재 시스템에서 할 수 있는 일. 서버에서 강제하며 UI는 표시용입니다.',
+      manageTenantConfig: '시스템 설정 변경',
+      readAll: '시스템 콘텐츠 조회',
+    },
+  },
 }

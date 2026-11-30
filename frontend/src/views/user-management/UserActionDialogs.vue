@@ -52,12 +52,12 @@
       class="user-action__form"
       @submit.prevent
     >
-      <t-form-item :label="t('userManagement.dialogs.transferTarget')" name="toUserId">
+      <t-form-item :label="transferTargetLabel" name="toUserId">
         <t-select
           v-model="transferForm.toUserId"
           :options="transferOptions"
           filterable
-          :placeholder="t('userManagement.dialogs.transferTarget')"
+          :placeholder="transferTargetLabel"
           :popup-props="{ zIndex: 6200 }"
         />
       </t-form-item>
@@ -84,6 +84,7 @@ import {
   unbanMember,
 } from '@/api/user-management'
 import type { UserActionMode, UserRow } from './types'
+import { useAuthStore } from '@/stores/auth'
 
 const props = defineProps<{
   tenantId: number | string | null
@@ -104,6 +105,7 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+const authStore = useAuthStore()
 const submitting = ref(false)
 
 const form = reactive({
@@ -119,17 +121,35 @@ const dialogTitle = computed(() => {
   if (props.mode === 'ban') return t('userManagement.dialogs.banTitle')
   if (props.mode === 'unban') return t('userManagement.dialogs.unbanTitle')
   if (props.mode === 'purge') return t('userManagement.dialogs.purgeTitle')
-  if (props.mode === 'transfer') return t('userManagement.dialogs.transferTitle')
+  if (props.mode === 'transfer') {
+    return authStore.singleTenant
+      ? t('singleTenant.userManagement.transferTitle')
+      : t('userManagement.dialogs.transferTitle')
+  }
   return ''
 })
 
 const dialogBody = computed(() => {
-  if (props.mode === 'ban') return t('userManagement.dialogs.banBody')
+  if (props.mode === 'ban') {
+    return authStore.singleTenant
+      ? t('singleTenant.userManagement.banBody')
+      : t('userManagement.dialogs.banBody')
+  }
   if (props.mode === 'unban') return t('userManagement.dialogs.unbanBody')
   if (props.mode === 'purge') return t('userManagement.dialogs.purgeBody')
-  if (props.mode === 'transfer') return t('userManagement.dialogs.transferBody')
+  if (props.mode === 'transfer') {
+    return authStore.singleTenant
+      ? t('singleTenant.userManagement.transferBody')
+      : t('userManagement.dialogs.transferBody')
+  }
   return ''
 })
+
+const transferTargetLabel = computed(() =>
+  authStore.singleTenant
+    ? t('singleTenant.userManagement.transferTarget')
+    : t('userManagement.dialogs.transferTarget'),
+)
 
 const targetLabel = computed(() => {
   if (!props.target) return ''
@@ -238,7 +258,9 @@ async function submitTransfer(): Promise<boolean> {
   // 交接是空间内操作：多空间视图只能先切到账号所在空间再交接（Q44）。
   if (props.usePlatformApi || props.tenantId == null || !props.target) return false
   if (!transferForm.toUserId) {
-    MessagePlugin.error(t('userManagement.dialogs.transferTargetRequired'))
+    MessagePlugin.error(authStore.singleTenant
+      ? t('singleTenant.userManagement.transferTargetRequired')
+      : t('userManagement.dialogs.transferTargetRequired'))
     return false
   }
   const response = await transferOwner(props.tenantId, {

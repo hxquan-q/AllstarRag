@@ -9744,4 +9744,47 @@ export default {
     docs: 'Documents: {docs}',
     recoverAt: 'Quota expected to recover at {time}',
   },
+  // 单租户外壳文案（T09 补充）：能力开启时主界面用「系统」口径，
+  // 关闭或能力缺失时回退到原 key，旧部署文案不变。
+  singleTenant: {
+    role: {
+      owner: 'Owner',
+    },
+    resourceOrigin: {
+      tenant: 'This system',
+      tenantTooltip: 'Created by another member of this system',
+    },
+    userManagement: {
+      subtitle: 'Manage members, roles, and account status for this system.',
+      noPermission: 'You do not have permission to manage users in this system.',
+      addUserCreateDesc: 'Create a new account and add it to this system.',
+      addUserInviteDesc: 'Invite a registered account; it joins this system after accepting.',
+      addUserCreated: 'Account created and added to this system',
+      inviteLinksDesc: 'Generate a shared link; new users join this system automatically after signing up.',
+      banBody: 'This account will not be able to sign in.',
+      transferAction: 'Transfer ownership',
+      transferTitle: 'Transfer ownership',
+      transferBody: 'Choose the new owner. The current owner becomes a regular administrator.',
+      transferTarget: 'New owner',
+      transferTargetRequired: 'Select the new owner',
+      transferRequired: 'Complete the transfer via "Transfer ownership" first',
+      transferOwnerOnly: 'Only the owner needs to transfer ownership',
+      ownerProtected: 'Owner accounts can only be handled by a system administrator',
+    },
+    tenantMember: {
+      sectionDescription: 'Invite members to this system and assign roles. Only the Owner can add or remove members.',
+      listTitle: 'Members',
+      auditDescription: 'Records member changes and access-denied events in this system, newest first. Repeated denials within one minute are de-duplicated.',
+      leaveConfirmTitle: 'Leave this system?',
+      leaveConfirmBody: 'After leaving, you will no longer be able to access any knowledge bases or agents in this system. You can be invited again later.',
+      leaveSuccess: 'You have left this system',
+      removeConfirmBody: 'Remove {name} from this system? This user will immediately lose access.',
+      createDescription: 'This email is not registered yet. Fill in the details to create an account and join this system.',
+      createSuccess: 'Account created and added to this system. Please hand the initial password to the user.',
+      notFound: 'This user is not a member of this system',
+      permissionsDesc: 'What each role can do in this system. Enforced by the server; UI controls are display-only.',
+      manageTenantConfig: 'Edit system settings',
+      readAll: 'View system content',
+    },
+  },
 }

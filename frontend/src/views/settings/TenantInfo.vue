@@ -291,6 +291,8 @@ const canLeaveSpace = computed(() => {
 
 /** 在主内容已成功加载、`listMembers` 放行规则就绪且允许退出时出现。 */
 const showLeaveDangerZone = computed(() => {
+  // 单租户下只有一个系统，没有可退出的空间。
+  if (authStore.singleTenant) return false
   if (loading.value || error.value || !tenantInfo.value) return false
   if (!leaveGateReady.value || leaveGateLoading.value) return false
   if (!currentTenantRole.value) return false

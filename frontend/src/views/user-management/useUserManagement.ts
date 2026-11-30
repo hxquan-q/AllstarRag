@@ -108,7 +108,13 @@ export function useUserManagement() {
       })
     }
     entries.push(
-      { key: 'owner', label: t('userManagement.directory.owner'), count: directoryCount('owner') },
+      {
+        key: 'owner',
+        label: singleTenant.value
+          ? t('singleTenant.role.owner')
+          : t('userManagement.directory.owner'),
+        count: directoryCount('owner'),
+      },
       { key: 'admin', label: t('userManagement.directory.admin'), count: directoryCount('admin') },
       { key: 'viewer', label: t('userManagement.directory.viewer'), count: directoryCount('viewer') },
     )

@@ -13,20 +13,20 @@
               <div class="permissions-compact permissions-compact--popover">
                 <div class="permissions-compact-header">
                   <span class="permissions-compact-title">{{ $t('tenantMember.permissions.title') }}</span>
-                  <span class="permissions-compact-desc">{{ $t('tenantMember.permissions.desc') }}</span>
+                  <span class="permissions-compact-desc">{{ tc('singleTenant.tenantMember.permissionsDesc', 'tenantMember.permissions.desc') }}</span>
                 </div>
                 <div class="permissions-compact-grid">
                   <div v-for="r in roleMatrixOrder" :key="r"
                     :class="['perm-role-block', r, { 'is-me': currentRole === r }]">
                     <div class="perm-role-tag">
                       <t-icon :name="roleMatrixIcon(r)" size="12px" />
-                      <span>{{ $t('tenantMember.role.' + r) }}</span>
+                      <span>{{ roleName(r) }}</span>
                       <span v-if="currentRole === r" class="me-badge">{{ $t('common.me') }}</span>
                     </div>
                     <div class="perm-items">
                       <span v-for="(perm, i) in roleMatrix[r]" :key="i" :class="['perm-item', perm.has ? 'has' : 'no']">
                         <t-icon :name="perm.has ? 'check' : 'close'" size="12px" />
-                        {{ $t('tenantMember.permissions.' + perm.key) }}
+                        {{ permissionLabel(perm.key) }}
                       </span>
                     </div>
                   </div>
@@ -193,7 +193,7 @@
         </div>
       </div>
       <p class="section-description">
-        {{ $t('tenantMember.sectionDescription') }}
+        {{ tc('singleTenant.tenantMember.sectionDescription', 'tenantMember.sectionDescription') }}
         <a
           class="doc-link"
           :href="docsUrl('tenantAuth')"
@@ -211,7 +211,7 @@
         <t-tab-panel value="members">
           <template #label>
             <span class="members-tab-label"><t-icon name="usergroup" size="16px" />
-              {{ $t('tenantMember.listTitle') }}<span class="members-list-count-badge">{{ membersTotal }}</span>
+              {{ tc('singleTenant.tenantMember.listTitle', 'tenantMember.listTitle') }}<span class="members-list-count-badge">{{ membersTotal }}</span>
             </span>
           </template>
         </t-tab-panel>
@@ -285,7 +285,7 @@
               </template>
               <template #role="{ row }">
                 <t-tag :theme="roleTagTheme(row.role)" size="small">
-                  {{ $t('tenantMember.role.' + row.role) }}
+                  {{ roleName(row.role) }}
                 </t-tag>
               </template>
               <template #inviter="{ row }">
@@ -391,7 +391,7 @@
                   </t-select>
                   <span v-else class="member-role-label">
                     <t-icon :name="roleIcon(row.role)" size="14px" />
-                    {{ $t('tenantMember.role.' + row.role) }}
+                    {{ roleName(row.role) }}
                   </span>
                 </div>
               </template>
@@ -408,7 +408,9 @@
                 </t-tooltip>
                 <t-popconfirm
                   v-if="canManage && row.user_id !== currentUserId"
-                  :content="$t('tenantMember.remove.confirmBody', { name: row.username || row.email })"
+                  :content="authStore.singleTenant
+                    ? t('singleTenant.tenantMember.removeConfirmBody', { name: row.username || row.email })
+                    : t('tenantMember.remove.confirmBody', { name: row.username || row.email })"
                   :confirm-btn="{ content: $t('tenantMember.remove.confirm'), theme: 'danger' }"
                   :cancel-btn="{ content: $t('common.cancel') }"
                   placement="left"
@@ -445,7 +447,7 @@
       drawer-class-name="tenant-members-audit-drawer">
       <div class="audit-drawer-inner audit-panel audit-panel--drawer">
         <div class="audit-header">
-          <span class="audit-desc">{{ $t('tenantMember.audit.description') }}</span>
+          <span class="audit-desc">{{ tc('singleTenant.tenantMember.auditDescription', 'tenantMember.audit.description') }}</span>
           <t-button variant="text" size="small" class="audit-refresh-btn"
             :loading="auditLoading" :disabled="auditLoading" @click="reloadAuditLog">
             <template #icon><t-icon name="refresh" /></template>
@@ -496,7 +498,7 @@
                         $t('tenantMember.audit.systemActor') }}
                     </span>
                     <span v-if="row.actor_role" class="audit-actor-role">
-                      {{ $t('tenantMember.role.' + row.actor_role) }}
+                      {{ roleName(row.actor_role) }}
                     </span>
                   </div>
                 </template>
@@ -608,6 +610,26 @@ import {
 
 const { t, tm, locale } = useI18n()
 const authStore = useAuthStore()
+
+// 单租户下主界面把「空间」换成「系统」；开关关闭时保留原文案。
+function tc(singleKey: string, fallbackKey: string): string {
+  return authStore.singleTenant ? t(singleKey) : t(fallbackKey)
+}
+
+function roleName(role: string): string {
+  if (role === 'owner' && authStore.singleTenant) return t('singleTenant.role.owner')
+  return t(`tenantMember.role.${role}`)
+}
+
+function permissionLabel(key: string): string {
+  if (authStore.singleTenant && key === 'manageTenantConfig') {
+    return t('singleTenant.tenantMember.manageTenantConfig')
+  }
+  if (authStore.singleTenant && key === 'readAll') {
+    return t('singleTenant.tenantMember.readAll')
+  }
+  return t(`tenantMember.permissions.${key}`)
+}
 
 /** 悬停层限制在视口内，内容由内部滚动 */
 const permissionsPopupInnerStyle = {
@@ -833,10 +855,10 @@ const currentUserId = computed(() => authStore.user?.id ?? '')
 const activeTenantId = computed(() => Number(authStore.currentTenantId ?? 0))
 
 const roleOptions = computed(() => [
-  { label: t('tenantMember.role.owner'), value: 'owner' },
-  { label: t('tenantMember.role.admin'), value: 'admin' },
-  { label: t('tenantMember.role.contributor'), value: 'contributor' },
-  { label: t('tenantMember.role.viewer'), value: 'viewer' },
+  { label: roleName('owner'), value: 'owner' },
+  { label: roleName('admin'), value: 'admin' },
+  { label: roleName('contributor'), value: 'contributor' },
+  { label: roleName('viewer'), value: 'viewer' },
 ])
 
 /** 下拉层须高于邀请浮层（3050）与组织设置全屏遮罩，否则会被压住 */
@@ -1534,7 +1556,7 @@ async function submitShareLink() {
 // every time the user goes Back, tweaks the form, and re-advances —
 // the summary always mirrors the current form state.
 const addConfirmEmail = computed(() => addForm.email.trim())
-const addConfirmRoleLabel = computed(() => t('tenantMember.role.' + addForm.role))
+const addConfirmRoleLabel = computed(() => roleName(addForm.role))
 
 // submitAdd is wired to the popup footer primary CTA. On step='form' it
 // validates and swaps to summary; on step='confirm' it fires the API.
@@ -1630,7 +1652,7 @@ async function onMemberAccountCreated() {
   window.clearTimeout(memberSearchDebounceTimer)
   membersPage.value = 1
   await loadMembers()
-  MessagePlugin.success(t('tenantMember.create.success'))
+  MessagePlugin.success(tc('singleTenant.tenantMember.createSuccess', 'tenantMember.create.success'))
 }
 
 async function onRoleChange(row: TenantMember, newRole: string) {

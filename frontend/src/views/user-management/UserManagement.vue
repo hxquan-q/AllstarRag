@@ -9,7 +9,9 @@
     <t-alert
       v-else-if="!canView"
       theme="warning"
-      :message="t('userManagement.states.noPermission')"
+      :message="singleTenant
+        ? t('singleTenant.userManagement.noPermission')
+        : t('userManagement.states.noPermission')"
     />
 
     <template v-else>

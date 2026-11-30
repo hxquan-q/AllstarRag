@@ -19,7 +19,9 @@
         <header class="invite-management__section-header">
           <div>
             <h2 class="invite-management__section-title">{{ t('userManagement.invites.linksTitle') }}</h2>
-            <p class="invite-management__section-desc">{{ t('userManagement.invites.linksDesc') }}</p>
+            <p class="invite-management__section-desc">{{ authStore.singleTenant
+              ? t('singleTenant.userManagement.inviteLinksDesc')
+              : t('userManagement.invites.linksDesc') }}</p>
           </div>
           <t-button theme="primary" @click="openCreate">{{ t('userManagement.invites.createLink') }}</t-button>
         </header>
@@ -143,6 +145,7 @@ import {
 } from '@/api/tenant/invitations'
 import { resolveUserManagementError } from '@/api/user-management'
 import { copyWithToast } from '@/utils/clipboard'
+import { useAuthStore } from '@/stores/auth'
 import { absoluteInviteURL, formatDateTime, inviteeName, shortToken } from './inviteHelpers'
 
 /** 邀请列表分页兜底：单页 50 条，最多拉 10 页。 */
@@ -154,6 +157,7 @@ const props = defineProps<{
 }>()
 
 const { t, locale } = useI18n()
+const authStore = useAuthStore()
 
 const loading = ref(false)
 const error = ref('')
@@ -241,7 +245,9 @@ const inviteColumns = computed<TableColumn[]>(() => [
 
 // 残余 contributor（迁移前发出的邀请）按普通管理员归并显示，口径同 userTableLabels。
 const roleLabels = computed<Record<string, string>>(() => ({
-  owner: t('userManagement.roles.owner'),
+  owner: authStore.singleTenant
+    ? t('singleTenant.role.owner')
+    : t('userManagement.roles.owner'),
   admin: t('userManagement.roles.admin'),
   contributor: t('userManagement.roles.admin'),
   viewer: t('userManagement.roles.viewer'),

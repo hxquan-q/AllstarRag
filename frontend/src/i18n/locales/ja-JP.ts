@@ -9738,4 +9738,47 @@ export default {
     docs: '対象文書：{docs}',
     recoverAt: '上限は {time} 頃に回復する見込みです',
   },
+  // 单租户外壳文案（T09 补充）：能力开启时主界面用「系统」口径，
+  // 关闭或能力缺失时回退到原 key，旧部署文案不变。
+  singleTenant: {
+    role: {
+      owner: '所有者',
+    },
+    resourceOrigin: {
+      tenant: '本システム',
+      tenantTooltip: '本システムの他のメンバーが作成',
+    },
+    userManagement: {
+      subtitle: '本システムのメンバー、ロール、アカウント状態を管理します。',
+      noPermission: '本システムのユーザーを管理する権限がありません。',
+      addUserCreateDesc: '新しいアカウントを作成し、本システムに追加します。',
+      addUserInviteDesc: '登録済みアカウントに招待を送信し、承認後に本システムへ参加します。',
+      addUserCreated: 'アカウントを作成し、本システムに追加しました',
+      inviteLinksDesc: '共有リンクを生成します。新規ユーザーは登録後に本システムへ自動参加します。',
+      banBody: 'このアカウントはサインインできなくなります。',
+      transferAction: '所有権を移譲',
+      transferTitle: '所有権を移譲',
+      transferBody: '新しい所有者を選択します。現在の所有者は一般管理者になります。',
+      transferTarget: '新しい所有者',
+      transferTargetRequired: '新しい所有者を選択してください',
+      transferRequired: '先に「所有権を移譲」で移譲を完了してください',
+      transferOwnerOnly: '所有権の移譲が必要なのは所有者のみです',
+      ownerProtected: '所有者アカウントはシステム管理者のみ操作できます',
+    },
+    tenantMember: {
+      sectionDescription: 'メンバーを本システムに招待し、ロールを割り当てます。メンバーの追加・削除は Owner のみ可能です。',
+      listTitle: 'メンバー',
+      auditDescription: '本システムのメンバー変更とアクセス拒否イベントを新しい順に記録します。1 分以内の重複拒否は自動的に除外されます。',
+      leaveConfirmTitle: '現在のシステムから退出しますか？',
+      leaveConfirmBody: '退出後は、現在のシステム内のすべてのナレッジベースとエージェントにアクセスできなくなります。後で再度招待される可能性があります。',
+      leaveSuccess: '現在のシステムから退出しました',
+      removeConfirmBody: '{name} を現在のシステムから削除しますか？このユーザーはすぐにアクセス権を失います。',
+      createDescription: 'このメールアドレスはまだ登録されていません。情報を入力するとアカウントを作成し、現在のシステムに参加できます。',
+      createSuccess: 'アカウントを作成し、現在のシステムに追加しました。初期パスワードを本人に渡してください。',
+      notFound: 'このユーザーは現在のシステムのメンバーではありません',
+      permissionsDesc: '各ロールが現在のシステム内でできること。サーバー側で強制され、UI は表示のみです。',
+      manageTenantConfig: 'システム設定を変更',
+      readAll: 'システムのコンテンツを表示',
+    },
+  },
 }

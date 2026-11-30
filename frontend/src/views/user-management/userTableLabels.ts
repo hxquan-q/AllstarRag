@@ -8,8 +8,10 @@ import type { UserManagementStatus } from '@/api/user-management'
  */
 type T = (key: string) => string
 
-export function roleLabel(role: string, t: T): string {
+export function roleLabel(role: string, t: T, singleTenant = false): string {
   if (!role) return '—'
+  // 单租户下 owner 只叫「拥有者」。
+  if (role === 'owner' && singleTenant) return t('singleTenant.role.owner')
   const labels: Record<string, string> = {
     system_admin: t('userManagement.roles.systemAdmin'),
     owner: t('userManagement.roles.owner'),

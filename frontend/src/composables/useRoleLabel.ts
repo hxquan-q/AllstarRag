@@ -19,8 +19,13 @@ import { useAuthStore } from '@/stores/auth'
  */
 export function useRoleLabel() {
   const { t } = useI18n()
+  const authStore = useAuthStore()
   const formatRole = (role: string | null | undefined): string => {
     if (!role) return ''
+    // 单租户下 owner 只叫「拥有者」，不再带「空间」前缀。
+    if (role === 'owner' && authStore.singleTenant) {
+      return t('singleTenant.role.owner')
+    }
     const key = `tenantMember.role.${role}`
     const label = t(key)
     return label === key ? role : label

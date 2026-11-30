@@ -114,6 +114,7 @@ import UserMembershipsCell from './UserMembershipsCell.vue'
 import UserStatusCell from './UserStatusCell.vue'
 import UserActionsCell from './UserActionsCell.vue'
 import { formatDateTime, roleLabel, statusLabel, statusTheme } from './userTableLabels'
+import { useAuthStore } from '@/stores/auth'
 
 const PAGE_SIZE_OPTIONS = [10, 20, 50, 100]
 
@@ -165,7 +166,8 @@ const emit = defineEmits<{
 }>()
 
 const { t, locale } = useI18n()
-const roleLabelOf = (role: string) => roleLabel(role, t)
+const authStore = useAuthStore()
+const roleLabelOf = (role: string) => roleLabel(role, t, authStore.singleTenant === true)
 const statusLabelOf = (status: UserRow['status']) => statusLabel(status, t)
 const formatCreatedAt = (value: string) => formatDateTime(value, locale.value)
 

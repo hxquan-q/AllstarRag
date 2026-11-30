@@ -559,8 +559,8 @@
         <DataSourceSettings :kb-id="activeKbId" @count="dsCount = $event" />
       </div>
 
-      <!-- 共享设置（仅编辑模式） -->
-      <div v-if="editorMode === 'edit' && activeKbId && currentSection === 'share'" class="section">
+      <!-- 共享设置（仅编辑模式；单租户无共享空间可分享） -->
+      <div v-if="editorMode === 'edit' && activeKbId && currentSection === 'share' && !authStore.singleTenant" class="section">
         <KBShareSettings :kb-id="activeKbId" :can-share="canShareKB" />
       </div>
 
@@ -721,6 +721,11 @@ const currentSection = ref<string>('basic')
 
 const onKbEditorFocusSection = (event: Event) => {
   const section = (event as CustomEvent<{ section?: string }>).detail?.section
+  // 单租户下分享分区已隐藏，旧深链停回基础设置。
+  if (section === 'share' && authStore.singleTenant) {
+    currentSection.value = 'basic'
+    return
+  }
   if (section) {
     currentSection.value = section
   }
@@ -839,7 +844,8 @@ const navItems = computed(() => {
       items.push({ key: 'datasource', icon: 'cloud-download', label: t('knowledgeEditor.sidebar.datasource'), badge: dsCount.value || undefined })
     }
   }
-  if (editorMode.value === 'edit' && activeKbId.value && !authStore.isLiteMode) {
+  // 单租户下没有共享空间可分享，隐藏分享入口。
+  if (editorMode.value === 'edit' && activeKbId.value && !authStore.isLiteMode && !authStore.singleTenant) {
     items.push({ key: 'share', icon: 'share', label: t('knowledgeEditor.sidebar.share') })
   }
   if (canViewActivity.value) {

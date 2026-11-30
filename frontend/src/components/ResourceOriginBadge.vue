@@ -80,7 +80,8 @@ const displayText = computed(() => {
     case 'tenant':
       // Prefer the tenant name when known so the badge says where the
       // resource lives, not a vague "tenant" label. Falls back to i18n.
-      return authStore.currentTenantName || t('resourceOrigin.tenant')
+      return authStore.currentTenantName
+        || (authStore.singleTenant ? t('singleTenant.resourceOrigin.tenant') : t('resourceOrigin.tenant'))
     case 'creator':
       // Section header already provides the「本空间」context, so we just
       // show who created it. 只有后端明确标记 creator_deleted 时才显示
@@ -88,7 +89,7 @@ const displayText = computed(() => {
       if (props.creatorName) return props.creatorName
       return props.creatorDeleted
         ? t('resourceOrigin.deletedUser')
-        : t('resourceOrigin.tenant')
+        : (authStore.singleTenant ? t('singleTenant.resourceOrigin.tenant') : t('resourceOrigin.tenant'))
     case 'space':
       return props.spaceName || t('resourceOrigin.space')
     case 'shared':
@@ -106,7 +107,9 @@ const tooltipText = computed(() => {
       if (props.creatorName) {
         return t('resourceOrigin.tenantTooltipWithCreator', { creator: props.creatorName })
       }
-      return t('resourceOrigin.tenantTooltip')
+      return authStore.singleTenant
+        ? t('singleTenant.resourceOrigin.tenantTooltip')
+        : t('resourceOrigin.tenantTooltip')
     case 'creator':
       // 卡片标签只露名字；tooltip 把完整含义补回来。
       if (props.creatorName) {
@@ -114,7 +117,9 @@ const tooltipText = computed(() => {
       }
       return props.creatorDeleted
         ? t('resourceOrigin.deletedUserTooltip')
-        : t('resourceOrigin.tenantTooltip')
+        : (authStore.singleTenant
+          ? t('singleTenant.resourceOrigin.tenantTooltip')
+          : t('resourceOrigin.tenantTooltip'))
     case 'space':
       if (props.sourceTenantName) {
         return t('resourceOrigin.spaceTooltipWithTenant', {

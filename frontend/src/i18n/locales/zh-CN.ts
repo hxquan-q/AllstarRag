@@ -9737,4 +9737,47 @@ export default {
     docs: '涉及文档：{docs}',
     recoverAt: '额度预计 {time} 恢复',
   },
+  // 单租户外壳文案（T09 补充）：能力开启时主界面用「系统」口径，
+  // 关闭或能力缺失时回退到原 key，旧部署文案不变。
+  singleTenant: {
+    role: {
+      owner: '拥有者',
+    },
+    resourceOrigin: {
+      tenant: '本系统',
+      tenantTooltip: '本系统其他成员创建',
+    },
+    userManagement: {
+      subtitle: '管理本系统的成员、角色与账号状态。',
+      noPermission: '你没有权限管理本系统的用户。',
+      addUserCreateDesc: '创建一个新账号并加入本系统。',
+      addUserInviteDesc: '向已注册账号发送邀请，接受后加入本系统。',
+      addUserCreated: '账号已创建并加入本系统',
+      inviteLinksDesc: '生成共享链接，新用户注册后自动加入本系统。',
+      banBody: '该账号将无法登录。',
+      transferAction: '交接所有权',
+      transferTitle: '交接所有权',
+      transferBody: '选择新的拥有者。当前拥有者将变为普通管理员。',
+      transferTarget: '新的拥有者',
+      transferTargetRequired: '请选择新的拥有者',
+      transferRequired: '请先通过「交接所有权」完成交接',
+      transferOwnerOnly: '只有拥有者需要交接所有权',
+      ownerProtected: '拥有者账号只能由系统管理员处理',
+    },
+    tenantMember: {
+      sectionDescription: '邀请成员加入本系统并分配角色。只有 Owner 可以新增或移除成员。',
+      listTitle: '成员',
+      auditDescription: '记录本系统的成员变更与访问拒绝事件，按时间倒序展示。一分钟内的重复拒绝会自动去重。',
+      leaveConfirmTitle: '确认退出当前系统？',
+      leaveConfirmBody: '退出后您将无法访问当前系统内的所有知识库和智能体。后续可被再次邀请加入。',
+      leaveSuccess: '已退出当前系统',
+      removeConfirmBody: '确定要将 {name} 从当前系统中移除吗？该用户会立即失去访问权限。',
+      createDescription: '该邮箱尚未注册。填写信息即可创建账号并加入当前系统。',
+      createSuccess: '账号已创建并加入当前系统，请将初始密码转交对方。',
+      notFound: '该用户不是当前系统的成员',
+      permissionsDesc: '每个角色在当前系统内能做的事情。服务端强制执行，UI 控件仅作展示。',
+      manageTenantConfig: '修改系统配置',
+      readAll: '查看系统内容',
+    },
+  },
 }
