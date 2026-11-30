@@ -494,7 +494,7 @@ func (s *YunzhijiaSyncService) finishRun(
 ) error {
 	now := time.Now()
 	run.FinishedAt = &now
-	if err := s.runRepo.Finish(ctx, run); err != nil {
+	if err := s.runRepo.Finish(context.WithoutCancel(ctx), run); err != nil {
 		return fmt.Errorf("yunzhijia: 更新同步运行记录失败: %w", err)
 	}
 	return nil
@@ -508,7 +508,7 @@ func (s *YunzhijiaSyncService) failRun(
 	run.Status = types.YunzhijiaSyncStatusFailed
 	run.FinishedAt = &now
 	run.ErrorSummary = cause.Error()
-	if err := s.runRepo.Finish(ctx, run); err != nil {
+	if err := s.runRepo.Finish(context.WithoutCancel(ctx), run); err != nil {
 		return run, errors.Join(cause, fmt.Errorf("yunzhijia: 更新失败运行记录失败: %w", err))
 	}
 	return run, cause
