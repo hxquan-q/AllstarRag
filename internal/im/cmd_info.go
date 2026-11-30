@@ -73,7 +73,7 @@ func (c *InfoCommand) Execute(ctx context.Context, cmdCtx *CommandContext, _ []s
 		}
 	} else if len(cfg.KnowledgeBases) > 0 {
 		// fail-closed：取不到有效集合时不回显任何库名（含配置 ID）。
-		writeSelectedKBNames(&sb, c.kbService, ctx, cfg.KnowledgeBases)
+		writeSelectedKBNames(ctx, &sb, c.kbService, cfg.KnowledgeBases)
 	} else {
 		sb.WriteString("  未配置\n")
 	}
@@ -123,8 +123,8 @@ func (c *InfoCommand) Execute(ctx context.Context, cmdCtx *CommandContext, _ []s
 // 集合内的条目（ListKnowledgeBases 已按 ACL 过滤）。取不到集合时什么都
 // 不写，fail-closed。
 func writeSelectedKBNames(
-	sb *strings.Builder, kbService interfaces.KnowledgeBaseService,
-	ctx context.Context, ids []string,
+	ctx context.Context, sb *strings.Builder, kbService interfaces.KnowledgeBaseService,
+	ids []string,
 ) {
 	kbs, err := kbService.ListKnowledgeBases(ctx)
 	if err != nil {
