@@ -37,7 +37,10 @@ func (s *tenantMemberService) JoinDefaultSpace(
 	}
 	defer release()
 
-	existing, err := s.repo.Get(ctx, userID, tenantID)
+	// 含软删行：被管理员移除的账号不能因登录重新获得默认空间访问权
+	// （A4）。已有任意状态（active/suspended/invited/deleted）的行一律
+	// 原样返回，由登录侧决定是否签发默认空间身份。
+	existing, err := s.getMembershipIncludingDeleted(ctx, userID, tenantID)
 	if err != nil {
 		return nil, err
 	}

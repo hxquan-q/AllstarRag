@@ -55,6 +55,11 @@ func (s *userService) singleTenantDefault() (uint64, types.TenantRole, error) {
 
 // singleTenantSession 把登录落到默认空间：补成员关系 → 用默认空间签发
 // token → 返回默认空间与过滤后的成员列表。
+//
+// 已有默认空间成员行但不是 active（suspended/invited）或已被软删时，
+// 不签发默认空间身份：返回空 tenant + tenant_id=0 的受限会话，成员列表
+// 为空。这样被移除/未接受邀请的账号既不会拿到可用的 10024 JWT，也不会
+// 把邀请行激活。
 func (s *userService) singleTenantSession(
 	ctx context.Context,
 	user *types.User,
@@ -63,8 +68,19 @@ func (s *userService) singleTenantSession(
 	if err != nil {
 		return nil, nil, "", "", err
 	}
-	if err := s.ensureDefaultSpaceMembership(ctx, user, tenantID, role); err != nil {
+	member, err := s.ensureDefaultSpaceMembership(ctx, user, tenantID, role)
+	if err != nil {
 		return nil, nil, "", "", err
+	}
+	if member != nil && (member.DeletedAt.Valid || member.Status != types.TenantMemberStatusActive) {
+		logger.Warnf(ctx,
+			"single-tenant login: user %s has %s membership in workspace %d; issuing restricted session",
+			user.ID, member.Status, tenantID)
+		accessToken, refreshToken, tokErr := s.generateTokensForTenant(ctx, user, 0)
+		if tokErr != nil {
+			return nil, nil, "", "", tokErr
+		}
+		return nil, []types.Membership{}, accessToken, refreshToken, nil
 	}
 	accessToken, refreshToken, err := s.generateTokensForTenant(ctx, user, tenantID)
 	if err != nil {
@@ -77,40 +93,90 @@ func (s *userService) singleTenantSession(
 	return tenant, s.buildMembershipsForUser(ctx, user, tenant), accessToken, refreshToken, nil
 }
 
+// singleTenantSessionIssuer 是可选的单租户外壳会话能力，供云之家等
+// 非密码登录入口复用同一套默认空间落点逻辑。未实现或外壳关闭时返回
+// enabled=false，调用方保持原路径。
+type singleTenantSessionIssuer interface {
+	SingleTenantSession(
+		ctx context.Context,
+		user *types.User,
+	) (
+		tenant *types.Tenant,
+		memberships []types.Membership,
+		accessToken string,
+		refreshToken string,
+		enabled bool,
+		err error,
+	)
+}
+
+// SingleTenantSession 对外暴露外壳会话。开关关闭时 enabled=false 且
+// 其余返回值为零值，调用方按上游多空间语义继续。
+func (s *userService) SingleTenantSession(
+	ctx context.Context,
+	user *types.User,
+) (*types.Tenant, []types.Membership, string, string, bool, error) {
+	if !s.singleTenantEnabled() {
+		return nil, nil, "", "", false, nil
+	}
+	tenant, memberships, accessToken, refreshToken, err := s.singleTenantSession(ctx, user)
+	if err != nil {
+		return nil, nil, "", "", true, err
+	}
+	return tenant, memberships, accessToken, refreshToken, true, nil
+}
+
 // ensureDefaultSpaceMembership 在登录时保证默认空间成员关系。
 //
-// 已有成员行（active/suspended）一律不复活：被移除的账号不能因登录而
-// 重新获得默认空间访问权。只有完全没有该行时才补一条 viewer 成员关系。
+// 已有成员行（active/suspended/invited/deleted）一律原样返回、不复活，
+// 由调用方决定是否签发默认空间身份。只有完全没有该行时才补一条 viewer
+// 成员关系。
 func (s *userService) ensureDefaultSpaceMembership(
 	ctx context.Context,
 	user *types.User,
 	tenantID uint64,
 	role types.TenantRole,
-) error {
+) (*types.TenantMember, error) {
 	if user == nil {
-		return errors.New("user is required")
+		return nil, errors.New("user is required")
 	}
 	if s.memberService == nil {
-		return errors.New("membership service unavailable")
+		return nil, errors.New("membership service unavailable")
 	}
-	member, err := s.memberService.GetMembership(ctx, user.ID, tenantID)
+	member, err := s.defaultSpaceMembership(ctx, user.ID, tenantID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if member != nil {
-		if member.Status != types.TenantMemberStatusActive {
-			logger.Warnf(ctx,
-				"single-tenant login: user %s has %s membership in workspace %d; not auto-joining",
-				user.ID, member.Status, tenantID)
-		}
-		return nil
+		return member, nil
 	}
 	joiner, ok := s.memberService.(defaultSpaceJoiner)
 	if !ok {
-		return errors.New("membership service cannot join the default workspace")
+		return nil, errors.New("membership service cannot join the default workspace")
 	}
-	_, err = joiner.JoinDefaultSpace(ctx, user.ID, tenantID, role)
-	return err
+	return joiner.JoinDefaultSpace(ctx, user.ID, tenantID, role)
+}
+
+// defaultSpaceMembershipReader 是会员服务「含软删行」读取的可选窄接口。
+type defaultSpaceMembershipReader interface {
+	getMembershipIncludingDeleted(
+		ctx context.Context,
+		userID string,
+		tenantID uint64,
+	) (*types.TenantMember, error)
+}
+
+// defaultSpaceMembership 优先走含软删行的读取，测试替身没有该能力时
+// 回落到普通 GetMembership（保持既有行为）。
+func (s *userService) defaultSpaceMembership(
+	ctx context.Context,
+	userID string,
+	tenantID uint64,
+) (*types.TenantMember, error) {
+	if reader, ok := s.memberService.(defaultSpaceMembershipReader); ok {
+		return reader.getMembershipIncludingDeleted(ctx, userID, tenantID)
+	}
+	return s.memberService.GetMembership(ctx, userID, tenantID)
 }
 
 // joinDefaultSpaceForRegistration 在注册时加入默认空间。注册路径已持有

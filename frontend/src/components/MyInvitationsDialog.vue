@@ -139,7 +139,12 @@ async function reload() {
   try {
     const resp = await listMyInvitations()
     if (resp.success && resp.data) {
-      invitations.value = resp.data.invitations
+      // 单租户只保留当前空间（默认空间）的邀请；自动化/审批等通知不受
+      // 影响（A5）。10024 邀请保持可见可接受（A11 引导入口）。
+      const rows = resp.data.invitations
+      invitations.value = authStore.singleTenant
+        ? rows.filter((i) => i.tenant_id === authStore.effectiveTenantId)
+        : rows
       authStore.setPendingInvitationCount(
         invitations.value.filter((i) => i.status === 'pending').length,
       )

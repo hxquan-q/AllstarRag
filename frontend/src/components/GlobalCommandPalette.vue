@@ -284,7 +284,7 @@ const allCommands = computed(() => {
       return deploymentCapabilities.isSupported('agents')
     }
     if (command.id === 'open-organizations') {
-      return authStore.hasRole('admin') && deploymentCapabilities.isSupported('organizations')
+      return !authStore.singleTenant && authStore.hasRole('admin') && deploymentCapabilities.isSupported('organizations')
     }
     return true
   })

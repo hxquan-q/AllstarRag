@@ -918,6 +918,16 @@ func resolveTenantRole(
 		return types.TenantRoleAdmin, true
 	}
 
+	// 1.5 成员行存在但非 active（suspended/invited）：这不是「没有成员行」，
+	// 既不能走孤儿空间自愈升 Owner，也不能在 RBAC=false 时 fail-open 成
+	// Admin（A9）。直接 fail-closed，由调用方返回 403。
+	if member != nil && member.Status != types.TenantMemberStatusActive {
+		logger.Warnf(ctx,
+			"[auth] resolveTenantRole non-active membership: user=%s tenant=%d status=%s role=%s",
+			user.ID, targetTenantID, member.Status, member.Role)
+		return "", false
+	}
+
 	// 3. 孤儿空间自愈：仅当用户登录的是自己的 home tenant、且该空间是
 	//    「严格孤儿」时允许自动晋升为 Owner——空间没有任何 active 成员
 	//    （当然也没有 active owner）。跨空间 switch / JWT 指向他人空间的

@@ -30,6 +30,7 @@ import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import { useAssistantStore } from '@/stores/assistant'
+import { useAuthStore } from '@/stores/auth'
 import {
   pageLinkDraft,
   pageLinkEndpoint,
@@ -43,8 +44,9 @@ const props = defineProps<{ link: AssistantPageLink }>()
 const { t } = useI18n()
 const router = useRouter()
 const assistant = useAssistantStore()
+const authStore = useAuthStore()
 
-const location = computed(() => pageLinkLocation(props.link))
+const location = computed(() => pageLinkLocation(props.link, { singleTenant: authStore.singleTenant }))
 const draft = computed(() => pageLinkDraft(props.link))
 const endpoint = computed(() => pageLinkEndpoint(props.link))
 const openedFrom = ref('')

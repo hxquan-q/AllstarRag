@@ -261,6 +261,7 @@ import { useI18n } from 'vue-i18n';
 import { getKnowledgeBaseById } from '@/api/knowledge-base';
 import { getKnowledgeDetails } from '@/api/knowledge-base';
 import { useSettingsStore } from '@/stores/settings';
+import { useAuthStore } from '@/stores/auth';
 import { SKILL_ICON, type MentionItem, type MentionItemType } from '@/types/mention';
 
 type DetailState = { loading: boolean; error?: string; data?: any };
@@ -575,6 +576,8 @@ function handleKbClick(kbId: string | undefined) {
 
 function handleOrgClick(orgName: string | undefined) {
   if (!orgName) return;
+  // 单租户下组织入口已隐藏；历史共享数据里的组织提及不得跳死链（AC-2）。
+  if (useAuthStore().singleTenant) return;
   // 目前组织详情页可能不存在，统一跳转到组织列表页
   router.push('/platform/organizations');
 }

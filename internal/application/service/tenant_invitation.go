@@ -296,6 +296,26 @@ func (s *tenantInvitationService) acceptUnderUserLock(
 	}
 	inv = fresh
 
+	// 目标空间已有 active/invited 行时，接受邀请按邀请角色生效，不能
+	// 因一号一空间守卫或 ErrMembershipAlreadyExists 把角色丢掉（A6/A11）。
+	if handled, err := s.hasAcceptableMembership(ctx, inv); err != nil {
+		return nil, err
+	} else if handled {
+		if err := s.repo.MarkStatusIfPending(
+			ctx, inv.ID, types.TenantInvitationStatusAccepted, s.now(),
+		); err != nil {
+			return nil, ErrInvitationNotPending
+		}
+		member, applyErr := s.applyToExistingMembership(ctx, inv)
+		if applyErr != nil {
+			logger.Errorf(ctx,
+				"invitation %d accepted but existing membership update failed: %v", inv.ID, applyErr)
+			return nil, applyErr
+		}
+		s.emitInvitationAccepted(ctx, inv)
+		return member, nil
+	}
+
 	if err := writer.assertSingleSpaceMembership(ctx, inv.InviteeUserID, inv.TenantID); err != nil {
 		return nil, err
 	}
@@ -336,6 +356,25 @@ func (s *tenantInvitationService) acceptWithoutUserLock(
 	ctx context.Context,
 	inv *types.TenantInvitation,
 ) (*types.TenantMember, error) {
+	// 与加锁路径同口径：已有 active/invited 行时按邀请角色生效。
+	if handled, err := s.hasAcceptableMembership(ctx, inv); err != nil {
+		return nil, err
+	} else if handled {
+		if err := s.repo.MarkStatusIfPending(
+			ctx, inv.ID, types.TenantInvitationStatusAccepted, s.now(),
+		); err != nil {
+			return nil, ErrInvitationNotPending
+		}
+		member, applyErr := s.applyToExistingMembership(ctx, inv)
+		if applyErr != nil {
+			logger.Errorf(ctx,
+				"invitation %d accepted but existing membership update failed: %v", inv.ID, applyErr)
+			return nil, applyErr
+		}
+		s.emitInvitationAccepted(ctx, inv)
+		return member, nil
+	}
+
 	if err := s.repo.MarkStatusIfPending(
 		ctx, inv.ID, types.TenantInvitationStatusAccepted, s.now(),
 	); err != nil {

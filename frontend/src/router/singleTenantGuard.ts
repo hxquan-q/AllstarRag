@@ -13,14 +13,30 @@ import { defaultLandingPath } from '@/config/customerAccess'
 const HIDDEN_PATHS = new Set(['/platform/organizations', '/join'])
 const HIDDEN_SETTINGS_SECTIONS = new Set(['tenant', 'members'])
 
+/**
+ * 规范化 path：Vue Router 默认 strict:false、sensitive:false，尾斜杠、
+ * 重复斜杠和大小写变体会命中同一路由。守卫必须按同一口径比较，否则
+ * 深链变体会放行成死链（A8）。
+ */
+function normalizePath(path: string | undefined): string {
+  if (!path) return ''
+  const lowered = path.trim().toLowerCase().replace(/\/{2,}/g, '/')
+  const trimmed = lowered.length > 1 ? lowered.replace(/\/+$/, '') : lowered
+  return trimmed.startsWith('/') ? trimmed : `/${trimmed}`
+}
+
+function normalizeSection(value: unknown): string {
+  return typeof value === 'string' ? value.trim().toLowerCase() : ''
+}
+
 export function installSingleTenantRouteGuard(router: Router): void {
   router.beforeEach(async (to, _from, next) => {
-    const section = typeof to.query.section === 'string' ? to.query.section : ''
+    const section = normalizeSection(to.query.section)
     const hiddenCandidate =
-      HIDDEN_PATHS.has(to.path) ||
+      HIDDEN_PATHS.has(normalizePath(to.path)) ||
       (to.name === 'settings' && HIDDEN_SETTINGS_SECTIONS.has(section)) ||
       // /platform/tenant 是 redirect 到 settings 的兼容路径，看重定向来源。
-      to.redirectedFrom?.path === '/platform/tenant'
+      normalizePath(to.redirectedFrom?.path) === '/platform/tenant'
     if (!hiddenCandidate) {
       next()
       return

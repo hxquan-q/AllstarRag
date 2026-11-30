@@ -295,7 +295,9 @@ func (s *userService) Register(ctx context.Context, req *types.RegisterRequest) 
 		writer, _ := s.memberService.(singleSpaceMemberWriter)
 		if joinErr := s.joinDefaultSpaceForRegistration(ctx, user, writer, lockMemberWrites); joinErr != nil {
 			logger.Errorf(ctx, "Failed to join default workspace for user %s: %v", user.ID, joinErr)
-			_ = s.userRepo.DeleteUser(ctx, user.ID)
+			// 物理删除：软删行仍占用 email/username 全表唯一索引，同邮箱
+			// 重试会永久冲突（A7）。
+			_ = s.RemoveNewlyCreatedUser(ctx, user.ID)
 			return nil, errors.New("failed to join the default workspace")
 		}
 	}
@@ -1214,8 +1216,11 @@ func (s *userService) AdminCreateUser(
 	if req == nil || strings.TrimSpace(req.Username) == "" || strings.TrimSpace(req.Email) == "" {
 		return nil, "", errors.New("username and email are required")
 	}
-	// 单租户外壳开启时，管理员建号同样直接加入默认空间（T08 / AC-5）。
-	if s.singleTenantEnabled() {
+	// 单租户外壳开启时，与 Register 同口径：只有「建个人空间」的默认
+	// 策略才改为加入默认空间；调用方显式传入的 tenantless（用户管理页
+	// 建号后由 AddMember 落真实坐标与角色）必须保留，否则会先写一条
+	// viewer 成员行，随后 AddMember 命中 409 并回滚删除（A1）。
+	if s.singleTenantEnabled() && provisioning == types.TenantProvisioningCreatePersonal {
 		provisioning = types.TenantProvisioningJoinDefault
 	}
 

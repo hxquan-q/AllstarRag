@@ -41,13 +41,22 @@ export interface PageLinkLocation {
   query: Record<string, string>
 }
 
+/** Caller-supplied context used to suppress links that don't exist in this deployment. */
+export interface PageLinkLocationOptions {
+  /** Single-tenant shell: organization pages are retired, so don't produce a dead link. */
+  singleTenant?: boolean
+}
+
 export function isAssistantPageLink(value: unknown): value is AssistantPageLink {
   const link = value as AssistantPageLink | null
   return !!link && link.display_type === 'open_page' && typeof link.page === 'string' && typeof link.label === 'string'
 }
 
 /** Where the link goes, using the deep links the pages already read. */
-export function pageLinkLocation(link: AssistantPageLink): PageLinkLocation | null {
+export function pageLinkLocation(
+  link: AssistantPageLink,
+  options: PageLinkLocationOptions = {},
+): PageLinkLocation | null {
   switch (link.page) {
     case 'knowledge_base':
       if (!link.knowledge_base_id) return null
@@ -95,6 +104,8 @@ export function pageLinkLocation(link: AssistantPageLink): PageLinkLocation | nu
     case 'knowledge_bases':
       return { path: '/platform/knowledge-bases', query: {} }
     case 'organizations':
+      // 单租户下组织页已停用，不产出会被路由守卫弹回首页的死链（AC-2）。
+      if (options.singleTenant === true) return null
       return { path: '/platform/organizations', query: {} }
     case 'automations':
       return {
