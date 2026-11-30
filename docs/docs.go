@@ -1290,7 +1290,7 @@ const docTemplate = `{
                         "Bearer": []
                     }
                 ],
-                "description": "返回当前工作区角色、是否系统管理员，以及由唯一能力矩阵投影出的能力列表。前端据此门控菜单与按钮；真正的权限由后端逐接口校验。",
+                "description": "返回当前工作区角色、是否系统管理员、单租户外壳开关，以及由唯一能力矩阵投影出的能力列表。前端据此门控菜单与按钮；真正的权限由后端逐接口校验。",
                 "consumes": [
                     "application/json"
                 ],
@@ -40277,6 +40277,9 @@ const docTemplate = `{
                 },
                 "role": {
                     "type": "string"
+                },
+                "single_tenant": {
+                    "type": "boolean"
                 }
             }
         },
