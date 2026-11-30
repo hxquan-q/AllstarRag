@@ -234,7 +234,7 @@ func (h *AuthHandler) RegisterByInvite(c *gin.Context) {
 	user.TenantID = targetTenantID
 	if err := h.userService.UpdateUser(ctx, user); err != nil {
 		logger.Errorf(ctx, "register-by-invite: failed to set home tenant for user %s: %v", user.ID, err)
-		_ = h.userService.DeleteUser(ctx, user.ID)
+		rollbackNewlyCreatedUser(ctx, h.userService, user.ID)
 		c.Error(apperrors.NewInternalServerError("failed to finalise invited account").WithDetails(err.Error()))
 		return
 	}
@@ -242,7 +242,7 @@ func (h *AuthHandler) RegisterByInvite(c *gin.Context) {
 	if forcedDefault {
 		// 改投默认空间：不写邀请租户的成员关系，避免把账号带进其他空间。
 		if h.memberService == nil {
-			_ = h.userService.DeleteUser(ctx, user.ID)
+			rollbackNewlyCreatedUser(ctx, h.userService, user.ID)
 			_ = c.Error(apperrors.NewInternalServerError("membership service unavailable"))
 			return
 		}
@@ -251,7 +251,7 @@ func (h *AuthHandler) RegisterByInvite(c *gin.Context) {
 		); joinErr != nil {
 			logger.Errorf(ctx, "register-by-invite: join default workspace failed for user %s: %v",
 				user.ID, joinErr)
-			_ = h.userService.DeleteUser(ctx, user.ID)
+			rollbackNewlyCreatedUser(ctx, h.userService, user.ID)
 			_ = c.Error(apperrors.NewInternalServerError("failed to finalise invited account").
 				WithDetails(joinErr.Error()))
 			return
@@ -265,7 +265,7 @@ func (h *AuthHandler) RegisterByInvite(c *gin.Context) {
 		user.TenantID = 0
 		if rollbackErr := h.userService.UpdateUser(ctx, user); rollbackErr != nil {
 			logger.Errorf(ctx, "register-by-invite: failed to restore tenantless user %s: %v", user.ID, rollbackErr)
-			_ = h.userService.DeleteUser(ctx, user.ID)
+			rollbackNewlyCreatedUser(ctx, h.userService, user.ID)
 		}
 		c.Error(&apperrors.AppError{
 			Code:     apperrors.ErrNotFound,
