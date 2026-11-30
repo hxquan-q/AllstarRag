@@ -1783,7 +1783,7 @@
         },
         "/auth/register": {
             "post": {
-                "description": "注册新用户账号",
+                "description": "注册新用户账号\n单租户外壳开启时注册直接加入默认空间（viewer），不创建个人空间；\nauth.registration_mode 原有限制不变。",
                 "consumes": [
                     "application/json"
                 ],
@@ -1835,7 +1835,7 @@
         },
         "/auth/register-by-invite": {
             "post": {
-                "description": "通过共享邀请链接 token 完成注册，仅 self_serve / invite_register 模式允许。\n注册者自填邮箱（与 token 不绑定）；注册成功后自动加入对应空间。",
+                "description": "通过共享邀请链接 token 完成注册，仅 self_serve / invite_register 模式允许。\n注册者自填邮箱（与 token 不绑定）；注册成功后自动加入对应空间。\n单租户外壳开启时邀请指向非默认空间会被强制加入默认空间并降为 viewer。",
                 "consumes": [
                     "application/json"
                 ],
@@ -1898,7 +1898,7 @@
                         "Bearer": []
                     }
                 ],
-                "description": "为当前用户在目标空间重新签发访问令牌；要求该用户在目标空间存在 active 成员关系（跨租户超级用户和系统管理员除外）。\n成功换签会把目标空间写入「最近活跃租户」偏好，下次登录与 refresh 都落在该空间（refresh JWT 不含 tenant_id）。\n该偏好是账号级的：一次换签会改变该用户所有设备的下次登录/refresh 落点。偏好写入失败则整次换签失败，不会发出新 token。",
+                "description": "为当前用户在目标空间重新签发访问令牌；要求该用户在目标空间存在 active 成员关系（跨租户超级用户和系统管理员除外）。\n成功换签会把目标空间写入「最近活跃租户」偏好，下次登录与 refresh 都落在该空间（refresh JWT 不含 tenant_id）。\n该偏好是账号级的：一次换签会改变该用户所有设备的下次登录/refresh 落点。偏好写入失败则整次换签失败，不会发出新 token。\n单租户外壳开启时只允许切换到默认空间，其他空间一律 403。",
                 "consumes": [
                     "application/json"
                 ],
@@ -22058,7 +22058,7 @@
         },
         "/system/admin/users/{user_id}/owner-space": {
             "post": {
-                "description": "系统管理员把已有账号设为 owner：已有独立空间则复用，否则新建空间并成为唯一 owner",
+                "description": "系统管理员把已有账号设为 owner：已有独立空间则复用，否则新建空间并成为唯一 owner\n单租户外壳开启时一律 403（不再产生新空间）。",
                 "produces": [
                     "application/json"
                 ],
@@ -22727,7 +22727,7 @@
                         "Bearer": []
                     }
                 ],
-                "description": "创建新的空间。仅平台级管理员可调用：系统管理员、跨空间超管，\n或持有 system_tenants_manage 的平台 API Key。其余角色\n（owner/admin/contributor/viewer）一律返回 403，与上游\ntenant.self_service_creation_enabled 开关无关。\n调用方会被自动设为该空间的 Owner。\n当 tenant.auto_create_api_key（或 WEKNORA_TENANT_AUTO_CREATE_API_KEY）\n开启时，会自动创建一个 full_access API Key，并在响应体的 data.api_key 字段返回其明文 token。",
+                "description": "创建新的空间。仅平台级管理员可调用：系统管理员、跨空间超管，\n或持有 system_tenants_manage 的平台 API Key。其余角色\n（owner/admin/contributor/viewer）一律返回 403，与上游\ntenant.self_service_creation_enabled 开关无关。\n单租户外壳开启时一律 403，系统管理员也不例外。\n调用方会被自动设为该空间的 Owner。\n当 tenant.auto_create_api_key（或 WEKNORA_TENANT_AUTO_CREATE_API_KEY）\n开启时，会自动创建一个 full_access API Key，并在响应体的 data.api_key 字段返回其明文 token。",
                 "consumes": [
                     "application/json"
                 ],
