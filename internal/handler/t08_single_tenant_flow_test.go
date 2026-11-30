@@ -256,7 +256,7 @@ func t08PostInvite(t *testing.T, h *AuthHandler) *httptest.ResponseRecorder {
 	r.Use(errorCapture())
 	r.POST("/auth/register-by-invite", h.RegisterByInvite)
 	body := `{"token":"t08-invite","email":"invite-t08@example.com","username":"invite-t08","password":"supersecret1"}`
-	return t08JSONRequest(t, r, http.MethodPost, "/auth/register-by-invite", body, nil)
+	return t08JSONRequest(t, r, http.MethodPost, "/auth/register-by-invite", body)
 }
 
 type t08InviteResponse struct {
@@ -433,11 +433,11 @@ func TestT08SwitchTenantRejectsNonDefault(t *testing.T) {
 			h.singleTenant = t08EnabledShell()
 			r := t08Router(func(r *gin.Engine) { r.POST("/auth/switch-tenant", h.SwitchTenant) })
 
-			w := t08JSONRequest(t, r, http.MethodPost, "/auth/switch-tenant", `{"tenant_id":42}`, nil)
+			w := t08JSONRequest(t, r, http.MethodPost, "/auth/switch-tenant", `{"tenant_id":42}`)
 			require.Equal(t, http.StatusForbidden, w.Code, w.Body.String())
 			require.Zero(t, us.switchCalls, "非默认空间不得调用切换服务")
 
-			w = t08JSONRequest(t, r, http.MethodPost, "/auth/switch-tenant", `{"tenant_id":10024}`, nil)
+			w = t08JSONRequest(t, r, http.MethodPost, "/auth/switch-tenant", `{"tenant_id":10024}`)
 			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 			require.Equal(t, 1, us.switchCalls, "切到默认空间必须幂等放行")
 		})
@@ -449,7 +449,7 @@ func TestT08SwitchTenantRejectsNonDefault(t *testing.T) {
 		h := &AuthHandler{userService: us}
 		h.singleTenant = t08DisabledShell()
 		r := t08Router(func(r *gin.Engine) { r.POST("/auth/switch-tenant", h.SwitchTenant) })
-		w := t08JSONRequest(t, r, http.MethodPost, "/auth/switch-tenant", `{"tenant_id":42}`, nil)
+		w := t08JSONRequest(t, r, http.MethodPost, "/auth/switch-tenant", `{"tenant_id":42}`)
 		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 		require.Equal(t, 1, us.switchCalls)
 	})
@@ -628,7 +628,7 @@ func TestT08TenantListsHidePlatformSpace(t *testing.T) {
 				r.GET("/tenants/search", h.SearchTenants)
 			})
 
-			w := t08JSONRequest(t, r, http.MethodGet, "/tenants/all", "", nil)
+			w := t08JSONRequest(t, r, http.MethodGet, "/tenants/all", "")
 			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 			var all t08TenantListPayload
 			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &all))
@@ -642,7 +642,7 @@ func TestT08TenantListsHidePlatformSpace(t *testing.T) {
 			}
 			require.Equal(t, wantAll, allIDs)
 
-			w = t08JSONRequest(t, r, http.MethodGet, "/tenants/search?keyword=x", "", nil)
+			w = t08JSONRequest(t, r, http.MethodGet, "/tenants/search?keyword=x", "")
 			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 			var search t08TenantListPayload
 			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &search))
@@ -659,7 +659,7 @@ func TestT08TenantListsHidePlatformSpace(t *testing.T) {
 			}
 
 			if enabled {
-				w = t08JSONRequest(t, r, http.MethodGet, "/tenants/search?tenant_id=10000", "", nil)
+				w = t08JSONRequest(t, r, http.MethodGet, "/tenants/search?tenant_id=10000", "")
 				require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 				var exact t08TenantListPayload
 				require.NoError(t, json.Unmarshal(w.Body.Bytes(), &exact))
