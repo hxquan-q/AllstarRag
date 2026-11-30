@@ -119,8 +119,7 @@ func (s *YunzhijiaLoginService) Login(
 	// 单租户外壳：云之家入口与密码/OIDC 登录同口径，固定默认空间的
 	// active_tenant / memberships / JWT；employee.TenantID 只在关闭时使用（A3）。
 	if issuer, ok := s.userService.(singleTenantSessionIssuer); ok {
-		tenant, memberships, accessToken, refreshToken, enabled, sessionErr :=
-			issuer.SingleTenantSession(ctx, user)
+		tenant, memberships, accessToken, refreshToken, enabled, sessionErr := issuer.SingleTenantSession(ctx, user)
 		if sessionErr != nil {
 			return nil, sessionErr
 		}
