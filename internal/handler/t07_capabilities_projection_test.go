@@ -73,7 +73,9 @@ func TestT07CapabilitiesSingleTenantProjection(t *testing.T) {
 				user: &types.User{ID: "caller"},
 			}}
 			if tc.attach {
-				h.singleTenant = t07ShellSwitch{enabled: tc.enabled, defaultID: 10024, platformID: 10000, role: "viewer"}
+				h.singleTenant = t07ShellSwitch{
+					enabled: tc.enabled, defaultID: 10024, platformID: 10000, role: "viewer",
+				}
 			}
 			r := newCapabilitiesRouter(h, types.TenantRoleOwner, false)
 
