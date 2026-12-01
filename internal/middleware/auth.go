@@ -947,6 +947,15 @@ func resolveTenantRole(
 			user.ID, targetTenantID)
 		return types.TenantRoleAdmin, true
 	}
+	// 2.5 单租户默认空间成员校验（A20）：被移出默认空间但 home 仍指向它的
+	// 用户（无可见 active 成员行）不得借 RBAC=false 的 fail-open 拿到 Admin。
+	// 系统管理员已在上方直通；跨租户超管（属性 + 开关）继续走下一分支。
+	if singleTenantDefaultSpaceMemberRequired(cfg, user, targetTenantID) {
+		logger.Warnf(ctx,
+			"[auth] resolveTenantRole default workspace requires visible active membership: user=%s tenant=%d",
+			user.ID, targetTenantID)
+		return "", false
+	}
 	if crossTenantSwitch && user.CanAccessAllTenants {
 		logger.Infof(ctx,
 			"[auth] resolveTenantRole step2 (cross-tenant superuser) -> Admin: user=%s tenant=%d",
