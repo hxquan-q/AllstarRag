@@ -173,6 +173,7 @@ function onboardingSurfaces(singleTenant: boolean, canCreateTenant = true, acces
       singleTenant,
       canCreateTenant,
       accessRevoked,
+      effectiveTenantId: null,
     },
     resolveOnboardingSurfaces: (canCreate: boolean, revoked: boolean) => ({
       showCreate: canCreate,
@@ -182,18 +183,21 @@ function onboardingSurfaces(singleTenant: boolean, canCreateTenant = true, acces
   })
 }
 
-test('E11 引导页：单租户关闭创建/邀请入口；false 恢复原分支', () => {
+test('E11 引导页：单租户关闭创建入口但保留邀请入口（A11 引导接受）；false 恢复原分支', () => {
+  // A11（P2 CP3 R2）：invited 受限会话被送到引导页，必须能从这里打开收件箱
+  // 接受邀请；因此 singleTenant 只锁死「创建」，不再隐藏「查看邀请」。
   const hidden = onboardingSurfaces(true, true, false)
   assert.equal(hidden.showCreate, false)
-  assert.equal(hidden.showInvitations, false)
+  assert.equal(hidden.showInvitations, true, '单租户引导页必须保留邀请入口（A11）')
   assert.equal(hidden.showAccessRevoked, false)
   const shown = onboardingSurfaces(false, true, false)
   assert.equal(shown.showCreate, true)
   assert.equal(shown.showInvitations, true)
   assert.equal(shown.showAccessRevoked, false)
-  // 模板层：创建/邀请弹窗挂载条件都带 !authStore.singleTenant。
+  // 模板层：创建入口仍带 !singleTenant；收件箱不得再被 !singleTenant 藏死。
   assert.match(ONBOARDING_SOURCE, /<CreateTenantDialog v-if="!surfaces\.showAccessRevoked && !authStore\.singleTenant"/)
-  assert.match(ONBOARDING_SOURCE, /<MyInvitationsDialog v-if="!authStore\.singleTenant"/)
+  assert.doesNotMatch(ONBOARDING_SOURCE, /<MyInvitationsDialog v-if="!authStore\.singleTenant"/,
+    'MyInvitationsDialog 不能继续以 !singleTenant 作为挂载条件（A11 引导接受入口）')
 })
 
 // ---------------- E12 列表同空间分组标题 ----------------
