@@ -82,11 +82,6 @@ import {
 } from '@/api/tenant/invitations'
 import type { TenantRole } from '@/api/tenant/members'
 
-// 单租户主空间默认 ID，与后端 single_tenant.default_tenant_id 的默认值一致。
-// 仅作为受限会话（没有有效租户）时收件箱本地收窄的最后回落；正常路径下
-// 后端 /me/invitations 已按默认空间返回。
-const SINGLE_TENANT_DEFAULT_TENANT_ID = 10024
-
 // v-model:visible — the parent (UserMenu) owns the open/close state
 // so the bell icon stays the single source of truth. Reload is run
 // on every open transition so the list reflects accept/decline
@@ -144,21 +139,14 @@ async function reload() {
   try {
     const resp = await listMyInvitations()
     if (resp.success && resp.data) {
-      // 单租户只保留默认空间的邀请；后端已按默认空间收窄，这里是受限
-      // 会话（effectiveTenantId=null）的兜底，保证 10024 邀请可见可接受
-      // （A11 引导入口），跨空间邀请不出现（A5）。
+      // 单租户下后端 /me/invitations 已按默认空间收窄，前端直接使用 API
+      // 行，不再按本地 home tenant 过滤——遗留用户 home 是旧空间时也不会
+      // 漏掉默认空间邀请（A11 引导入口）。关闭外壳时后端返回全量，前端
+      // 同样直用，行为与原来一致。
       const rows = resp.data.invitations
-      const homeTenantId = Number(authStore.user?.tenant_id) || null
-      const scopedTenantId = authStore.singleTenant
-        ? (authStore.effectiveTenantId
-          ?? homeTenantId
-          ?? SINGLE_TENANT_DEFAULT_TENANT_ID)
-        : null
-      invitations.value = scopedTenantId === null
-        ? rows
-        : rows.filter((i) => i.tenant_id === scopedTenantId)
+      invitations.value = rows
       authStore.setPendingInvitationCount(
-        invitations.value.filter((i) => i.status === 'pending').length,
+        rows.filter((i) => i.status === 'pending').length,
       )
     } else {
       error.value = resp.message || t('tenantInvitation.errors.generic')
