@@ -228,10 +228,8 @@ func (s *tenantMemberService) addMemberLockedWithGuard(
 		// 恢复同样受一号一空间约束：用户若已 active/invited 在别的空间，
 		// 不能借恢复挂起行变成两个空间。
 		if existing.Status == types.TenantMemberStatusSuspended {
-			if enforceSingleSpace {
-				if err := s.assertSingleSpaceMembership(ctx, userID, tenantID); err != nil {
-					return nil, err
-				}
+			if err := s.enforceSingleSpaceIfNeeded(ctx, userID, tenantID, enforceSingleSpace); err != nil {
+				return nil, err
 			}
 			return s.reactivateSuspendedLocked(ctx, userID, tenantID, role, invitedBy)
 		}
@@ -239,10 +237,8 @@ func (s *tenantMemberService) addMemberLockedWithGuard(
 	}
 	// 同租户已有成员关系不触发跨空间拒绝（幂等/重复错误交给上面）；这里
 	// 只拦「已属于其他空间」。
-	if enforceSingleSpace {
-		if err := s.assertSingleSpaceMembership(ctx, userID, tenantID); err != nil {
-			return nil, err
-		}
+	if err := s.enforceSingleSpaceIfNeeded(ctx, userID, tenantID, enforceSingleSpace); err != nil {
+		return nil, err
 	}
 	member := &types.TenantMember{
 		UserID:    userID,

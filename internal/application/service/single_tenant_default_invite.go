@@ -39,6 +39,20 @@ func (s *tenantMemberService) addMemberToDefaultSpaceLocked(
 	return s.addMemberLockedWithGuard(ctx, userID, tenantID, role, invitedBy, false)
 }
 
+// enforceSingleSpaceIfNeeded 在需要时执行一号一空间守卫。单独拆出是为了
+// 让 addMemberLockedWithGuard 的默认空间例外不增加控制流嵌套。
+func (s *tenantMemberService) enforceSingleSpaceIfNeeded(
+	ctx context.Context,
+	userID string,
+	tenantID uint64,
+	enforce bool,
+) error {
+	if !enforce {
+		return nil
+	}
+	return s.assertSingleSpaceMembership(ctx, userID, tenantID)
+}
+
 // acceptingDefaultSpaceInvite 判断本次邀请接受是否按默认空间处理。
 //
 // 外壳已接线时要求显式开启且邀请属于默认空间；未接线（局部 DI / 测试
