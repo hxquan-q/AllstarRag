@@ -418,3 +418,144 @@ func TestP2R6A19GenericCrossTenantACLStillRejected(t *testing.T) {
 	require.Equal(t, http.StatusForbidden, code,
 		"无成员访问无关空间必须 403（当前 status=%d tenant=%d）", code, tenantID)
 }
+
+// p2R6A19ProbeRaw 调受保护数据路由并返回状态码与原始响应体，用于断言
+// 拒绝响应不泄露默认空间详情。
+func p2R6A19ProbeRaw(
+	t *testing.T, env *p2R5A18Env, token, tenantHeader string,
+) (int, string) {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/_tenant-probe", nil)
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	if tenantHeader != "" {
+		req.Header.Set("X-Tenant-ID", tenantHeader)
+	}
+	w := httptest.NewRecorder()
+	env.engine.ServeHTTP(w, req)
+	return w.Code, w.Body.String()
+}
+
+// A19-8（守卫）：旧 JWT / X-Tenant-ID 头两条路径下，invited / suspended /
+// 软删 / 无行均 403，且拒绝响应不回显默认空间 ID 或名称；active 成员两条
+// 路径都 200。补 A20 状态矩阵与「响应不泄露 tenant 详情」的回归锁。
+func TestP2R6A19StatusMatrixNoTenantLeak(t *testing.T) {
+	const (
+		defaultID   = "10024"
+		defaultName = "tenant-10024"
+	)
+	statuses := []string{"invited", "suspended", "soft-deleted", "no-row"}
+
+	mutateStatus := func(t *testing.T, env *p2R5A18Env, userID, status string) {
+		t.Helper()
+		switch status {
+		case "invited":
+			p2R6A19SetMemberStatus(t, env, userID, p2R4DefaultTenant,
+				types.TenantMemberStatusInvited)
+		case "suspended":
+			p2R6A19SetMemberStatus(t, env, userID, p2R4DefaultTenant,
+				types.TenantMemberStatusSuspended)
+		case "soft-deleted":
+			p2R6A19SoftDeleteMember(t, env, userID, p2R4DefaultTenant)
+		case "no-row":
+			p2R6A19HardDeleteMember(t, env, userID, p2R4DefaultTenant)
+		default:
+			t.Fatalf("未知状态 %q", status)
+		}
+	}
+
+	assertNoTenantLeak := func(t *testing.T, body, label string) {
+		t.Helper()
+		require.NotEmpty(t, body, "%s：403 响应体不应为空（保证泄露断言非空跑）", label)
+		require.NotContains(t, body, defaultID, "%s：拒绝响应不得回显默认空间 ID，body=%s", label, body)
+		require.NotContains(t, body, defaultName, "%s：拒绝响应不得回显默认空间名称，body=%s", label, body)
+	}
+
+	for _, status := range statuses {
+		t.Run("old-jwt/"+status, func(t *testing.T) {
+			env := newP2R6A19Env(t, true, false, false)
+			p2R6A19SeedActiveOwner(t, env, p2R4DefaultTenant)
+			user := p2R6A19SeedUser(t, env, "p2-r6-a19-matrix-old",
+				"p2-r6-a19-matrix-old@example.com", p2R4DefaultTenant, false, false)
+			env.seedMember(t, user.ID, p2R4DefaultTenant,
+				types.TenantRoleAdmin, types.TenantMemberStatusActive)
+
+			login := env.login(t, user.Email)
+			require.Equal(t, p2R4DefaultTenant, p2R4TokenTenant(t, login.Token),
+				"前置：active 成员登录应签发旧 home 10024 JWT")
+
+			mutateStatus(t, env, user.ID, status)
+
+			code, body := p2R6A19ProbeRaw(t, env, login.Token, "")
+			require.Equal(t, http.StatusForbidden, code,
+				"%s：旧 JWT 数据路由必须 403，body=%s", status, body)
+			assertNoTenantLeak(t, body, "old-jwt/"+status)
+		})
+
+		t.Run("header/"+status, func(t *testing.T) {
+			env := newP2R6A19Env(t, true, false, false)
+			p2R6A19SeedActiveOwner(t, env, p2R4DefaultTenant)
+			userID := "p2-r6-a19-matrix-hdr-" + status
+			user := p2R6A19SeedUser(t, env, userID, userID+"@example.com",
+				p2R4DefaultTenant, false, false)
+
+			// 先以非 active 成员/待接受邀请登录拿到 tenant=0 受限会话，
+			// 再切到目标状态，覆盖「受限 JWT + 伪造 X-Tenant-ID」路径。
+			if status == "no-row" {
+				env.seedPendingInvitation(t, user.ID, p2R4DefaultTenant,
+					types.TenantRoleViewer, "p2-r6-a19-matrix-"+status)
+			} else {
+				env.seedMember(t, user.ID, p2R4DefaultTenant,
+					types.TenantRoleViewer, types.TenantMemberStatusInvited)
+			}
+			login := env.login(t, user.Email)
+			require.Equal(t, uint64(0), p2R4TokenTenant(t, login.Token),
+				"%s：前置受限会话必须是 tenant=0", status)
+
+			if status == "no-row" {
+				require.NoError(t, env.db.Unscoped().
+					Where("tenant_id = ? AND invitee_user_id = ?", p2R4DefaultTenant, user.ID).
+					Delete(&types.TenantInvitation{}).Error)
+				row, err := env.members.Get(context.Background(), user.ID, p2R4DefaultTenant)
+				require.NoError(t, err)
+				require.Nil(t, row, "前置：默认空间不得有成员行")
+			} else {
+				mutateStatus(t, env, user.ID, status)
+			}
+
+			code, body := p2R6A19ProbeRaw(t, env, login.Token, defaultID)
+			require.Equal(t, http.StatusForbidden, code,
+				"%s：头路径数据路由必须 403，body=%s", status, body)
+			assertNoTenantLeak(t, body, "header/"+status)
+		})
+	}
+
+	t.Run("active/old-jwt", func(t *testing.T) {
+		env := newP2R6A19Env(t, true, false, false)
+		p2R6A19SeedActiveOwner(t, env, p2R4DefaultTenant)
+		user := p2R6A19SeedUser(t, env, "p2-r6-a19-matrix-active",
+			"p2-r6-a19-matrix-active@example.com", p2R4DefaultTenant, false, false)
+		env.seedMember(t, user.ID, p2R4DefaultTenant,
+			types.TenantRoleAdmin, types.TenantMemberStatusActive)
+
+		login := env.login(t, user.Email)
+		code, tenantID := p2R6A19Probe(t, env, login.Token, "")
+		require.Equal(t, http.StatusOK, code, "active 成员旧 JWT 必须 200")
+		require.Equal(t, p2R4DefaultTenant, tenantID)
+	})
+
+	t.Run("active/header", func(t *testing.T) {
+		env := newP2R6A19Env(t, true, false, false)
+		p2R6A19SeedActiveOwner(t, env, p2R4DefaultTenant)
+		user := p2R6A19SeedUser(t, env, "p2-r6-a19-matrix-active-hdr",
+			"p2-r6-a19-matrix-active-hdr@example.com", p2R4DefaultTenant, false, false)
+		env.seedMember(t, user.ID, p2R4DefaultTenant,
+			types.TenantRoleAdmin, types.TenantMemberStatusActive)
+
+		login := env.login(t, user.Email)
+		code, tenantID := p2R6A19Probe(t, env, login.Token, defaultID)
+		require.Equal(t, http.StatusOK, code, "active 成员头路径必须 200")
+		require.Equal(t, p2R4DefaultTenant, tenantID)
+	})
+}
