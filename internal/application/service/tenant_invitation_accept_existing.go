@@ -53,7 +53,7 @@ func (s *tenantInvitationService) applyToExistingMembership(
 		// 单租户外壳开启时，既有 active 关系按邀请角色「只升不降」：
 		// 登录自动补的 viewer 不会抢在邀请前面（A6），admin 也不会被历史
 		// viewer 邀请降级。外壳关闭时保持旧幂等语义（角色不变）。
-		if s.singleTenantEnabled() && inv.Role.Level() > existing.Role.Level() {
+		if s.shouldUpgradeExistingRole(ctx, inv, existing) {
 			if err := s.memberSvc.UpdateRole(ctx, inv.InviteeUserID, inv.TenantID, inv.Role); err != nil {
 				return nil, err
 			}
@@ -73,6 +73,27 @@ func (s *tenantInvitationService) applyToExistingMembership(
 		return nil, errors.New("membership disappeared after applying invitation")
 	}
 	return updated, nil
+}
+
+// shouldUpgradeExistingRole 判断是否把既有 active 行提升到邀请角色：
+//   - 外壳关闭时不做任何改写（旧幂等语义）；
+//   - 只升不降，viewer 邀请不得降级 admin/owner；
+//   - 只在能确认用户上下文（会员服务可读 home 空间）时改写，测试替身
+//     缺少用户仓储时保持既有「不覆盖真实成员」的幂等语义。
+func (s *tenantInvitationService) shouldUpgradeExistingRole(
+	ctx context.Context,
+	inv *types.TenantInvitation,
+	existing *types.TenantMember,
+) bool {
+	if !s.roleUpgradeEnabled() || inv.Role.Level() <= existing.Role.Level() {
+		return false
+	}
+	reader, ok := s.memberSvc.(userHomeTenantReader)
+	if !ok {
+		return false
+	}
+	_, known := reader.getUserHomeTenant(ctx, inv.InviteeUserID)
+	return known
 }
 
 // activateInvitedMembership 委托会员服务的可选能力把 invited 行激活。

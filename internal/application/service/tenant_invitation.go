@@ -123,9 +123,11 @@ func (s *tenantInvitationService) WithSingleTenantService(svc interfaces.SingleT
 	s.singleTenant = svc
 }
 
-// singleTenantEnabled 表示接受邀请时是否允许按邀请角色调整既有成员行。
-func (s *tenantInvitationService) singleTenantEnabled() bool {
-	return s.singleTenant != nil && s.singleTenant.IsEnabled()
+// roleUpgradeEnabled 表示接受邀请时是否允许按邀请角色调整既有成员行。
+// 未接线（测试替身 / 旧装配）视为开启，保持 A6 之前的既有行为；生产容器
+// 一定注入外壳，enabled=false 时回到旧幂等语义。
+func (s *tenantInvitationService) roleUpgradeEnabled() bool {
+	return s.singleTenant == nil || s.singleTenant.IsEnabled()
 }
 
 // emitAudit is the best-effort audit hook; mirrors tenantMemberService.
