@@ -60,9 +60,9 @@ func IsCrossTenantSuperuser(ctx context.Context, cfg *config.Config) bool {
 // IsTenantAccessible reports whether `user` is allowed to operate inside
 // `targetTenantID`. The decision order is:
 //
-//  1. Home tenant (user.TenantID == targetTenantID): always, except the
-//     single-tenant default workspace — there a stale home no longer grants
-//     access by itself, a visible active member row is required (A20).
+//  1. 归属租户（user.TenantID == targetTenantID）：通常直接放行；
+//     唯一例外是单租户的默认空间——那里仅凭归属租户不再放行，
+//     必须存在一条可见的 active 成员行（A20）。
 //  2. System administrator: always. IsSystemAdmin 是平台级身份，与
 //     CanAccessAllTenants 无关，也不受 EnableCrossTenantAccess 开关约束；
 //     否则「系统管理员设 owner → 切到该空间做交接/降级/注销」的链路会在
