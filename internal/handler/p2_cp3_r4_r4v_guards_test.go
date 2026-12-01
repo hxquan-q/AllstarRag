@@ -48,6 +48,19 @@ func p2R4VGetWithHeader(
 	return w
 }
 
+// p2R4VProbeTenant 用 e2e 环境注册的数据探针回显解析到的租户。
+func p2R4VProbeTenant(t *testing.T, engine *gin.Engine, token string) (int, uint64) {
+	t.Helper()
+	w := p2R2HTTPDo(t, engine, http.MethodGet, "/api/v1/_r4v-probe", token)
+	if w.Code != http.StatusOK {
+		return w.Code, 0
+	}
+	payload := p2R2HTTPJSON(t, w)
+	tenantID, ok := payload["tenant_id"].(float64)
+	require.True(t, ok, "probe 响应缺 tenant_id: %s", w.Body.String())
+	return w.Code, uint64(tenantID)
+}
+
 // R4V-A1：tenant=0 JWT 携带畸形 X-Tenant-ID 时必须 400。即使该用户已是
 // 默认空间 active 成员（无头时 A17 可解析 10024），头解析/校验也先于
 // A17 生效，不得静默忽略坏头。
@@ -125,7 +138,7 @@ func TestP2R4VAcceptByTokenThenSameJWTResolvesDefaultSpace(t *testing.T) {
 	preData := p2R4Data(t, me)
 	require.Nil(t, preData["tenant"], "接受前 /auth/me 不得回落旧空间")
 	require.Equal(t, true, preData["tenant_required"])
-	preCode, preTenant := p2R4A17ProbeTenant(t, env, login.Token)
+	preCode, preTenant := p2R4VProbeTenant(t, env.engine, login.Token)
 	require.Contains(t, []int{http.StatusForbidden, http.StatusConflict}, preCode,
 		"接受前数据路由必须拒绝（当前 status=%d tenant=%d）", preCode, preTenant)
 
@@ -150,7 +163,7 @@ func TestP2R4VAcceptByTokenThenSameJWTResolvesDefaultSpace(t *testing.T) {
 	require.Equal(t, false, data["tenant_required"])
 	require.Equal(t, true, data["single_tenant"])
 
-	afterCode, afterTenant := p2R4A17ProbeTenant(t, env, login.Token)
+	afterCode, afterTenant := p2R4VProbeTenant(t, env.engine, login.Token)
 	require.Equal(t, http.StatusOK, afterCode,
 		"接受后同一 JWT 的数据请求必须放行（当前 status=%d）", afterCode)
 	require.Equal(t, p2R4DefaultTenant, afterTenant,
