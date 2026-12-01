@@ -18,6 +18,10 @@ import (
 
 // GetIncludingDeleted 返回 (userID, tenantID) 的成员行，包括已软删的行。
 // 不存在时返回 (nil, nil)。
+//
+// 该 pair 可能同时存在旧软删行与新 active 行（PostgreSQL 的成员唯一索引
+// 是 partial，只约束 deleted_at IS NULL）。此时必须优先返回存活行，否则
+// 登录会把「移出后重新加入」的账号误判成受限会话（A4）。
 func (r *tenantMemberRepository) GetIncludingDeleted(
 	ctx context.Context,
 	userID string,
@@ -25,6 +29,15 @@ func (r *tenantMemberRepository) GetIncludingDeleted(
 ) (*types.TenantMember, error) {
 	var member types.TenantMember
 	err := r.db.WithContext(ctx).
+		Where("user_id = ? AND tenant_id = ?", userID, tenantID).
+		First(&member).Error
+	if err == nil {
+		return &member, nil
+	}
+	if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, err
+	}
+	err = r.db.WithContext(ctx).
 		Unscoped().
 		Where("user_id = ? AND tenant_id = ?", userID, tenantID).
 		First(&member).Error

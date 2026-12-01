@@ -31,6 +31,9 @@ type TenantInvitationHandler struct {
 	memberService     interfaces.TenantMemberService
 	systemSettingSvc  interfaces.SystemSettingService
 	configInfo        *config.Config
+	// singleTenant 是单租户外壳开关的只读入口（A11/A5）：开启时收件箱
+	// 列表与 pending 计数只覆盖默认空间。nil 时保持全量（enabled=false）。
+	singleTenant interfaces.SingleTenantService
 }
 
 // NewTenantInvitationHandler wires the dependencies. tenantService hydrates
@@ -54,6 +57,35 @@ func NewTenantInvitationHandler(
 		systemSettingSvc:  systemSettingSvc,
 		configInfo:        configInfo,
 	}
+}
+
+// WithSingleTenantService 注入单租户外壳开关（A11/A5）。保持构造函数签名
+// 不变；未接线时按关闭处理，收件箱返回全量。
+func (h *TenantInvitationHandler) WithSingleTenantService(svc interfaces.SingleTenantService) *TenantInvitationHandler {
+	h.singleTenant = svc
+	return h
+}
+
+// singleTenantEnabled 返回外壳是否开启（只读注入服务，不直接读配置）。
+func (h *TenantInvitationHandler) singleTenantEnabled() bool {
+	return h.singleTenant != nil && h.singleTenant.IsEnabled()
+}
+
+// scopedInvitationRows 在单租户开启时只保留默认空间邀请；关闭时原样返回。
+func (h *TenantInvitationHandler) scopedInvitationRows(
+	rows []*types.TenantInvitation,
+) []*types.TenantInvitation {
+	if !h.singleTenantEnabled() {
+		return rows
+	}
+	defaultTenantID := h.singleTenant.DefaultTenantID()
+	scoped := make([]*types.TenantInvitation, 0, len(rows))
+	for _, inv := range rows {
+		if inv != nil && inv.TenantID == defaultTenantID {
+			scoped = append(scoped, inv)
+		}
+	}
+	return scoped
 }
 
 // createInvitationRequest is the JSON body for POST /tenants/:id/invitations.
@@ -522,6 +554,7 @@ func (h *TenantInvitationHandler) ListMyInvitations(c *gin.Context) {
 		_ = c.Error(apperrors.NewInternalServerError("failed to list invitations").WithDetails(err.Error()))
 		return
 	}
+	rows = h.scopedInvitationRows(rows)
 
 	usersByID := h.hydrateUsers(c, rows)
 	tenantsByID := h.hydrateTenants(c, rows)
@@ -554,7 +587,7 @@ func (h *TenantInvitationHandler) CountMyPendingInvitations(c *gin.Context) {
 		return
 	}
 
-	count, err := h.invitationService.CountPendingByInvitee(ctx, caller)
+	count, err := h.pendingInvitationCount(ctx, caller)
 	if err != nil {
 		logger.Errorf(ctx, "CountPendingByInvitee failed: user=%s err=%v", caller, err)
 		_ = c.Error(apperrors.NewInternalServerError("failed to count pending invitations").WithDetails(err.Error()))
@@ -564,6 +597,22 @@ func (h *TenantInvitationHandler) CountMyPendingInvitations(c *gin.Context) {
 		"success": true,
 		"data":    gin.H{"pending_count": count},
 	})
+}
+
+// pendingInvitationCount 返回 pending 邀请数。单租户开启时与列表同口径：
+// 只统计默认空间，避免「角标 N、收件箱为空」的幽灵待办（A5）。
+func (h *TenantInvitationHandler) pendingInvitationCount(
+	ctx context.Context,
+	caller string,
+) (int64, error) {
+	if !h.singleTenantEnabled() {
+		return h.invitationService.CountPendingByInvitee(ctx, caller)
+	}
+	rows, err := h.invitationService.ListByInvitee(ctx, caller, false)
+	if err != nil {
+		return 0, err
+	}
+	return int64(len(h.scopedInvitationRows(rows))), nil
 }
 
 // AcceptMyInvitation godoc

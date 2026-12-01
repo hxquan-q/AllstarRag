@@ -81,6 +81,7 @@ import {
   type TenantInvitation,
 } from '@/api/tenant/invitations'
 import type { TenantRole } from '@/api/tenant/members'
+import { SINGLE_TENANT_DEFAULT_TENANT_ID } from '@/config/singleTenant'
 
 // v-model:visible — the parent (UserMenu) owns the open/close state
 // so the bell icon stays the single source of truth. Reload is run
@@ -139,12 +140,19 @@ async function reload() {
   try {
     const resp = await listMyInvitations()
     if (resp.success && resp.data) {
-      // 单租户只保留当前空间（默认空间）的邀请；自动化/审批等通知不受
-      // 影响（A5）。10024 邀请保持可见可接受（A11 引导入口）。
+      // 单租户只保留默认空间的邀请；后端已按默认空间收窄，这里是受限
+      // 会话（effectiveTenantId=null）的兜底，保证 10024 邀请可见可接受
+      // （A11 引导入口），跨空间邀请不出现（A5）。
       const rows = resp.data.invitations
-      invitations.value = authStore.singleTenant
-        ? rows.filter((i) => i.tenant_id === authStore.effectiveTenantId)
-        : rows
+      const homeTenantId = Number(authStore.user?.tenant_id) || null
+      const scopedTenantId = authStore.singleTenant
+        ? (authStore.effectiveTenantId
+          ?? homeTenantId
+          ?? SINGLE_TENANT_DEFAULT_TENANT_ID)
+        : null
+      invitations.value = scopedTenantId === null
+        ? rows
+        : rows.filter((i) => i.tenant_id === scopedTenantId)
       authStore.setPendingInvitationCount(
         invitations.value.filter((i) => i.status === 'pending').length,
       )

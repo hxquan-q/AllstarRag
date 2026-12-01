@@ -1,5 +1,5 @@
 <template>
-  <button type="button" class="open-page-card" :disabled="!location" :title="actionLabel" @click.stop="activate" @keydown.stop>
+  <button v-if="location" type="button" class="open-page-card" :title="actionLabel" @click.stop="activate" @keydown.stop>
     <span class="open-page-card__main">
       <span class="open-page-card__icon" aria-hidden="true"><t-icon :name="icon" size="18px" /></span>
       <span class="open-page-card__body">

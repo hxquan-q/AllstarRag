@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
@@ -68,14 +69,19 @@ func (s *userService) singleTenantSession(
 	if err != nil {
 		return nil, nil, "", "", err
 	}
-	member, err := s.ensureDefaultSpaceMembership(ctx, user, tenantID, role)
+	member, pendingInvitation, err := s.ensureDefaultSpaceMembership(ctx, user, tenantID, role)
 	if err != nil {
 		return nil, nil, "", "", err
 	}
-	if member != nil && (member.DeletedAt.Valid || member.Status != types.TenantMemberStatusActive) {
+	if pendingInvitation || (member != nil &&
+		(member.DeletedAt.Valid || member.Status != types.TenantMemberStatusActive)) {
+		status := "pending invitation"
+		if member != nil {
+			status = string(member.Status)
+		}
 		logger.Warnf(ctx,
-			"single-tenant login: user %s has %s membership in workspace %d; issuing restricted session",
-			user.ID, member.Status, tenantID)
+			"single-tenant login: user %s has %s in workspace %d; issuing restricted session",
+			user.ID, status, tenantID)
 		accessToken, refreshToken, tokErr := s.generateTokensForTenant(ctx, user, 0)
 		if tokErr != nil {
 			return nil, nil, "", "", tokErr
@@ -129,32 +135,58 @@ func (s *userService) SingleTenantSession(
 // ensureDefaultSpaceMembership 在登录时保证默认空间成员关系。
 //
 // 已有成员行（active/suspended/invited/deleted）一律原样返回、不复活，
-// 由调用方决定是否签发默认空间身份。只有完全没有该行时才补一条 viewer
-// 成员关系。
+// 由调用方决定是否签发默认空间身份。只有完全没有该行、且不存在待接受
+// 邀请时才补一条 viewer 成员关系；有 pending 邀请时返回 pendingInvitation
+// = true，由调用方签发受限会话，让用户先接受邀请（A6/A11）。
 func (s *userService) ensureDefaultSpaceMembership(
 	ctx context.Context,
 	user *types.User,
 	tenantID uint64,
 	role types.TenantRole,
-) (*types.TenantMember, error) {
+) (*types.TenantMember, bool, error) {
 	if user == nil {
-		return nil, errors.New("user is required")
+		return nil, false, errors.New("user is required")
 	}
 	if s.memberService == nil {
-		return nil, errors.New("membership service unavailable")
+		return nil, false, errors.New("membership service unavailable")
 	}
 	member, err := s.defaultSpaceMembership(ctx, user.ID, tenantID)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if member != nil {
-		return member, nil
+		return member, false, nil
+	}
+	if s.hasPendingDefaultInvitation(ctx, user.ID, tenantID) {
+		return nil, true, nil
 	}
 	joiner, ok := s.memberService.(defaultSpaceJoiner)
 	if !ok {
-		return nil, errors.New("membership service cannot join the default workspace")
+		return nil, false, errors.New("membership service cannot join the default workspace")
 	}
-	return joiner.JoinDefaultSpace(ctx, user.ID, tenantID, role)
+	joined, err := joiner.JoinDefaultSpace(ctx, user.ID, tenantID, role)
+	return joined, false, err
+}
+
+// hasPendingDefaultInvitation 尽力检查默认空间是否有待接受邀请。未接线
+// 邀请仓储或查询失败时按「无邀请」处理（保持既有自动加入），由接受邀请
+// 的「只升不降」逻辑兜底，避免登录被一次读失败阻断。
+func (s *userService) hasPendingDefaultInvitation(
+	ctx context.Context,
+	userID string,
+	tenantID uint64,
+) bool {
+	if s.invitationRepo == nil {
+		return false
+	}
+	inv, err := s.invitationRepo.GetPendingByPair(ctx, tenantID, userID)
+	if err != nil {
+		logger.Warnf(ctx,
+			"single-tenant login: pending invitation lookup failed for user %s workspace %d: %v",
+			userID, tenantID, err)
+		return false
+	}
+	return inv != nil && !inv.IsExpired(time.Now())
 }
 
 // defaultSpaceMembershipReader 是会员服务「含软删行」读取的可选窄接口。

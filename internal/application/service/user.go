@@ -131,6 +131,9 @@ type userService struct {
 	// singleTenant 是单租户外壳开关的只读入口；nil 时保持上游多空间行为，
 	// 生产由容器通过 WithSingleTenantService 注入（T08）。
 	singleTenant interfaces.SingleTenantService
+	// invitationRepo 可选：单租户登录自动加入前检查默认空间 pending 邀请，
+	// 避免抢先写成 viewer 丢掉邀请角色（A6）。nil 时保持既有自动加入行为。
+	invitationRepo interfaces.TenantInvitationRepository
 }
 
 // NewUserService creates a new user service instance
@@ -157,6 +160,12 @@ func NewUserService(
 // provideUserService 的类型断言）。
 func (s *userService) WithSingleTenantService(svc interfaces.SingleTenantService) {
 	s.singleTenant = svc
+}
+
+// WithInvitationRepository 注入邀请仓储（A6）：单租户登录自动加入默认空间
+// 前先检查是否存在待接受邀请。未接线时保持既有自动加入行为。
+func (s *userService) WithInvitationRepository(repo interfaces.TenantInvitationRepository) {
+	s.invitationRepo = repo
 }
 
 func (s *userService) complexPasswordEnabled(ctx context.Context) bool {

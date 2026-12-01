@@ -95,6 +95,9 @@ type tenantInvitationService struct {
 	memberSvc interfaces.TenantMemberService
 	audit     interfaces.AuditLogService // optional; nil ⇒ no audit, business ops still succeed
 	now       func() time.Time           // injection seam for tests
+	// singleTenant 是单租户外壳开关的只读入口；未接线时保持上游多空间
+	// 语义（enabled=false 的旧幂等行为）。
+	singleTenant interfaces.SingleTenantService
 }
 
 // NewTenantInvitationService wires the dependencies. memberSvc is
@@ -112,6 +115,17 @@ func NewTenantInvitationService(
 		audit:     audit,
 		now:       time.Now,
 	}
+}
+
+// WithSingleTenantService 注入单租户外壳开关（A6）。用可选 setter 保持
+// 构造函数签名不变；未接线时按关闭处理，行为与上游一致。
+func (s *tenantInvitationService) WithSingleTenantService(svc interfaces.SingleTenantService) {
+	s.singleTenant = svc
+}
+
+// singleTenantEnabled 表示接受邀请时是否允许按邀请角色调整既有成员行。
+func (s *tenantInvitationService) singleTenantEnabled() bool {
+	return s.singleTenant != nil && s.singleTenant.IsEnabled()
 }
 
 // emitAudit is the best-effort audit hook; mirrors tenantMemberService.

@@ -9,7 +9,6 @@ package service
 import (
 	"context"
 	"errors"
-	"strings"
 
 	"github.com/Tencent/WeKnora/internal/types"
 	"gorm.io/gorm"
@@ -35,29 +34,6 @@ func (s *tenantMemberService) getMembershipIncludingDeleted(
 		return reader.GetIncludingDeleted(ctx, userID, tenantID)
 	}
 	return s.repo.Get(ctx, userID, tenantID)
-}
-
-// userHomeTenantReader 是「读用户 home 空间」的可选窄接口，仅供邀请接受
-// 判断既有 active 关系是不是登录自动补的非 home 默认空间。测试替身没有
-// userRepo 时返回 ok=false，调用方保持既有「不覆盖真实成员角色」语义。
-type userHomeTenantReader interface {
-	getUserHomeTenant(ctx context.Context, userID string) (uint64, bool)
-}
-
-// getUserHomeTenant 尽力读取用户 home 空间；读不到（nil repo / 不存在 /
-// 查询失败）返回 ok=false，由调用方按「无法判定」处理。
-func (s *tenantMemberService) getUserHomeTenant(
-	ctx context.Context,
-	userID string,
-) (uint64, bool) {
-	if s.userRepo == nil || strings.TrimSpace(userID) == "" {
-		return 0, false
-	}
-	user, err := s.userRepo.GetUserByID(ctx, userID)
-	if err != nil || user == nil {
-		return 0, false
-	}
-	return user.TenantID, true
 }
 
 // invitedMemberActivator 是邀请接受路径「激活 invited 行」的可选窄接口。

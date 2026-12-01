@@ -21,6 +21,7 @@ func provideUserService(
 	systemSettingSvc interfaces.SystemSettingService,
 	yzjLifecycle *service.YunzhijiaLifecycle,
 	singleTenant interfaces.SingleTenantService,
+	invitationRepo interfaces.TenantInvitationRepository,
 ) interfaces.UserService {
 	svc := service.NewUserService(
 		configInfo, userRepo, tokenRepo, tenantService, memberService, systemSettingSvc,
@@ -33,6 +34,10 @@ func provideUserService(
 	svc.(interface {
 		WithSingleTenantService(interfaces.SingleTenantService)
 	}).WithSingleTenantService(singleTenant)
+	// A6：登录自动加入默认空间前先看是否有待接受邀请，避免抢在邀请前写 viewer。
+	svc.(interface {
+		WithInvitationRepository(interfaces.TenantInvitationRepository)
+	}).WithInvitationRepository(invitationRepo)
 	return svc
 }
 

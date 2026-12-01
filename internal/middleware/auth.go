@@ -314,6 +314,16 @@ func authenticateJWTUser(
 	// 解析当前空间内的角色 (issue #1303)
 	role, ok := resolveTenantRole(ctx, memberService, user, targetTenantID, crossTenantSwitch, cfg)
 	if !ok {
+		// A11：身份级路由（/auth/me、/me/invitations* 等）在拿不到空间角色
+		// 时仍以 tenantless 会话放行——invited 用户正是靠它读取并接受邀请。
+		// 数据路由继续按 A9 fail-closed 拒绝，不放宽业务接口。
+		if isTenantOptionalAPI(c.Request.URL.Path, c.Request.Method) {
+			logger.Warnf(ctx,
+				"[auth] identity route with no active membership; attaching tenantless session: user=%s tenant=%d path=%s",
+				user.ID, targetTenantID, c.Request.URL.Path)
+			attachTenantlessUserContext(c, user)
+			return true
+		}
 		// 强制 RBAC 时，缺少 active membership 即拒绝；fail-open 路径已在
 		// resolveTenantRole 内部处理。
 		logger.Warnf(ctx, "User %s has no active membership in tenant %d", user.ID, targetTenantID)

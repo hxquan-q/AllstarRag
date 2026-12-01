@@ -311,7 +311,19 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		}).WithYunzhijiaEmployeeState(yzjLifecycle)
 		return svc
 	}))
-	must(container.Provide(service.NewTenantInvitationService))
+	// A6：邀请接受按单租户开关收口（只升不降），用可选 setter 注入外壳。
+	must(container.Provide(func(
+		repo interfaces.TenantInvitationRepository,
+		memberService interfaces.TenantMemberService,
+		audit interfaces.AuditLogService,
+		singleTenant interfaces.SingleTenantService,
+	) interfaces.TenantInvitationService {
+		svc := service.NewTenantInvitationService(repo, memberService, audit)
+		svc.(interface {
+			WithSingleTenantService(interfaces.SingleTenantService)
+		}).WithSingleTenantService(singleTenant)
+		return svc
+	}))
 	must(container.Provide(service.NewAuditLogService))
 	must(container.Provide(service.NewAuditLogRetentionRunner))
 	must(container.Provide(service.NewKnowledgeBaseService))
@@ -820,7 +832,20 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		).WithSingleTenantService(singleTenant)
 	}))
 	must(container.Provide(handler.NewTenantMemberHandler))
-	must(container.Provide(handler.NewTenantInvitationHandler))
+	// A11/A5：收件箱列表与 pending 计数按单租户默认空间收窄，setter 注入。
+	must(container.Provide(func(
+		invitationService interfaces.TenantInvitationService,
+		userService interfaces.UserService,
+		tenantService interfaces.TenantService,
+		memberService interfaces.TenantMemberService,
+		systemSettingSvc interfaces.SystemSettingService,
+		cfg *config.Config,
+		singleTenant interfaces.SingleTenantService,
+	) *handler.TenantInvitationHandler {
+		return handler.NewTenantInvitationHandler(
+			invitationService, userService, tenantService, memberService, systemSettingSvc, cfg,
+		).WithSingleTenantService(singleTenant)
+	}))
 	must(container.Provide(handler.NewAuditLogHandler))
 	must(container.Provide(handler.NewUserManagementHandler))
 	// 超管 owner 管理 handler：constructor 保持单参，配置通过 WithConfig
