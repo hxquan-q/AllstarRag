@@ -332,8 +332,12 @@ func (s *tenantInvitationService) acceptUnderUserLock(
 		return member, nil
 	}
 
-	if err := writer.assertSingleSpaceMembership(ctx, inv.InviteeUserID, inv.TenantID); err != nil {
-		return nil, err
+	// A14：单租户默认空间的邀请接受绕一号一空间守卫（保留旧空间关系，
+	// 与 JoinDefaultSpace 同口径）；其它空间邀请保持既有 fail-closed 校验。
+	if !s.acceptingDefaultSpaceInvite(inv) {
+		if err := writer.assertSingleSpaceMembership(ctx, inv.InviteeUserID, inv.TenantID); err != nil {
+			return nil, err
+		}
 	}
 	if err := s.repo.MarkStatusIfPending(
 		ctx, inv.ID, types.TenantInvitationStatusAccepted, s.now(),
@@ -343,8 +347,7 @@ func (s *tenantInvitationService) acceptUnderUserLock(
 		return nil, ErrInvitationNotPending
 	}
 
-	member, err := writer.addMemberLocked(
-		ctx, inv.InviteeUserID, inv.TenantID, inv.Role, inv.InvitedBy)
+	member, err := s.addInviteeMembership(ctx, writer, inv)
 	if err != nil {
 		// Special-case "already a member": that's the idempotent
 		// outcome we want. Return the existing membership instead of

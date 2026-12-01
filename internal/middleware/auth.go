@@ -137,6 +137,17 @@ func isPlatformUserStatusAPI(path string) bool {
 	}
 }
 
+// singleTenantShellEnabled 判断单租户外壳是否开启（A13）。cfg 缺失时保持
+// 旧的多空间语义（false）；cfg 存在但未写 single_tenant 段时沿用 D47 的
+// 默认 true，与配置层 IsEnabled 口径一致。只有显式 enabled=false 才关闭
+// 身份级路由的 tenantless 回落。
+func singleTenantShellEnabled(cfg *config.Config) bool {
+	if cfg == nil {
+		return false
+	}
+	return cfg.SingleTenant.IsEnabled()
+}
+
 func attachTenantlessUserContext(c *gin.Context, user *types.User) {
 	applyAuthSession(c, authSession{
 		User:        user,
@@ -317,7 +328,10 @@ func authenticateJWTUser(
 		// A11：身份级路由（/auth/me、/me/invitations* 等）在拿不到空间角色
 		// 时仍以 tenantless 会话放行——invited 用户正是靠它读取并接受邀请。
 		// 数据路由继续按 A9 fail-closed 拒绝，不放宽业务接口。
-		if isTenantOptionalAPI(c.Request.URL.Path, c.Request.Method) {
+		// A13：这条提前放行只在单租户外壳开启时生效；关闭外壳时恢复旧的
+		// fail-closed 403（非 active 成员的既有 JWT 不再拿到 identity 200）。
+		if isTenantOptionalAPI(c.Request.URL.Path, c.Request.Method) &&
+			singleTenantShellEnabled(cfg) {
 			logger.Warnf(ctx,
 				"[auth] identity route without active membership; "+
 					"attaching tenantless session: user=%s tenant=%d path=%s",

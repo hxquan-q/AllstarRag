@@ -197,6 +197,21 @@ func (s *tenantMemberService) addMemberLocked(
 	role types.TenantRole,
 	invitedBy *string,
 ) (*types.TenantMember, error) {
+	return s.addMemberLockedWithGuard(ctx, userID, tenantID, role, invitedBy, true)
+}
+
+// addMemberLockedWithGuard 是 addMemberLocked 的实现体。只有单租户默认空间
+// 的邀请接受路径会传 enforceSingleSpace=false（A14）：过渡期保留旧空间成员
+// 关系、由 P4 统一收敛，与 JoinDefaultSpace 同口径（D15/D23）。其余路径
+// 必须保持一号一空间守卫（AC-15/16）。
+func (s *tenantMemberService) addMemberLockedWithGuard(
+	ctx context.Context,
+	userID string,
+	tenantID uint64,
+	role types.TenantRole,
+	invitedBy *string,
+	enforceSingleSpace bool,
+) (*types.TenantMember, error) {
 	if !role.IsValid() {
 		return nil, ErrInvalidTenantRole
 	}
@@ -213,8 +228,10 @@ func (s *tenantMemberService) addMemberLocked(
 		// 恢复同样受一号一空间约束：用户若已 active/invited 在别的空间，
 		// 不能借恢复挂起行变成两个空间。
 		if existing.Status == types.TenantMemberStatusSuspended {
-			if err := s.assertSingleSpaceMembership(ctx, userID, tenantID); err != nil {
-				return nil, err
+			if enforceSingleSpace {
+				if err := s.assertSingleSpaceMembership(ctx, userID, tenantID); err != nil {
+					return nil, err
+				}
 			}
 			return s.reactivateSuspendedLocked(ctx, userID, tenantID, role, invitedBy)
 		}
@@ -222,8 +239,10 @@ func (s *tenantMemberService) addMemberLocked(
 	}
 	// 同租户已有成员关系不触发跨空间拒绝（幂等/重复错误交给上面）；这里
 	// 只拦「已属于其他空间」。
-	if err := s.assertSingleSpaceMembership(ctx, userID, tenantID); err != nil {
-		return nil, err
+	if enforceSingleSpace {
+		if err := s.assertSingleSpaceMembership(ctx, userID, tenantID); err != nil {
+			return nil, err
+		}
 	}
 	member := &types.TenantMember{
 		UserID:    userID,

@@ -1,0 +1,73 @@
+package service
+
+// 单租户外壳：接受默认空间邀请（A14）。
+//
+// 过渡期既有账号仍可能属于其他空间；登录检测到默认空间的 pending 邀请后
+// 签发受限会话，不抢先写 viewer。随后用户接受邀请时必须能成功加入默认
+// 空间，不能被 T04 一号一空间守卫阻断——与 JoinDefaultSpace 同口径：保留
+// 旧空间成员关系，由 P4 迁移统一收敛（D15/D23）。角色按邀请写入。
+
+import (
+	"context"
+
+	"github.com/Tencent/WeKnora/internal/config"
+	"github.com/Tencent/WeKnora/internal/types"
+)
+
+// defaultSpaceInviteMemberWriter 是会员服务「默认空间邀请接受」的可选窄
+// 接口。调用方必须已持有该用户的用户级锁；只有 tenantInvitationService
+// 在确认是默认空间邀请时才会调用。
+type defaultSpaceInviteMemberWriter interface {
+	addMemberToDefaultSpaceLocked(
+		ctx context.Context,
+		userID string,
+		tenantID uint64,
+		role types.TenantRole,
+		invitedBy *string,
+	) (*types.TenantMember, error)
+}
+
+// addMemberToDefaultSpaceLocked 与 addMemberLocked 相同，但不执行一号一空间
+// 守卫；只用于单租户默认空间的邀请接受路径。
+func (s *tenantMemberService) addMemberToDefaultSpaceLocked(
+	ctx context.Context,
+	userID string,
+	tenantID uint64,
+	role types.TenantRole,
+	invitedBy *string,
+) (*types.TenantMember, error) {
+	return s.addMemberLockedWithGuard(ctx, userID, tenantID, role, invitedBy, false)
+}
+
+// acceptingDefaultSpaceInvite 判断本次邀请接受是否按默认空间处理。
+//
+// 外壳已接线时要求显式开启且邀请属于默认空间；未接线（局部 DI / 测试
+// 夹具）沿用 A6 的 nil=外壳开启约定，按内置默认空间 ID 识别。生产容器
+// 一定会注入外壳，不会走到未接线的兜底。
+func (s *tenantInvitationService) acceptingDefaultSpaceInvite(
+	inv *types.TenantInvitation,
+) bool {
+	if inv == nil {
+		return false
+	}
+	if s.singleTenant == nil {
+		return inv.TenantID == config.DefaultSingleTenantTenantID
+	}
+	return s.singleTenant.IsEnabled() && inv.TenantID == s.singleTenant.DefaultTenantID()
+}
+
+// addInviteeMembership 写入被邀请人的成员关系。默认空间邀请走不带守卫的
+// 窄接口；其它邀请（以及不支持该能力的替身）保持既有守卫路径。
+func (s *tenantInvitationService) addInviteeMembership(
+	ctx context.Context,
+	writer singleSpaceMemberWriter,
+	inv *types.TenantInvitation,
+) (*types.TenantMember, error) {
+	if s.acceptingDefaultSpaceInvite(inv) {
+		if joiner, ok := writer.(defaultSpaceInviteMemberWriter); ok {
+			return joiner.addMemberToDefaultSpaceLocked(
+				ctx, inv.InviteeUserID, inv.TenantID, inv.Role, inv.InvitedBy)
+		}
+	}
+	return writer.addMemberLocked(ctx, inv.InviteeUserID, inv.TenantID, inv.Role, inv.InvitedBy)
+}

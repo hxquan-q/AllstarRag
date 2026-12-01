@@ -781,7 +781,10 @@ func (h *AuthHandler) GetCurrentUser(c *gin.Context) {
 	// the wrong role. Pull the active tenant id from context instead.
 	var tenant *types.Tenant
 	activeTenantID, _ := types.TenantIDFromContext(ctx)
-	if activeTenantID == 0 {
+	// 单租户外壳开启时，受限会话（tenantless / 未接受邀请）不得回退
+	// users.tenant_id：受限会话没有可用空间，回退会让前端把 home 空间误判为
+	// 有效空间并跳过后面的邀请引导（A12）。关闭外壳时保留旧的多空间回退。
+	if activeTenantID == 0 && !h.tenantShellEnabled() {
 		activeTenantID = user.TenantID
 	}
 	if activeTenantID > 0 {
