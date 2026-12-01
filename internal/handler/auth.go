@@ -1244,19 +1244,32 @@ func (h *AuthHandler) ValidateToken(c *gin.Context) {
 		return
 	}
 
-	// F4：校验 token 出口同样过滤活动工作区的历史绑定。该路由不挂认证
+	// F4/R4：校验 token 出口同样过滤活动工作区的历史绑定。该路由不挂认证
 	// 中间件，需要显式补租户上下文；成员关系用于还原真实角色。
+	//
+	// 过滤始终执行（D41），单租户外壳只决定目标工作区：
+	//   - 活动工作区 > 0：按该工作区过滤（不变）；
+	//   - 显式 tenant_id=0 且外壳开启：受限会话没有活动工作区，不携带
+	//     任何工作区的历史绑定；
+	//   - 显式 tenant_id=0 且外壳关闭：沿用旧语义回落 home 工作区再过滤。
 	userInfo := user.ToUserInfo()
-	if activeTenantID > 0 {
+	filterTenantID := activeTenantID
+	if filterTenantID == 0 && !h.tenantShellEnabled() {
+		filterTenantID = user.TenantID
+	}
+	if filterTenantID > 0 {
 		// 该路由不挂认证中间件，没有 Caller 角色；成员关系用于还原真实角色，
 		// 否则管理员会被当成受限 viewer 而误删绑定。查询失败按 viewer 兜底。
 		var memberships []types.Membership
-		if tenant, terr := h.tenantService.GetTenantByID(ctx, activeTenantID); terr == nil {
+		if tenant, terr := h.tenantService.GetTenantByID(ctx, filterTenantID); terr == nil {
 			memberships = h.userService.BuildLoginMemberships(ctx, user, tenant)
 		}
-		filterCtx := boundAgentFilterContext(ctx, user, activeTenantID, memberships)
+		filterCtx := boundAgentFilterContext(ctx, user, filterTenantID, memberships)
 		userInfo.Preferences = h.filterActiveTenantBoundAgents(
-			filterCtx, userInfo.Preferences, activeTenantID)
+			filterCtx, userInfo.Preferences, filterTenantID)
+	} else if activeTenantID == 0 && h.tenantShellEnabled() {
+		// 受限会话：没有可过滤的活动工作区，直接清空绑定回显。
+		userInfo.Preferences.BoundAgentIDsByTenant = map[string][]string{}
 	}
 
 	logger.Infof(ctx, "Token validated successfully for user: %s", user.Email)
