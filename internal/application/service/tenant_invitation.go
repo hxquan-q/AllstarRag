@@ -773,11 +773,15 @@ func (s *tenantInvitationService) AcceptByToken(
 			return nil, ErrInvitationRoleNotAssignable
 		}
 		inv = fresh
-		if err := writer.assertSingleSpaceMembership(ctx, newUserID, inv.TenantID); err != nil {
-			return nil, err
+		// A15：与收件箱 Accept 同口径——单租户默认空间的邀请链接/分享链接
+		// 接受绕一号一空间守卫（保留旧空间关系，角色按邀请行写入）；其它
+		// 邀请保持 fail-closed 校验。
+		if !s.acceptingDefaultSpaceInvite(inv) {
+			if err := writer.assertSingleSpaceMembership(ctx, newUserID, inv.TenantID); err != nil {
+				return nil, err
+			}
 		}
-		member, addErr := writer.addMemberLocked(
-			ctx, newUserID, inv.TenantID, inv.Role, inv.InvitedBy)
+		member, addErr := s.addTokenAcceptMembership(ctx, writer, inv, newUserID)
 		return s.finishTokenAccept(ctx, inv, newUserID, member, addErr)
 	}
 	member, err := s.memberSvc.AddMember(ctx, newUserID, inv.TenantID, inv.Role, inv.InvitedBy)

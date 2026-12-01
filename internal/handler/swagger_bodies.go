@@ -352,7 +352,10 @@ type CurrentUserData struct {
 	Tenant             *dto.TenantResponse     `json:"tenant"`
 	Memberships        []types.Membership      `json:"memberships"`
 	TenantRequired     bool                    `json:"tenant_required"`
-	Capabilities       CurrentUserCapabilities `json:"capabilities"`
+	// SingleTenant 是单租户外壳的有效开关投影（A16），前端据此判定受限会话
+	// 是否停在邀请引导页；关闭外壳时为 false。
+	SingleTenant bool                    `json:"single_tenant"`
+	Capabilities CurrentUserCapabilities `json:"capabilities"`
 }
 
 // TenantListData is the data object of tenant list endpoints.

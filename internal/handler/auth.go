@@ -826,6 +826,10 @@ func (h *AuthHandler) GetCurrentUser(c *gin.Context) {
 			"tenant":              dto.NewTenantResponse(ctx, tenant),
 			"memberships":         memberships,
 			"tenant_required":     tenant == nil,
+			// A16：单租户外壳投影。前端用它判定遗留用户（旧空间 active +
+			// 默认空间 pending）是否仍停留在邀请引导页；与 /auth/capabilities
+			// 同源（未接线时按 D47 默认 true）。
+			"single_tenant": h.singleTenantEnabled(),
 			"capabilities": gin.H{
 				"can_create_tenant":      canCreateTenant,
 				"auto_accept_invitation": autoAcceptInvitation,

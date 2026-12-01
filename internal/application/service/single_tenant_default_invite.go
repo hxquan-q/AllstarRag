@@ -66,6 +66,27 @@ func (s *tenantInvitationService) acceptingDefaultSpaceInvite(
 	return s.singleTenant.IsEnabled() && inv.TenantID == s.singleTenant.DefaultTenantID()
 }
 
+// addTokenAcceptMembership 写入 token 接受者（登录用户）的成员关系。
+//
+// 与 addInviteeMembership 的区别只有目标用户来源：邀请链接按 token 定位
+// 邀请行，接受者是当前登录用户，不能用邀请行的 InviteeUserID（分享链接
+// 行为空）。默认空间邀请同样走不带守卫的窄接口；其它邀请保持既有守卫
+// 路径。
+func (s *tenantInvitationService) addTokenAcceptMembership(
+	ctx context.Context,
+	writer singleSpaceMemberWriter,
+	inv *types.TenantInvitation,
+	userID string,
+) (*types.TenantMember, error) {
+	if s.acceptingDefaultSpaceInvite(inv) {
+		if joiner, ok := writer.(defaultSpaceInviteMemberWriter); ok {
+			return joiner.addMemberToDefaultSpaceLocked(
+				ctx, userID, inv.TenantID, inv.Role, inv.InvitedBy)
+		}
+	}
+	return writer.addMemberLocked(ctx, userID, inv.TenantID, inv.Role, inv.InvitedBy)
+}
+
 // addInviteeMembership 写入被邀请人的成员关系。默认空间邀请走不带守卫的
 // 窄接口；其它邀请（以及不支持该能力的替身）保持既有守卫路径。
 func (s *tenantInvitationService) addInviteeMembership(
