@@ -60,32 +60,13 @@ func NewTenantInvitationHandler(
 }
 
 // WithSingleTenantService 注入单租户外壳开关（A11/A5）。保持构造函数签名
-// 不变；未接线时按关闭处理，收件箱返回全量。
-func (h *TenantInvitationHandler) WithSingleTenantService(svc interfaces.SingleTenantService) *TenantInvitationHandler {
+// 不变；未接线时按关闭处理，收件箱返回全量。实现见
+// tenant_invitation_scope.go。
+func (h *TenantInvitationHandler) WithSingleTenantService(
+	svc interfaces.SingleTenantService,
+) *TenantInvitationHandler {
 	h.singleTenant = svc
 	return h
-}
-
-// singleTenantEnabled 返回外壳是否开启（只读注入服务，不直接读配置）。
-func (h *TenantInvitationHandler) singleTenantEnabled() bool {
-	return h.singleTenant != nil && h.singleTenant.IsEnabled()
-}
-
-// scopedInvitationRows 在单租户开启时只保留默认空间邀请；关闭时原样返回。
-func (h *TenantInvitationHandler) scopedInvitationRows(
-	rows []*types.TenantInvitation,
-) []*types.TenantInvitation {
-	if !h.singleTenantEnabled() {
-		return rows
-	}
-	defaultTenantID := h.singleTenant.DefaultTenantID()
-	scoped := make([]*types.TenantInvitation, 0, len(rows))
-	for _, inv := range rows {
-		if inv != nil && inv.TenantID == defaultTenantID {
-			scoped = append(scoped, inv)
-		}
-	}
-	return scoped
 }
 
 // createInvitationRequest is the JSON body for POST /tenants/:id/invitations.
@@ -597,22 +578,6 @@ func (h *TenantInvitationHandler) CountMyPendingInvitations(c *gin.Context) {
 		"success": true,
 		"data":    gin.H{"pending_count": count},
 	})
-}
-
-// pendingInvitationCount 返回 pending 邀请数。单租户开启时与列表同口径：
-// 只统计默认空间，避免「角标 N、收件箱为空」的幽灵待办（A5）。
-func (h *TenantInvitationHandler) pendingInvitationCount(
-	ctx context.Context,
-	caller string,
-) (int64, error) {
-	if !h.singleTenantEnabled() {
-		return h.invitationService.CountPendingByInvitee(ctx, caller)
-	}
-	rows, err := h.invitationService.ListByInvitee(ctx, caller, false)
-	if err != nil {
-		return 0, err
-	}
-	return int64(len(h.scopedInvitationRows(rows))), nil
 }
 
 // AcceptMyInvitation godoc
