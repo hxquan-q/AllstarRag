@@ -125,7 +125,7 @@ func TestP2R2A6InvitationRoleSwitchClosure(t *testing.T) {
 		member, err := env.inviteSvc.Accept(ctx, inv.ID, user.ID)
 		require.NoError(t, err, "关闭外壳时既有 active 关系的接受仍应幂等成功")
 		require.Equal(t, types.TenantRoleViewer, member.Role,
-			"enabled=false 必须回到旧幂等语义：既有 active viewer 保持原角色，不被改写成邀请角色 admin")
+			"enabled=false 必须回到旧幂等语义：既有 active viewer 保持原角色，不改写成邀请角色")
 		require.Equal(t, types.TenantMemberStatusActive, member.Status)
 	})
 
@@ -171,6 +171,6 @@ func TestP2R2A6InvitationRoleSwitchClosure(t *testing.T) {
 		member, err := env.inviteSvc.Accept(ctx, inv.ID, user.ID)
 		require.NoError(t, err)
 		require.Equal(t, types.TenantRoleAdmin, member.Role,
-			"存在 pending 邀请时，登录自动补的 viewer 不能抢在邀请前面，接受后必须拿到邀请角色 admin")
+			"存在 pending 邀请时，登录自动补的 viewer 不能抢在邀请前面，接受后必须拿到邀请角色")
 	})
 }
