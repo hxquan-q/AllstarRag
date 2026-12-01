@@ -64,6 +64,11 @@ func newP2LifecycleEnv(t *testing.T, enabled bool) *p2LifecycleEnv {
 	userSvc.(interface {
 		WithSingleTenantService(interfaces.SingleTenantService)
 	}).WithSingleTenantService(t08Shell{enabled: enabled})
+	// A14：生产 provideUserService 已注入邀请仓储；测试夹具必须同样真实接线，
+	// 否则登录侧「有 pending 邀请时不抢先写 viewer」分支永远不会被执行。
+	userSvc.(interface {
+		WithInvitationRepository(interfaces.TenantInvitationRepository)
+	}).WithInvitationRepository(invitations)
 	return &p2LifecycleEnv{
 		db: db, users: users, members: members, invitations: invitations,
 		memberSvc: memberSvc, inviteSvc: inviteSvc, userSvc: userSvc,
