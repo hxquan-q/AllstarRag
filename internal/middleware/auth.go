@@ -319,7 +319,8 @@ func authenticateJWTUser(
 		// 数据路由继续按 A9 fail-closed 拒绝，不放宽业务接口。
 		if isTenantOptionalAPI(c.Request.URL.Path, c.Request.Method) {
 			logger.Warnf(ctx,
-				"[auth] identity route with no active membership; attaching tenantless session: user=%s tenant=%d path=%s",
+				"[auth] identity route without active membership; "+
+					"attaching tenantless session: user=%s tenant=%d path=%s",
 				user.ID, targetTenantID, c.Request.URL.Path)
 			attachTenantlessUserContext(c, user)
 			return true
