@@ -14,8 +14,8 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import * as vue from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
-import { fixture } from '../../test-utils/vueFixture.ts'
-import { classPresent, compileTemplate, renderWith } from '../../views/singleTenantSurfaces.helpers.ts'
+import { fixture } from '../../../test-utils/vueFixture.ts'
+import { classPresent, compileTemplate, renderWith } from '../../singleTenantSurfaces.helpers.ts'
 import * as pageLink from '../../../utils/assistantPageLink'
 
 const CARD = new URL('./OpenPageCard.vue', import.meta.url)
