@@ -399,12 +399,11 @@ export const useAuthStore = defineStore('auth', () => {
 
     const tenantSnapshot = response.data?.tenant
     const list = response.data?.memberships
-    const singleTenantCapability = response.data?.capabilities?.single_tenant
     // A12 双保险：单租户受限会话（memberships 为空）即使 /auth/me 带回了
     // home tenant，也不能当作有效空间；否则 onboarding 会立即跳平台页，
     // 邀请入口不可达。后端契约（tenant=null）修复后这里行为不变。
     const restrictedSingleTenant =
-      (singleTenant.value || singleTenantCapability === true) &&
+      (singleTenant.value || response.data?.capabilities?.single_tenant === true) &&
       (!Array.isArray(list) || list.length === 0)
     if (tenantSnapshot && !restrictedSingleTenant) {
       setTenant({
@@ -434,6 +433,7 @@ export const useAuthStore = defineStore('auth', () => {
 
     setAccessRevoked(response.data?.capabilities?.access_revoked === true)
 
+    const singleTenantCapability = response.data?.capabilities?.single_tenant
     if (typeof singleTenantCapability === 'boolean') {
       setSingleTenant(singleTenantCapability)
     }
