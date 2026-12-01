@@ -192,3 +192,44 @@
     color: var(--td-brand-color);
 }
 
+/* 客户移动态：建议问题从“标签云”改成可完整阅读的单列卡片。
+   桌面标签云的截断在手机上会隐藏问题主体；这里只允许在客户壳内命中，
+   管理端/桌面端布局保持不变。 */
+@media (max-width: 1023px) {
+    html[data-customer="true"] .customer-shell .suggested-questions-container {
+        padding-left: 12px;
+        padding-right: 12px;
+    }
+
+    html[data-customer="true"] .customer-shell .suggested-questions-grid {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 8px;
+    }
+
+    html[data-customer="true"] .customer-shell .suggested-question-card {
+        width: 100%;
+        min-height: 44px;
+        align-items: flex-start;
+        padding: 10px 12px;
+    }
+
+    html[data-customer="true"] .customer-shell .suggested-question-text {
+        flex: 1;
+        overflow: visible;
+        text-overflow: clip;
+        white-space: normal;
+        overflow-wrap: anywhere;
+    }
+
+    html[data-customer="true"] .customer-shell .suggested-question-badge {
+        margin-top: 2px;
+    }
+
+    html[data-customer="true"] .customer-shell .suggested-questions-refresh {
+        width: 44px;
+        height: 44px;
+        margin: -12px -12px -12px 0;
+    }
+}
+
