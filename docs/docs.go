@@ -40674,6 +40674,9 @@ const docTemplate = `{
                 "preference_defaults": {
                     "$ref": "#/definitions/internal_handler.PreferenceDefaults"
                 },
+                "single_tenant": {
+                    "type": "boolean"
+                },
                 "tenant": {
                     "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_handler_dto.TenantResponse"
                 },
