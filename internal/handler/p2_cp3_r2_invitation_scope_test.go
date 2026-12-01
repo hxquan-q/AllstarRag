@@ -51,7 +51,7 @@ func (s r2ScopeShell) DefaultRole() string      { return string(types.TenantRole
 // 兼容 handler / service 两种注入点与不同返回签名；没有该能力时 no-op。
 func r2WireSingleTenant(target any, shell interfaces.SingleTenantService) {
 	rv := reflect.ValueOf(target)
-	if !rv.IsValid() || rv.Kind() != reflect.Ptr || rv.IsNil() {
+	if !rv.IsValid() || rv.Kind() != reflect.Pointer || rv.IsNil() {
 		return
 	}
 	method := rv.MethodByName("WithSingleTenantService")

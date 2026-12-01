@@ -58,7 +58,7 @@ func TestP2R2A11RestrictedSessionCanReadAuthMe(t *testing.T) {
 	ok, status, ctx := p2R2Authenticate(t, user, p2R2InvitedMemberService(), http.MethodGet, "/api/v1/auth/me")
 	require.True(t, ok, "invited 受限会话必须放行 /auth/me（当前 403）")
 	require.Equal(t, http.StatusOK, status)
-	require.Equal(t, "p2-a11", mustUserID(t, ctx), "tenantless 会话仍要带 user 身份")
+	require.Equal(t, "p2-a11", mustUserID(ctx, t), "tenantless 会话仍要带 user 身份")
 	_, hasTenant := types.TenantIDFromContext(ctx)
 	require.False(t, hasTenant, "受限会话不得伪装成 10024 的有效空间")
 }
@@ -70,7 +70,7 @@ func TestP2R2A11RestrictedSessionCanListInvitations(t *testing.T) {
 		t, user, p2R2InvitedMemberService(), http.MethodGet, "/api/v1/me/invitations")
 	require.True(t, ok, "invited 受限会话必须放行 /me/invitations（当前 403）")
 	require.Equal(t, http.StatusOK, status)
-	require.Equal(t, "p2-a11", mustUserID(t, ctx))
+	require.Equal(t, "p2-a11", mustUserID(ctx, t))
 }
 
 // A11-1c：受限 invited 会话必须能接受自己的邀请（accept 路由 200 的入口）。
@@ -84,7 +84,7 @@ func TestP2R2A11RestrictedSessionCanAcceptInvitation(t *testing.T) {
 			t, user, p2R2InvitedMemberService(), http.MethodPost, path)
 		require.True(t, ok, "invited 受限会话必须放行 %s（当前 403）", path)
 		require.Equal(t, http.StatusOK, status)
-		require.Equal(t, "p2-a11", mustUserID(t, ctx))
+		require.Equal(t, "p2-a11", mustUserID(ctx, t))
 	}
 }
 
@@ -119,7 +119,7 @@ func TestP2R2A11TenantlessSessionKeepsExistingSplit(t *testing.T) {
 	ok, status, ctx := p2R2Authenticate(t, user, svc, http.MethodGet, "/api/v1/auth/me")
 	require.True(t, ok, "tenantless 会话的 /auth/me 必须放行")
 	require.Equal(t, http.StatusOK, status)
-	require.Equal(t, "p2-no-home", mustUserID(t, ctx))
+	require.Equal(t, "p2-no-home", mustUserID(ctx, t))
 }
 
 // A11-2 守卫：已有 active 成员行的普通用户，identity 路由仍应拿到完整
@@ -143,7 +143,7 @@ func TestP2R2A11ActiveMemberKeepsFullSessionOnIdentityRoute(t *testing.T) {
 	require.Equal(t, http.StatusOK, status)
 }
 
-func mustUserID(t *testing.T, ctx context.Context) string {
+func mustUserID(ctx context.Context, t *testing.T) string {
 	t.Helper()
 	uid, ok := types.UserIDFromContext(ctx)
 	require.True(t, ok, "会话必须带 user id")

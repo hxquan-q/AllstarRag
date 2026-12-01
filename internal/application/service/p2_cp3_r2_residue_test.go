@@ -31,7 +31,7 @@ import (
 // 能力时保持未接线（用例红灯），不做任何放宽。
 func p2R2WireSingleTenant(target any, shell interfaces.SingleTenantService) {
 	rv := reflect.ValueOf(target)
-	if !rv.IsValid() || rv.Kind() != reflect.Ptr || rv.IsNil() {
+	if !rv.IsValid() || rv.Kind() != reflect.Pointer || rv.IsNil() {
 		return
 	}
 	method := rv.MethodByName("WithSingleTenantService")
