@@ -278,6 +278,27 @@ func TestP2R3A12TenantlessAuthMeReturnsNoTenant(t *testing.T) {
 	require.Equal(t, true, data["tenant_required"])
 }
 
+// A12-5（守卫）：关闭单租户外壳时保留旧的 users.tenant_id 回退，
+// 防止 A12 修复把多空间模式的既有 /auth/me 语义一并改掉。
+func TestP2R3A12DisabledShellKeepsHomeTenantFallback(t *testing.T) {
+	env := newP2R3Env(t, false)
+	user := &types.User{ID: "p2-r3-a12-disabled", TenantID: p2R3Tenant, IsActive: true}
+	ctx := context.WithValue(context.Background(), types.UserContextKey, user)
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/auth/me", nil).WithContext(ctx)
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = req
+
+	env.authHandler.GetCurrentUser(c)
+
+	require.Equal(t, http.StatusOK, rec.Code)
+	data := p2R3Data(t, rec)
+	tenant, ok := data["tenant"].(map[string]any)
+	require.True(t, ok, "关闭单租户时必须保留 home tenant 回退: %v", data["tenant"])
+	require.Equal(t, float64(p2R3Tenant), tenant["id"])
+	require.Equal(t, false, data["tenant_required"])
+}
+
 // A13-1/2/4：enabled=false 时身份级放行必须回到旧 403（active 成员不受影响）。
 func TestP2R3A13IdentityRoutesRestoreForbiddenWhenDisabled(t *testing.T) {
 	env := newP2R3Env(t, false)

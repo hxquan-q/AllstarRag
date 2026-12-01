@@ -59,6 +59,11 @@ func newP2LifecycleEnv(t *testing.T, enabled bool) *p2LifecycleEnv {
 	tokenRepo := &stubAuthTokenRepo{tokens: map[string]*types.AuthToken{}}
 	memberSvc := NewTenantMemberService(members, nil, users, tokenRepo)
 	inviteSvc := NewTenantInvitationService(invitations, memberSvc, nil)
+	// R3 复验：生产容器给邀请服务注入了单租户外壳；夹具必须同样接线，
+	// 否则 fail-safe 收紧后默认空间邀请会被一号一空间守卫误伤（A6/A14-4）。
+	inviteSvc.(interface {
+		WithSingleTenantService(interfaces.SingleTenantService)
+	}).WithSingleTenantService(t08Shell{enabled: enabled})
 	tenants := newT08TenantService(p2DefaultTenant, t08PlatformTenant, t08OtherTenant)
 	userSvc := NewUserService(&config.Config{Auth: &config.AuthConfig{}}, users, tokenRepo, tenants, memberSvc, nil)
 	userSvc.(interface {

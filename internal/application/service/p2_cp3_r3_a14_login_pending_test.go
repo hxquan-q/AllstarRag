@@ -111,3 +111,39 @@ func TestP2R3A14ExistingAccountAcceptsDefaultInvitationWithoutViewer(t *testing.
 	require.NotNil(t, oldRow, "旧空间成员关系必须保留（P4 统一收敛）")
 	require.Equal(t, types.TenantMemberStatusActive, oldRow.Status)
 }
+
+// A14 fail-safe 守卫：邀请服务未注入单租户外壳（singleTenant 为 nil）时，
+// 默认空间邀请不得被误判为「默认空间例外」，仍必须被一号一空间守卫拒绝。
+// 防止将来漏接线绕过 AC-15/16 的跨空间校验。
+func TestP2R3A14UnwiredShellStillEnforcesSingleSpaceGuard(t *testing.T) {
+	ctx := context.Background()
+	env := newP2LifecycleEnv(t, true)
+	user := env.seedUser(t, "p2-r3-a14-unwired", "p2-r3-a14-unwired@example.com", t08OtherTenant)
+	env.seedMember(t, user.ID, t08OtherTenant, types.TenantRoleViewer, types.TenantMemberStatusActive)
+
+	inv := &types.TenantInvitation{
+		TenantID: p2DefaultTenant, InviteeUserID: user.ID, Role: types.TenantRoleAdmin,
+		Status: types.TenantInvitationStatusPending, ExpiresAt: time.Now().Add(time.Hour),
+	}
+	require.NoError(t, env.invitations.Create(ctx, inv))
+
+	// 故意不调用 WithSingleTenantService：外壳保持 nil，等价于漏接线。
+	unwired := NewTenantInvitationService(env.invitations, env.memberSvc, nil)
+
+	_, err := unwired.Accept(ctx, inv.ID, user.ID)
+	require.ErrorIs(t, err, ErrUserAlreadyInSpace,
+		"未注入外壳时默认空间邀请必须继续被一号一空间守卫拒绝（fail-safe）")
+	require.Empty(t, env.unscopedMembers(t, user.ID, p2DefaultTenant),
+		"被守卫拒绝时不得写入默认空间成员行")
+
+	row, err := env.members.Get(ctx, user.ID, t08OtherTenant)
+	require.NoError(t, err)
+	require.NotNil(t, row)
+	require.Equal(t, types.TenantMemberStatusActive, row.Status, "旧空间关系不受影响")
+
+	stored, err := env.invitations.GetByID(ctx, inv.ID)
+	require.NoError(t, err)
+	require.NotNil(t, stored)
+	require.Equal(t, types.TenantInvitationStatusPending, stored.Status,
+		"守卫拒绝必须在 MarkStatusIfPending 之前，邀请保持 pending")
+}
