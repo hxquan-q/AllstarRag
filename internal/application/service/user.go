@@ -1534,13 +1534,17 @@ func (s *userService) generateTokensForTenant(
 	user *types.User,
 	activeTenantID uint64,
 ) (accessToken, refreshToken string, err error) {
+	// 每次签发都带唯一 jti：同一秒内签出的 refresh token 否则字节完全相同，
+	// 轮换后旧行已撤销、新行同值，按值查 token 可能命中已撤销行（A18-7）。
+	now := time.Now()
 	// Generate access token (expires in 24 hours)
 	accessClaims := jwt.MapClaims{
 		"user_id":   user.ID,
 		"email":     user.Email,
 		"tenant_id": activeTenantID,
-		"exp":       time.Now().Add(24 * time.Hour).Unix(),
-		"iat":       time.Now().Unix(),
+		"exp":       now.Add(24 * time.Hour).Unix(),
+		"iat":       now.Unix(),
+		"jti":       uuid.New().String(),
 		"type":      "access",
 	}
 
@@ -1553,8 +1557,9 @@ func (s *userService) generateTokensForTenant(
 	// Generate refresh token (expires in 7 days)
 	refreshClaims := jwt.MapClaims{
 		"user_id": user.ID,
-		"exp":     time.Now().Add(7 * 24 * time.Hour).Unix(),
-		"iat":     time.Now().Unix(),
+		"exp":     now.Add(7 * 24 * time.Hour).Unix(),
+		"iat":     now.Unix(),
+		"jti":     uuid.New().String(),
 		"type":    "refresh",
 	}
 
