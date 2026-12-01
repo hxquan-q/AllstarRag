@@ -1874,33 +1874,6 @@ func tenantIDFromClaims(claims jwt.MapClaims, fallback uint64) uint64 {
 	return fallback
 }
 
-// activeTenantIDFromClaims is ValidateToken's projection of the JWT
-// tenant_id claim. It differs from tenantIDFromClaims on one point: a
-// present, non-negative claim is returned verbatim, so the explicit
-// tenant_id=0 minted for a single-tenant restricted session stays 0
-// instead of collapsing into the user's home tenant. The auth middleware
-// needs that distinction to resolve the default workspace (A17); missing
-// or malformed claims keep the legacy home-tenant fallback.
-func activeTenantIDFromClaims(claims jwt.MapClaims, fallback uint64) uint64 {
-	raw, ok := claims["tenant_id"]
-	if !ok {
-		return fallback
-	}
-	switch v := raw.(type) {
-	case float64:
-		if v >= 0 {
-			return uint64(v)
-		}
-	case int64:
-		if v >= 0 {
-			return uint64(v)
-		}
-	case uint64:
-		return v
-	}
-	return fallback
-}
-
 // RefreshToken refreshes access token using refresh token
 func (s *userService) RefreshToken(
 	ctx context.Context,
