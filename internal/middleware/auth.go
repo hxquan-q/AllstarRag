@@ -444,17 +444,6 @@ func resolveTargetTenant(
 	// 默认 target = JWT 里的 tenant_id（来自登录或 /auth/switch-tenant），
 	// 兼容 ValidateToken 的 fallback：claim 缺失时 jwtTenantID == user.TenantID。
 	targetTenantID = jwtTenantID
-	if targetTenantID == 0 {
-		// A17：单租户外壳开启时，token 的显式 tenant_id=0（受限会话）不回落
-		// users.tenant_id（旧 home），只认默认空间的 active 成员；没有就保持
-		// tenantless。关闭外壳时保留上游回退：先 home，再首个 active 成员空间。
-		if defaultTenantID := singleTenantDefaultTenantID(cfg); defaultTenantID > 0 {
-			targetTenantID, tenant = resolveDefaultSpaceTarget(
-				ctx, tenantService, memberService, user, defaultTenantID)
-			return targetTenantID, tenant, targetTenantID != user.TenantID, true
-		}
-		targetTenantID = user.TenantID
-	}
 
 	if tenantHeader := c.GetHeader("X-Tenant-ID"); tenantHeader != "" {
 		// 解析目标空间ID。畸形 / 零值必须显式拒绝：静默忽略会让坏掉的
@@ -489,6 +478,17 @@ func resolveTargetTenant(
 		return parsedTenantID, targetTenant, parsedTenantID != user.TenantID, true
 	}
 
+	if targetTenantID == 0 {
+		// A17：单租户外壳开启时，token 的显式 tenant_id=0（受限会话）不回落
+		// users.tenant_id（旧 home），只认默认空间的 active 成员；没有就保持
+		// tenantless。关闭外壳时保留上游回退：先 home，再首个 active 成员空间。
+		if defaultTenantID := singleTenantDefaultTenantID(cfg); defaultTenantID > 0 {
+			targetTenantID, tenant = resolveDefaultSpaceTarget(
+				ctx, tenantService, memberService, user, defaultTenantID)
+			return targetTenantID, tenant, targetTenantID != user.TenantID, true
+		}
+		targetTenantID = user.TenantID
+	}
 	if targetTenantID == 0 {
 		targetTenantID = resolveFirstMembershipTarget(ctx, user, memberService, tenantService)
 	}
