@@ -372,10 +372,9 @@ func authenticateJWTUser(
 //     membership, see IsTenantAccessible) and the tenant must exist. The
 //     fetched tenant is returned so the caller doesn't refetch it.
 //  2. JWT tenant claim (falling back to user.TenantID when the claim is 0).
-//     Exception (A17): when the single-tenant shell is on, an explicit
-//     tenant_id=0 resolves through the default workspace's active membership
-//     only; without one the session stays tenantless instead of falling back
-//     to the user's old home tenant.
+//     例外（A17）：单租户外壳开启时，显式 tenant_id=0 只按默认空间的
+//     active 成员关系解析；没有 active 成员关系时会话保持无租户，
+//     不回退到用户旧的 home 空间。
 //  3. First active membership — lets a tenantless session become usable as
 //     soon as an invitation is accepted (see resolveFirstMembershipTarget).
 //

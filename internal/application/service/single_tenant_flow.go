@@ -54,6 +54,46 @@ func (s *userService) singleTenantDefault() (uint64, types.TenantRole, error) {
 	return tenantID, role, nil
 }
 
+// singleTenantLoginTenantID 返回重新签发 token（登录/换发）应落到的空间。
+//
+// A18：只有默认空间存在未软删的 active 成员行时才返回默认空间；invited、
+// suspended、无成员行、软删行一律返回 0，保持受限会话。这里只读库状态，
+// 不补成员、不激活邀请——否则 tenant_id=0 的 refresh token 会被洗成默认
+// 空间身份（尤其是 enable_rbac=false 时会 fail-open 成 Admin）。
+func (s *userService) singleTenantLoginTenantID(
+	ctx context.Context,
+	user *types.User,
+) uint64 {
+	if user == nil {
+		return 0
+	}
+	tenantID, _, err := s.singleTenantDefault()
+	if err != nil {
+		logger.Warnf(ctx,
+			"single-tenant token issuance: default workspace unavailable for user %s: %v",
+			user.ID, err)
+		return 0
+	}
+	if s.memberService == nil {
+		logger.Warnf(ctx,
+			"single-tenant token issuance: membership service unavailable for user %s",
+			user.ID)
+		return 0
+	}
+	member, err := s.defaultSpaceMembership(ctx, user.ID, tenantID)
+	if err != nil {
+		logger.Warnf(ctx,
+			"single-tenant token issuance: membership lookup failed for user %s workspace %d: %v",
+			user.ID, tenantID, err)
+		return 0
+	}
+	if member == nil || member.DeletedAt.Valid ||
+		member.Status != types.TenantMemberStatusActive {
+		return 0
+	}
+	return tenantID
+}
+
 // singleTenantSession 把登录落到默认空间：补成员关系 → 用默认空间签发
 // token → 返回默认空间与过滤后的成员列表。
 //

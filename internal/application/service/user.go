@@ -1362,12 +1362,11 @@ func (s *userService) resolveLoginTenantID(ctx context.Context, user *types.User
 	if user == nil {
 		return 0
 	}
-	// 单租户外壳：refresh / GenerateTokens 等重新签发路径也固定默认空间，
-	// 避免旧偏好把会话带回已退役空间（T08 / AC-4）。
+	// 单租户外壳：refresh / GenerateTokens 等重新签发路径只按默认空间的
+	// active 成员签发。invited/suspended/无成员行/软删一律返回 0，保持登录
+	// 时签出的受限会话，避免 refresh 把 tenant_id=0 洗成默认空间身份（A18）。
 	if s.singleTenantEnabled() {
-		if tenantID, _, err := s.singleTenantDefault(); err == nil {
-			return tenantID
-		}
+		return s.singleTenantLoginTenantID(ctx, user)
 	}
 	pref := user.Preferences.LastActiveTenantID
 	if pref == nil || *pref == 0 || *pref == user.TenantID {
@@ -1764,12 +1763,10 @@ func (s *userService) ValidateToken(ctx context.Context, tokenString string) (*t
 		return nil, 0, errors.New("account is disabled")
 	}
 
-	// Extract active tenant from the JWT. Anything missing or unparseable
-	// falls back to the user's home tenant so old tokens (and tokens issued
-	// by code paths that don't yet set the claim) keep working. An explicit
-	// tenant_id=0 is kept as 0: single-tenant restricted sessions mint it and
-	// the auth middleware must resolve the default workspace instead of
-	// collapsing the session into the old home tenant (A17).
+	// 从 JWT 中取出 active tenant。claim 缺失或无法解析时回退到用户的 home
+	// 空间，保证旧 token（以及尚未写入 claim 的签发路径）继续可用。显式
+	// tenant_id=0 保持为 0：单租户受限会话会签发 0，auth middleware 必须据此
+	// 解析默认空间，而不是把会话折叠回旧的 home 空间（A17）。
 	activeTenantID := activeTenantIDFromClaims(claims, user.TenantID)
 
 	return user, activeTenantID, nil
