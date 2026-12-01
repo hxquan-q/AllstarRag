@@ -321,6 +321,27 @@ func TestP2R4A17NoDefaultMembershipStaysTenantless(t *testing.T) {
 		"无默认空间 active 成员时数据路由必须拒绝（当前 status=%d，旧空间 tenant=%d）", code, tenantID)
 }
 
+// A17-5b（预期红）：默认空间只有非 active 成员行（invited/suspended）时，
+// tenant=0 JWT 同样必须保持 tenantless——A17 只认 active 成员，不得把
+// 历史 invited 行（迁移 000054）或 suspended 行当作可用空间，更不得回落旧空间。
+func TestP2R4A17NonActiveDefaultMembershipStaysTenantless(t *testing.T) {
+	for _, status := range []types.TenantMemberStatus{
+		types.TenantMemberStatusInvited,
+		types.TenantMemberStatusSuspended,
+	} {
+		status := status
+		t.Run(string(status), func(t *testing.T) {
+			env, user, login := newP2R4A17LegacyRestrictedUser(t, true)
+			env.seedMember(t, user.ID, p2R4DefaultTenant, types.TenantRoleAdmin, status)
+
+			code, tenantID := p2R4A17ProbeTenant(t, env, login.Token)
+			require.Contains(t, []int{http.StatusForbidden, http.StatusConflict}, code,
+				"默认空间成员状态=%s 时数据路由必须拒绝（当前 status=%d，旧空间 tenant=%d）",
+				status, code, tenantID)
+		})
+	}
+}
+
 // A17-6a（守卫）：JWT tenant=10024 的 active 请求行为不变。
 func TestP2R4A17ActiveDefaultTenantJWTUnchanged(t *testing.T) {
 	env := newP2R4A17Env(t, true)
