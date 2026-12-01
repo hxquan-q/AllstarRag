@@ -308,6 +308,7 @@ func TestP2R4VValidateDisabledShellStillFiltersActiveWorkspace(t *testing.T) {
 	user := cp3HistoricUser()
 	user.TenantID = cp3FilterTenant
 	h := cp3BindingHandler(t, user)
+	h.WithSingleTenantService(r2ScopeShell{enabled: false})
 	disabled := false
 	h.configInfo.SingleTenant = &config.SingleTenantConfig{
 		Enabled:          &disabled,
@@ -328,6 +329,7 @@ func TestP2R4VValidateExplicitZeroClaimDisabledFallsBackToHomeFilter(t *testing.
 	user := cp3HistoricUser()
 	user.TenantID = cp3FilterTenant
 	h := cp3BindingHandler(t, user)
+	h.WithSingleTenantService(r2ScopeShell{enabled: false})
 	disabled := false
 	h.configInfo.SingleTenant = &config.SingleTenantConfig{
 		Enabled:          &disabled,
