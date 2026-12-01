@@ -10,7 +10,6 @@ package service
 import (
 	"context"
 
-	"github.com/Tencent/WeKnora/internal/config"
 	"github.com/Tencent/WeKnora/internal/types"
 )
 
@@ -55,17 +54,14 @@ func (s *tenantMemberService) enforceSingleSpaceIfNeeded(
 
 // acceptingDefaultSpaceInvite 判断本次邀请接受是否按默认空间处理。
 //
-// 外壳已接线时要求显式开启且邀请属于默认空间；未接线（局部 DI / 测试
-// 夹具）沿用 A6 的 nil=外壳开启约定，按内置默认空间 ID 识别。生产容器
-// 一定会注入外壳，不会走到未接线的兜底。
+// 只有外壳服务已注入且明确开启时才按默认空间识别；未接线（局部 DI /
+// 测试夹具）或开关关闭一律返回 false，让调用方继续执行一号一空间守卫
+// （fail-safe）。默认空间 ID 只认注入的 DefaultTenantID，不再用常量兜底。
 func (s *tenantInvitationService) acceptingDefaultSpaceInvite(
 	inv *types.TenantInvitation,
 ) bool {
-	if inv == nil {
+	if inv == nil || s.singleTenant == nil {
 		return false
-	}
-	if s.singleTenant == nil {
-		return inv.TenantID == config.DefaultSingleTenantTenantID
 	}
 	return s.singleTenant.IsEnabled() && inv.TenantID == s.singleTenant.DefaultTenantID()
 }
