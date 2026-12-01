@@ -13,12 +13,8 @@ package middleware
 // enabled=false、其它空间目标与平台级身份保持原有语义。
 
 import (
-	"context"
-
 	"github.com/Tencent/WeKnora/internal/config"
-	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
-	"github.com/Tencent/WeKnora/internal/types/interfaces"
 )
 
 // crossTenantSuperuserByConfig 判断平台级跨租户超管：用户属性与集群开关
@@ -46,25 +42,4 @@ func singleTenantDefaultSpaceMemberRequired(
 		return false
 	}
 	return true
-}
-
-// hasVisibleActiveMembership 查询可见（未软删）且 active 的成员行。
-// 查询失败按「无成员」处理，保持拒绝方向。
-func hasVisibleActiveMembership(
-	ctx context.Context,
-	memberService interfaces.TenantMemberService,
-	userID string,
-	tenantID uint64,
-) bool {
-	if memberService == nil || userID == "" || tenantID == 0 {
-		return false
-	}
-	member, err := memberService.GetMembership(ctx, userID, tenantID)
-	if err != nil {
-		logger.Warnf(ctx,
-			"[auth] default workspace membership lookup failed: user=%s tenant=%d err=%v",
-			userID, tenantID, err)
-		return false
-	}
-	return member != nil && member.Status == types.TenantMemberStatusActive
 }
