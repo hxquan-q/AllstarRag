@@ -594,6 +594,21 @@ html[data-customer="true"] {
         bottom: 0;
         z-index: 5;
     }
+
+    /* 真机键盘弹出时，浏览器会把仍处在垂直居中位置的输入框滚动到可视区顶部，
+       形成大片空白。输入区一旦聚焦就提前切到底部吸附布局，让键盘动画开始前
+       输入框已经在可视底部，减少 WebKit 自动 panning。仅限客户新对话页。 */
+    html[data-customer="true"] .dialogue-wrap.customer-shell .dialogue-answers:has(.create-chat-composer:focus-within) > :first-child {
+        margin-top: 0;
+    }
+
+    html[data-customer="true"] .dialogue-wrap.customer-shell .dialogue-answers:has(.create-chat-composer:focus-within) > :last-child {
+        margin-bottom: 0;
+    }
+
+    html[data-customer="true"] .dialogue-wrap.customer-shell .dialogue-answers:has(.create-chat-composer:focus-within) .create-chat-composer {
+        margin-top: auto;
+    }
 }
 
 /* T09 补充:高度链收口。.dialogue-wrap 是 flex 子项且 min-height:auto,

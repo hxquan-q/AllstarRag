@@ -21,7 +21,7 @@
           </template>
           <template v-else>
             <div class="user-name">{{ userName }}</div>
-            <div class="user-email">{{ userEmail }}</div>
+            <div v-if="userEmail" class="user-email">{{ userEmail }}</div>
           </template>
         </div>
     </div>
@@ -230,7 +230,12 @@ const userInfo = computed(() => ({
 }))
 
 const userName = computed(() => userInfo.value.username)
-const userEmail = computed(() => userInfo.value.email)
+// 云之家账号的 @yunzhijia.local 邮箱只是免登录 provisioning 的内部标识，
+// 不是员工真实联系方式；头像菜单不把这个无意义的长串展示给用户。
+const userEmail = computed(() => {
+  const email = userInfo.value.email
+  return email.endsWith('@yunzhijia.local') ? '' : email
+})
 const userAvatar = computed(() => userInfo.value.avatar)
 
 // 用户名首字母（用于无头像时显示）

@@ -76,6 +76,7 @@ interface Identity {
   isSystemAdmin?: boolean
   canAccessAllTenants?: boolean
   isCustomer?: boolean
+  email?: string
 }
 
 const IDENTITIES: Identity[] = [
@@ -96,7 +97,7 @@ async function mountUserMenu(t: TestContext, identity: Identity, reused?: Return
     memberships: [{ tenant_id: 1, tenant_name: 'A', role: identity.role }],
     selectedTenantName: 'A',
     tenant: { id: 1, name: 'A' },
-    user: { username: 'u', email: 'u@example.com', avatar: '' },
+    user: { username: 'u', email: identity.email ?? 'u@example.com', avatar: '' },
     effectiveTenantId: 1,
     currentTenantRole: identity.role,
     hasRole: (min: string) => {
@@ -160,6 +161,22 @@ for (const identity of IDENTITIES) {
     )
   })
 }
+
+
+
+test('头像菜单隐藏云之家合成邮箱，真实邮箱仍展示', async t => {
+  const f = fixture(t)
+  const synthetic = await mountUserMenu(t, {
+    label: '客户（viewer）', role: 'viewer', isCustomer: true, email: 'yzj_openid-001@yunzhijia.local',
+  }, f)
+  assert.equal(synthetic.userEmail, '')
+
+  const real = await mountUserMenu(t, {
+    label: '客户（viewer）', role: 'viewer', isCustomer: true, email: 'employee@example.com',
+  }, f)
+  assert.equal(real.userEmail, 'employee@example.com')
+})
+
 
 // ---------- 源码零残留（整块删除，含分隔线与处理函数） ----------
 
