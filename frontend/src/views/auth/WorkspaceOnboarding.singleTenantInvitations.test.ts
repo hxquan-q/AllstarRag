@@ -9,8 +9,9 @@
  *
  * 本文件断言修复后的行为：
  *   1. singleTenant + 无有效租户的引导页渲染「查看邀请」入口并挂载收件箱；
- *   2. 收件箱在 effectiveTenantId 为空时仍展示默认空间（10024）邀请，
- *      跨空间邀请仍被过滤。
+ *   2. 收件箱在 effectiveTenantId 为空时仍展示后端返回的默认空间（10024）
+ *      邀请；后端已按默认空间收窄，跨空间不出现由后端 handler 用例
+ *      TestP2R2A11InvitationScopeOnlyDefaultSpace 覆盖。
  *
  * 当前实现两项都失败（入口隐藏 / 列表被滤空）→ 红。
  */
@@ -136,13 +137,12 @@ test('A11 受限会话收件箱：effectiveTenantId 为空时仍展示默认空�
   const { vm } = f.component(DIALOG, {
     '@/stores/auth': { useAuthStore: () => authStore },
     '@/api/tenant/invitations': {
+      // 新口径：后端在单租户下已按默认空间收窄，只返回默认空间行；
+      // 前端直用 API 行，不再本地过滤跨空间。
       listMyInvitations: async () => ({
         success: true,
         data: {
-          invitations: [
-            invitation(1, 10024, '默认空间'),
-            invitation(2, 20000, '其他空间'),
-          ],
+          invitations: [invitation(1, 10024, '默认空间')],
         },
       }),
       acceptInvitation: async () => ({ success: true }),
@@ -156,6 +156,5 @@ test('A11 受限会话收件箱：effectiveTenantId 为空时仍展示默认空�
 
   const rendered = texts(renderWith(vm, renderDialog))
   assert.equal(rendered.includes('默认空间'), true,
-    '受限会话（effectiveTenantId=null）仍必须显示 10024 邀请（当前被过滤为空）')
-  assert.equal(rendered.includes('其他空间'), false, '跨空间邀请仍应被过滤')
+    '受限会话（effectiveTenantId=null）仍必须显示后端返回的 10024 邀请（当前被过滤为空）')
 })

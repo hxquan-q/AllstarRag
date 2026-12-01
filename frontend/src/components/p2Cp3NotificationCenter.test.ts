@@ -1,9 +1,11 @@
 /**
- * P2 CP3 修复轮红阶段（A5）：单租户下保留通知中心，只过滤跨空间邀请。
+ * P2 CP3（A5/A11）：单租户下保留通知中心，收件箱直用后端收窄结果。
  *
  * - UserMenu 的挂载断言在 singleTenantSurfaces.entries.test.ts（E4）改为「仍渲染」；
- * - 本文件验证邀请收件箱只展示当前空间（10024）的邀请，跨空间邀请被过滤；
- * - 并锁住通知中心仍能渲染自动化结果 / 工具审批待办（红阶段不改变它的数据源）。
+ * - 新口径：后端 /me/invitations 在单租户下已按默认空间收窄，前端直接使用
+ *   API 行、不再做本地 tenant 过滤；「跨空间不出现」由后端 handler 用例
+ *   TestP2R2A11InvitationScopeOnlyDefaultSpace 覆盖；
+ * - 并锁住通知中心仍能渲染自动化结果 / 工具审批待办（数据源未变）。
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -33,6 +35,7 @@ function invitation(id: number, tenantID: number, tenantName: string) {
 
 async function mountDialog(
   f: ReturnType<typeof fixture>, singleTenant: boolean, effectiveTenantId: number,
+  invitations = [invitation(1, 10024, '默认空间'), invitation(2, 20000, '其他空间')],
 ) {
   const authStore = {
     singleTenant,
@@ -40,7 +43,6 @@ async function mountDialog(
     user: { id: 'invitee' },
     setPendingInvitationCount() {},
   }
-  const invitations = [invitation(1, 10024, '默认空间'), invitation(2, 20000, '其他空间')]
   const { vm } = f.component(DIALOG, {
     '@/stores/auth': { useAuthStore: () => authStore },
     '@/api/tenant/invitations': {
@@ -56,11 +58,13 @@ async function mountDialog(
   return vm
 }
 
-test('A5 邀请收件箱：单租户只显示当前空间邀请，保留 10024', async t => {
-  const vm = await mountDialog(fixture(t), true, 10024)
+test('A5 邀请收件箱：单租户直用后端收窄结果，保留 10024', async t => {
+  // 后端在单租户下已按默认空间收窄，前端直用 API 行。mock 只回默认空间行，
+  // 模拟「后端已收窄」；不再断言前端本地过滤跨空间行——该责任已由后端
+  // handler 用例 TestP2R2A11InvitationScopeOnlyDefaultSpace 覆盖。
+  const vm = await mountDialog(fixture(t), true, 10024, [invitation(1, 10024, '默认空间')])
   const rendered = texts(renderWith(vm, renderDialog))
   assert.equal(rendered.includes('默认空间'), true, '10024 邀请必须可见可接受')
-  assert.equal(rendered.includes('其他空间'), false, '跨空间邀请应被过滤')
 })
 
 test('A5 邀请收件箱：关闭外壳时两个空间的邀请都显示（守卫）', async t => {
