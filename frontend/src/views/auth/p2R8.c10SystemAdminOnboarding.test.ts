@@ -27,7 +27,7 @@ function mountOnboarding(t: any, auth: any) {
 }
 
 function authStore(overrides: Record<string, unknown> = {}) {
-  return vue.reactive({
+  const base = {
     singleTenant: true,
     canCreateTenant: false,
     accessRevoked: false,
@@ -39,8 +39,15 @@ function authStore(overrides: Record<string, unknown> = {}) {
     refreshFromAuthMe: async () => true,
     fetchPendingInvitationCount: async () => {},
     logout() {},
-    ...overrides,
-  })
+  }
+  const merged: Record<string, unknown> = { ...base, ...overrides }
+  // 兼容实现从 user 字段读取系统管理员标记。
+  merged.user = {
+    id: 'p2-r8-c10',
+    is_system_admin: merged.isSystemAdmin === true,
+    can_access_all_tenants: merged.canAccessAllTenants === true,
+  }
+  return vue.reactive(merged)
 }
 
 // C10-2（预期红）：系统管理员无成员记录 → 系统设置页。
