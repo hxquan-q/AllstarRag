@@ -89,6 +89,8 @@ export function pageLinkLocation(
       }
     case 'agent_editor':
       if (!link.agent_id) return null
+      // D5：单租户下智能体分享分区已隐藏，点击只会落到基础设置，不产出误导链接。
+      if (options.singleTenant === true && (link.section || '').trim().toLowerCase() === 'share') return null
       return {
         path: '/platform/agents',
         query: { edit: link.agent_id, ...(link.section ? { section: link.section } : {}) },

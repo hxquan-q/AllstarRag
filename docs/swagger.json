@@ -1835,7 +1835,7 @@
         },
         "/auth/register-by-invite": {
             "post": {
-                "description": "通过共享邀请链接 token 完成注册，仅 self_serve / invite_register 模式允许。\n注册者自填邮箱（与 token 不绑定）；注册成功后自动加入对应空间。\n单租户外壳开启时邀请指向非默认空间会被强制加入默认空间并降为 viewer。",
+                "description": "通过共享邀请链接 token 完成注册，仅 self_serve / invite_register 模式允许。\n注册者自填邮箱（与 token 不绑定）；注册成功后自动加入对应空间。\n单租户外壳开启时邀请指向非默认空间会被强制加入默认空间并降为 viewer。\n注册或入组失败时会物理删除刚创建的新账号并解除空间绑定，确保失败账号不可登录。\n分享链接注册成功后即已加入对应空间；实名邀请仍需登录后到收件箱接受邀请，两者状态不同。\n邀请链接在注册完成前失效或被撤销时拒绝完成注册与入组，不创建可登录账号（410）。",
                 "consumes": [
                     "application/json"
                 ],

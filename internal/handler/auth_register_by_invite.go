@@ -125,6 +125,8 @@ func (h *AuthHandler) LookupInvitationByToken(c *gin.Context) {
 // @Description  注册者自填邮箱（与 token 不绑定）；注册成功后自动加入对应空间。
 // @Description  单租户外壳开启时邀请指向非默认空间会被强制加入默认空间并降为 viewer。
 // @Description  注册或入组失败时会物理删除刚创建的新账号并解除空间绑定，确保失败账号不可登录。
+// @Description  分享链接注册成功后即已加入对应空间；实名邀请仍需登录后到收件箱接受邀请，两者状态不同。
+// @Description  邀请链接在注册完成前失效或被撤销时拒绝完成注册与入组，不创建可登录账号（410）。
 // @Tags         认证
 // @Accept       json
 // @Produce      json
@@ -217,6 +219,17 @@ func (h *AuthHandler) RegisterByInvite(c *gin.Context) {
 				inv.ID, releaseErr)
 		}
 	}()
+
+	if forcedDefault {
+		// D6：预占名额与建号之间链接可能被撤销/过期。改投默认空间前再复核
+		// 一次邀请有效性；失效时直接 410，不建号、不写成员（defer 释放名额）。
+		if _, recheckErr := h.invitationSvc.LookupByToken(ctx, req.Token); recheckErr != nil {
+			logger.Errorf(ctx,
+				"register-by-invite: invitation %d invalidated before registration: %v", inv.ID, recheckErr)
+			replyInvitationGone(c)
+			return
+		}
+	}
 
 	user, err := h.userService.Register(ctx, &types.RegisterRequest{
 		Username:           req.Username,

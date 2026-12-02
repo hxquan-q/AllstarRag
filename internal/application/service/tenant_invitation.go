@@ -770,8 +770,13 @@ func (s *tenantInvitationService) finishTokenAccept(
 					s.reconcilePendingInvitation(ctx, inv.TenantID, newUserID, applied.Role)
 					return applied, nil
 				}
-				logger.Warnf(ctx,
-					"share-link %d role apply failed for user %s: %v", inv.ID, newUserID, applyErr)
+				// D2：激活/升级失败必须如实返回错误，不能回读旧成员冒充
+				// 成功；也不调用 reconcile，避免把同租户实名邀请静默消费掉。
+				if applyErr != nil {
+					logger.Errorf(ctx,
+						"share-link %d role apply failed for user %s: %v", inv.ID, newUserID, applyErr)
+					return nil, applyErr
+				}
 			}
 			existing, getErr := s.memberSvc.GetMembership(ctx, newUserID, inv.TenantID)
 			if getErr == nil && existing != nil {

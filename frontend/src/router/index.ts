@@ -418,7 +418,10 @@ router.beforeEach(async (to, from, next) => {
     }
   }
 
-  if (to.meta.requiresTenant !== false && !authStore.hasValidTenant) {
+  // D3：系统管理员/跨租户超管没有成员记录时仍要能到达系统设置（只放行约定路径）。
+  const adminSystemSettings = to.path === '/platform/settings' && to.query.section === 'system-global'
+    && (authStore.isSystemAdmin || authStore.canAccessAllTenants)
+  if (to.meta.requiresTenant !== false && !authStore.hasValidTenant && !adminSystemSettings) {
     next('/onboarding/workspace')
     return
   }
