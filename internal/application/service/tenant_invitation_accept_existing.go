@@ -18,8 +18,8 @@ import (
 )
 
 // hasAcceptableMembership 判断目标空间是否已有可复用的 active/invited 行。
-// 调用方在邀请仍是 pending 时调用；返回 true 后应在 MarkStatusIfPending
-// 成功后再调用 applyToExistingMembership。
+// 调用方在邀请仍是 pending 时调用；返回 true 后应先调用
+// applyToExistingMembershipForUser 写入角色，成功后再 MarkStatusIfPending。
 func (s *tenantInvitationService) hasAcceptableMembership(
 	ctx context.Context,
 	inv *types.TenantInvitation,
@@ -35,13 +35,16 @@ func (s *tenantInvitationService) hasAcceptableMembership(
 		existing.Status == types.TenantMemberStatusInvited, nil
 }
 
-// applyToExistingMembership 把邀请应用到目标空间的既有成员行，并回读
+// applyToExistingMembershipForUser 把邀请应用到目标空间的既有成员行，并回读
 // 最新行。只处理 active/invited；其它状态返回错误（不应由调用方走到）。
-func (s *tenantInvitationService) applyToExistingMembership(
+// userID 显式指定成员行所属用户：分享链接（token 接受）没有 InviteeUserID，
+// 接受者是当前登录用户，不能沿用邀请行的空 invitee。
+func (s *tenantInvitationService) applyToExistingMembershipForUser(
 	ctx context.Context,
 	inv *types.TenantInvitation,
+	userID string,
 ) (*types.TenantMember, error) {
-	existing, err := s.memberSvc.GetMembership(ctx, inv.InviteeUserID, inv.TenantID)
+	existing, err := s.memberSvc.GetMembership(ctx, userID, inv.TenantID)
 	if err != nil {
 		return nil, err
 	}
@@ -54,18 +57,18 @@ func (s *tenantInvitationService) applyToExistingMembership(
 		// 登录自动补的 viewer 不会抢在邀请前面（A6），admin 也不会被历史
 		// viewer 邀请降级。外壳关闭时保持旧幂等语义（角色不变）。
 		if s.shouldUpgradeExistingRole(ctx, inv, existing) {
-			if err := s.memberSvc.UpdateRole(ctx, inv.InviteeUserID, inv.TenantID, inv.Role); err != nil {
+			if err := s.memberSvc.UpdateRole(ctx, userID, inv.TenantID, inv.Role); err != nil {
 				return nil, err
 			}
 		}
 	case types.TenantMemberStatusInvited:
-		if err := s.activateInvitedMembership(ctx, inv); err != nil {
+		if err := s.activateInvitedMembership(ctx, inv, userID); err != nil {
 			return nil, err
 		}
 	default:
 		return nil, errors.New("membership is not active or invited")
 	}
-	updated, err := s.memberSvc.GetMembership(ctx, inv.InviteeUserID, inv.TenantID)
+	updated, err := s.memberSvc.GetMembership(ctx, userID, inv.TenantID)
 	if err != nil {
 		return nil, err
 	}
@@ -76,24 +79,18 @@ func (s *tenantInvitationService) applyToExistingMembership(
 }
 
 // shouldUpgradeExistingRole 判断是否把既有 active 行提升到邀请角色：
-//   - 外壳关闭时不做任何改写（旧幂等语义）；
-//   - 只升不降，viewer 邀请不得降级 admin/owner；
-//   - 只在能确认用户上下文（会员服务可读 home 空间）时改写，测试替身
-//     缺少用户仓储时保持既有「不覆盖真实成员」的幂等语义。
+//   - 外壳未接线或关闭时不做任何改写（旧幂等语义）；
+//   - 只升不降，viewer 邀请不得降级 admin/owner。
+//
+// C6：这里不再探测用户的 home 空间——该探测的结果从未参与角色判定，
+// 反而会在测试替身/局部装配缺少用户仓储时静默丢掉邀请角色。只升不降
+// 本身就足以保护既有成员，不需要额外上下文。
 func (s *tenantInvitationService) shouldUpgradeExistingRole(
-	ctx context.Context,
+	_ context.Context,
 	inv *types.TenantInvitation,
 	existing *types.TenantMember,
 ) bool {
-	if !s.roleUpgradeEnabled() || inv.Role.Level() <= existing.Role.Level() {
-		return false
-	}
-	reader, ok := s.memberSvc.(userHomeTenantReader)
-	if !ok {
-		return false
-	}
-	_, known := reader.getUserHomeTenant(ctx, inv.InviteeUserID)
-	return known
+	return s.roleUpgradeEnabled() && inv.Role.Level() > existing.Role.Level()
 }
 
 // activateInvitedMembership 委托会员服务的可选能力把 invited 行激活。
@@ -102,12 +99,13 @@ func (s *tenantInvitationService) shouldUpgradeExistingRole(
 func (s *tenantInvitationService) activateInvitedMembership(
 	ctx context.Context,
 	inv *types.TenantInvitation,
+	userID string,
 ) error {
 	activator, ok := s.memberSvc.(invitedMemberActivator)
 	if !ok {
 		return ErrMembershipAlreadyExists
 	}
 	_, err := activator.activateInvited(
-		ctx, inv.InviteeUserID, inv.TenantID, inv.Role, inv.InvitedBy)
+		ctx, userID, inv.TenantID, inv.Role, inv.InvitedBy)
 	return err
 }

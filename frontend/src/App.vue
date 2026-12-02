@@ -31,11 +31,14 @@ const authStore = useAuthStore()
 const capabilitiesStore = useCapabilitiesStore()
 // /auth/capabilities 是 single_tenant 的权威投影；镜像到 auth store，
 // 组件与路由统一消费 authStore.singleTenant（缺失 = false，兼容旧后端）。
+// C9：能力尚未 loaded 时不能镜像默认 false，否则会覆盖已确认的 true。
 watch(
   () => capabilitiesStore.singleTenant,
-  (enabled) => authStore.setSingleTenant(enabled === true),
-  { immediate: true },
-)
+  (enabled) => {
+    if (!capabilitiesStore.loaded) return
+    authStore.setSingleTenant(enabled === true)
+  },
+  { immediate: true })
 const settingsStore = useSettingsStore()
 // 登录 → 主界面的整页过渡只给客户版（AC-27）。管理员把 css 关掉，
 // Transition 只负责切换组件、不挂任何过渡类，行为与改造前一致（C6）。
@@ -98,10 +101,14 @@ const syncOIDCUserContext = async () => {
   if (typeof capabilities?.can_create_tenant === 'boolean') {
     authStore.setCanCreateTenant(capabilities.can_create_tenant)
   }
-  // /auth/me 目前未投影 single_tenant（权威值在 /auth/capabilities），
-  // 若后端将来补上则同步；缺失不动，避免覆盖能力 store 已写入的值。
-  if (typeof capabilities?.single_tenant === 'boolean') {
-    authStore.setSingleTenant(capabilities.single_tenant)
+  // C9：/auth/me 顶层 single_tenant 是本次响应的权威值（A16 后端已投影）；
+  // 旧后端缺失时才回落到 capabilities。先读顶层，避免迟到/缓存的能力覆盖。
+  const projectedSingleTenant = currentUserResponse.data.single_tenant
+  const capabilitySingleTenant = capabilities?.single_tenant
+  const effectiveSingleTenant =
+    typeof projectedSingleTenant === 'boolean' ? projectedSingleTenant : capabilitySingleTenant
+  if (typeof effectiveSingleTenant === 'boolean') {
+    authStore.setSingleTenant(effectiveSingleTenant)
   }
   authStore.setAccessRevoked(capabilities?.access_revoked === true)
   // Same active-vs-home reconciliation as Login.vue: if the OIDC login

@@ -124,6 +124,16 @@ const surfaces = computed(() =>
     : resolveOnboardingSurfaces(authStore.canCreateTenant, authStore.accessRevoked)
 )
 
+// C10-2：系统管理员（平台级）没有普通成员记录时，不能停在邀请引导页；
+// 单人租户下落到系统设置页，保留平台维护能力。普通受限用户不受影响。
+function systemAdminSettingsPath(): string | null {
+  if (!authStore.singleTenant) return null
+  if (!authStore.isSystemAdmin && !authStore.canAccessAllTenants) return null
+  if (authStore.hasValidTenant) return null
+  if ((authStore.memberships ?? []).length > 0) return null
+  return '/platform/settings?section=system-global'
+}
+
 async function loadPolicy() {
   policyLoading.value = true
   policyLoadFailed.value = false
@@ -141,6 +151,10 @@ async function loadPolicy() {
 
 onMounted(async () => {
   await loadPolicy()
+  const adminPath = systemAdminSettingsPath()
+  if (adminPath) {
+    await router.replace(adminPath)
+  }
 })
 
 watch(

@@ -6763,13 +6763,13 @@ export default {
   },
   inviteRegister: {
     bannerTitle: '「{tenant}」에 초대되었습니다',
-    bannerHint: '아래 정보를 입력해 가입을 완료하세요. 등록이 끝나면 자동으로 팀에 합류합니다.',
+    bannerHint: '아래 정보를 입력해 가입을 완료하세요. 초대는 대기 상태로 유지되며, 이 시스템(기본 공간)의 받은편지함에서 초대를 수락해야 팀에 참여합니다.',
     bannerHintLogin: '로그인하면 자동으로 팀에 합류됩니다.',
     noAccountTitle: '{brand} 계정이 없습니다. 새 계정을 만드시겠습니까?',
     createAccount: '새 계정 만들기',
     loginExisting: '이미 계정이 있습니다. 로그인',
     registerTitle: '새 계정 만들기',
-    registerHint: '이메일, 이름, 비밀번호를 입력하면 계정을 만들고 이 워크스페이스에 참여합니다.',
+    registerHint: '이메일, 이름, 비밀번호로 계정을 만든 뒤 이 시스템(기본 공간)의 받은편지함에서 초대를 수락하면 참여합니다.',
     passwordPolicyHint: '비밀번호는 8–32자이며 대문자, 소문자, 숫자, 특수 문자({specialChars})를 모두 포함해야 합니다.',
     passwordPolicyHintSimple: '비밀번호는 8–32자이며 영문자와 숫자를 모두 포함해야 합니다.',
     emailExists: '이미 등록된 이메일입니다. 로그인해 주세요.',
@@ -9531,7 +9531,7 @@ export default {
     },
     dialogs: {
       banTitle: '이 계정을 차단할까요?',
-      banBody: '이 계정은 더 이상 로그인할 수 없습니다. 다른 워크스페이스에도 속해 있으면 그곳에서도 비활성화됩니다.',
+      banBody: '차단은 즉시 적용됩니다. 이 계정은 모든 워크스페이스와 모든 로그인 세션에서 사용할 수 없게 됩니다.',
       banReason: '사유(선택)',
       unbanTitle: '이 계정의 차단을 해제할까요?',
       unbanBody: '이 계정은 다시 로그인할 수 있습니다. 기존 로그인 자격 증명은 복구되지 않으며 다시 로그인해야 합니다.',
@@ -9741,6 +9741,7 @@ export default {
   // 单租户外壳文案（T09 补充）：能力开启时主界面用「系统」口径，
   // 关闭或能力缺失时回退到原 key，旧部署文案不变。
   singleTenant: {
+    listScopeMine: '이 시스템',
     role: {
       owner: '소유자',
     },

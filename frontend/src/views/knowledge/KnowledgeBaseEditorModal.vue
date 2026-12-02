@@ -719,6 +719,16 @@ const copyKbId = async () => {
 
 const currentSection = ref<string>('basic')
 
+// C9：单租户开关迟到翻转时，已打开的分享分区退回基础设置，避免空白面板。
+watch(
+  () => authStore.singleTenant,
+  (enabled) => {
+    if (enabled && currentSection.value === 'share') {
+      currentSection.value = 'basic'
+    }
+  },
+)
+
 const onKbEditorFocusSection = (event: Event) => {
   const section = (event as CustomEvent<{ section?: string }>).detail?.section
   // 单租户下分享分区已隐藏，旧深链停回基础设置。

@@ -98,6 +98,7 @@ func (s *YunzhijiaLoginService) Login(
 	}
 
 	// 已有账号先校验状态，停用/封禁的账号不得触发成员关系修复。
+	var existingUser *types.User
 	if employee.UserID != nil {
 		user, userErr := s.userService.GetUserByID(ctx, *employee.UserID)
 		if userErr != nil {
@@ -106,9 +107,17 @@ func (s *YunzhijiaLoginService) Login(
 		if !user.IsActive {
 			return yunzhijiaRejected(yunzhijiaMsgAccountBlocked), nil
 		}
+		existingUser = user
 	}
 
-	user, err := s.provisioner.EnsureAccount(ctx, employee)
+	// C4：默认空间成员被暂停/软删时，登录必须先判状态再决定是否修复成员。
+	// 否则 EnsureAccount 会先补成员（复活 suspended / 重建软删行），随后
+	// 单租户会话看到的就是 active，等于绕过管理员移除操作。
+	if existingUser != nil && s.defaultSpaceRestricted(ctx, existingUser.ID) {
+		return s.restrictedSingleTenantLogin(ctx, existingUser)
+	}
+
+	user, err := s.provisioner.EnsureAccountForLogin(ctx, employee)
 	if err != nil {
 		return nil, err
 	}
@@ -124,18 +133,7 @@ func (s *YunzhijiaLoginService) Login(
 			return nil, sessionErr
 		}
 		if enabled {
-			return &types.LoginResponse{
-				Success:      true,
-				User:         user,
-				ActiveTenant: tenant,
-				Memberships:  memberships,
-				Token:        accessToken,
-				RefreshToken: refreshToken,
-				Capabilities: &types.LoginCapabilities{
-					CanCreateTenant: false,
-					AccessRevoked:   false,
-				},
-			}, nil
+			return yunzhijiaSessionResponse(user, tenant, memberships, accessToken, refreshToken), nil
 		}
 	}
 
@@ -145,10 +143,63 @@ func (s *YunzhijiaLoginService) Login(
 	}
 	memberships := s.userService.BuildLoginMemberships(ctx, user, activeTenant)
 
+	return yunzhijiaSessionResponse(user, activeTenant, memberships, accessToken, refreshToken), nil
+}
+
+// defaultSpaceRestricted 判断已有账号是否应在单租户登录中被限为受限会话。
+// 外壳未接线/关闭或会员服务不提供该探测能力时返回 false，保持旧开号语义。
+func (s *YunzhijiaLoginService) defaultSpaceRestricted(
+	ctx context.Context,
+	userID string,
+) bool {
+	gate, ok := s.userService.(defaultSpaceLoginGate)
+	if !ok {
+		return false
+	}
+	restricted, err := gate.defaultSpaceLoginRestricted(ctx, userID)
+	if err != nil {
+		logger.Warnf(ctx, "[Yunzhijia] 默认空间成员状态检查失败: user=%s err=%v", userID, err)
+		return false
+	}
+	return restricted
+}
+
+// restrictedSingleTenantLogin 跳过成员修复，直接用现有成员状态签发单租户
+// 会话（受限时 ActiveTenant 为 nil、memberships 为空、JWT tenant=0）。
+func (s *YunzhijiaLoginService) restrictedSingleTenantLogin(
+	ctx context.Context,
+	user *types.User,
+) (*types.LoginResponse, error) {
+	// 与 EnsureAccount 的复用闸门保持一致：员工标记缺失/已有密码时 fail-closed。
+	if err := checkReusableEmployeeAccount(user); err != nil {
+		return nil, err
+	}
+	issuer, ok := s.userService.(singleTenantSessionIssuer)
+	if !ok {
+		return nil, errors.New("yunzhijia: 单租户会话能力不可用")
+	}
+	tenant, memberships, accessToken, refreshToken, enabled, err := issuer.SingleTenantSession(ctx, user)
+	if err != nil {
+		return nil, err
+	}
+	if !enabled {
+		return nil, errors.New("yunzhijia: 单租户会话未启用")
+	}
+	return yunzhijiaSessionResponse(user, tenant, memberships, accessToken, refreshToken), nil
+}
+
+// yunzhijiaSessionResponse 统一构造登录成功响应，避免两处重复能力投影。
+func yunzhijiaSessionResponse(
+	user *types.User,
+	tenant *types.Tenant,
+	memberships []types.Membership,
+	accessToken string,
+	refreshToken string,
+) *types.LoginResponse {
 	return &types.LoginResponse{
 		Success:      true,
 		User:         user,
-		ActiveTenant: activeTenant,
+		ActiveTenant: tenant,
 		Memberships:  memberships,
 		Token:        accessToken,
 		RefreshToken: refreshToken,
@@ -156,7 +207,7 @@ func (s *YunzhijiaLoginService) Login(
 			CanCreateTenant: false,
 			AccessRevoked:   false,
 		},
-	}, nil
+	}
 }
 
 // yunzhijiaRejected 构造业务拒绝响应（Success=false，无 token）。

@@ -6763,13 +6763,13 @@ export default {
   },
   inviteRegister: {
     bannerTitle: 'You have been invited to join "{tenant}"',
-    bannerHint: 'Fill in the details below to register. You will join the team automatically once registration completes.',
+    bannerHint: 'Fill in the details below to register. The invitation stays pending — accept it from your inbox in this system (the default workspace) to join the team.',
     bannerHintLogin: 'Log in to join this team automatically.',
     noAccountTitle: 'You do not have a {brand} account yet. Would you like to create a new one?',
     createAccount: 'Create a new account',
     loginExisting: 'I already have an account — log in',
     registerTitle: 'Create a new account',
-    registerHint: 'Enter your email, name, and password to create an account and join this workspace.',
+    registerHint: 'Enter your email, name, and password to create an account. Then accept the invitation in your inbox to join this system.',
     passwordPolicyHint: 'Password must be 8–32 characters and include uppercase and lowercase letters, numbers, and special characters ({specialChars}).',
     passwordPolicyHintSimple: 'Password must be 8–32 characters and contain both letters and numbers.',
     emailExists: 'This email is already registered. Please log in instead.',
@@ -9531,7 +9531,7 @@ export default {
     },
     dialogs: {
       banTitle: 'Заблокировать этот аккаунт?',
-      banBody: 'Аккаунт больше не сможет войти. Если он также входит в другие рабочие пространства, он будет отключён и там.',
+      banBody: 'Блокировка действует немедленно: аккаунт будет ограничен во всех рабочих пространствах и во всех активных сессиях.',
       banReason: 'Причина (необязательно)',
       unbanTitle: 'Разблокировать этот аккаунт?',
       unbanBody: 'Аккаунт сможет снова войти. Прежние учётные данные не восстанавливаются, потребуется повторный вход.',
@@ -9741,6 +9741,7 @@ export default {
   // 单租户外壳文案（T09 补充）：能力开启时主界面用「系统」口径，
   // 关闭或能力缺失时回退到原 key，旧部署文案不变。
   singleTenant: {
+    listScopeMine: 'Эта система',
     role: {
       owner: 'Владелец',
     },

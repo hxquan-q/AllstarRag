@@ -75,6 +75,30 @@ func (r *tenantRepository) ListTenants(ctx context.Context) ([]*types.Tenant, er
 
 // SearchTenants searches tenants with pagination and filters
 func (r *tenantRepository) SearchTenants(ctx context.Context, keyword string, tenantID uint64, page, pageSize int) ([]*types.Tenant, int64, error) {
+	return r.searchTenants(ctx, keyword, tenantID, 0, page, pageSize)
+}
+
+// SearchTenantsExcluding is SearchTenants with one tenant ID removed from both
+// the COUNT and the page query. Single-tenant mode uses it to hide the platform
+// resource space without the "count first, filter the page later" skew.
+func (r *tenantRepository) SearchTenantsExcluding(
+	ctx context.Context,
+	keyword string,
+	tenantID, excludeID uint64,
+	page, pageSize int,
+) ([]*types.Tenant, int64, error) {
+	return r.searchTenants(ctx, keyword, tenantID, excludeID, page, pageSize)
+}
+
+// searchTenants is the shared implementation. excludeID == 0 disables the
+// exclusion; otherwise the row is dropped before COUNT so pagination stays
+// consistent.
+func (r *tenantRepository) searchTenants(
+	ctx context.Context,
+	keyword string,
+	tenantID, excludeID uint64,
+	page, pageSize int,
+) ([]*types.Tenant, int64, error) {
 	var tenants []*types.Tenant
 	var total int64
 
@@ -93,6 +117,9 @@ func (r *tenantRepository) SearchTenants(ctx context.Context, keyword string, te
 		query = query.Where(
 			"name LIKE ? ESCAPE ? OR description LIKE ? ESCAPE ?",
 			"%"+escaped+"%", likeEscapeChar, "%"+escaped+"%", likeEscapeChar)
+	}
+	if excludeID != 0 {
+		query = query.Where("id <> ?", excludeID)
 	}
 
 	// Count total

@@ -124,6 +124,7 @@ func (h *AuthHandler) LookupInvitationByToken(c *gin.Context) {
 // @Description  通过共享邀请链接 token 完成注册，仅 self_serve / invite_register 模式允许。
 // @Description  注册者自填邮箱（与 token 不绑定）；注册成功后自动加入对应空间。
 // @Description  单租户外壳开启时邀请指向非默认空间会被强制加入默认空间并降为 viewer。
+// @Description  注册或入组失败时会物理删除刚创建的新账号并解除空间绑定，确保失败账号不可登录。
 // @Tags         认证
 // @Accept       json
 // @Produce      json
@@ -257,19 +258,20 @@ func (h *AuthHandler) RegisterByInvite(c *gin.Context) {
 			return
 		}
 	} else if _, err := h.invitationSvc.AcceptByToken(ctx, req.Token, user.ID); err != nil {
-		// Race: link was revoked between Lookup and Accept. Keep the new
-		// account, but restore it to tenantless so it does not point at a
-		// tenant for which no membership was created. If even that repair
-		// fails, remove the half-provisioned identity.
+		// Race: link was revoked between Lookup and Accept. The account must
+		// not remain loginable: a tenantless account would be auto-joined to
+		// the default workspace on the next single-tenant login. Repair the
+		// home binding first (so a failed hard delete still leaves no tenant
+		// pointer), then physically remove the half-provisioned identity.
 		logger.Errorf(ctx, "register-by-invite: accept failed for user %s: %v", user.ID, err)
 		user.TenantID = 0
 		if rollbackErr := h.userService.UpdateUser(ctx, user); rollbackErr != nil {
 			logger.Errorf(ctx, "register-by-invite: failed to restore tenantless user %s: %v", user.ID, rollbackErr)
-			rollbackNewlyCreatedUser(ctx, h.userService, user.ID)
 		}
+		rollbackNewlyCreatedUser(ctx, h.userService, user.ID)
 		c.Error(&apperrors.AppError{
 			Code:     apperrors.ErrNotFound,
-			Message:  "invitation link is no longer valid; please log in to your new account",
+			Message:  "invitation link is no longer valid; please register again with a new link",
 			HTTPCode: http.StatusGone,
 		})
 		return

@@ -34,15 +34,29 @@ export interface ListUrlStateOptions {
   defaultScope: string
   /** Default creator filter when no `?creator=` is present. */
   defaultCreator?: CreatorFilter
+  /** 单租户模式：组织页已隐藏，旧 `?scope=<orgId>` 书签归一为默认 scope。 */
+  singleTenant?: boolean
+}
+
+/** 列表自身的 scope 值；其余（如组织 ID）都属于旧组织筛选。 */
+const LIST_SCOPE_VALUES = new Set(['all', 'mine', 'shared', 'favorites', 'recents', 'created', 'joined'])
+
+function normalizeScope(raw: string, opts: ListUrlStateOptions): string {
+  if (opts.singleTenant !== true) return raw
+  if (!raw || LIST_SCOPE_VALUES.has(raw)) return raw
+  return opts.defaultScope
 }
 
 export function useListUrlState(opts: ListUrlStateOptions): ListUrlState {
   const route = useRoute()
   const router = useRouter()
 
-  const initScope = typeof route.query.scope === 'string' && route.query.scope
-    ? route.query.scope
-    : opts.defaultScope
+  const initScope = normalizeScope(
+    typeof route.query.scope === 'string' && route.query.scope
+      ? route.query.scope
+      : opts.defaultScope,
+    opts,
+  )
 
   const initCreator: CreatorFilter =
     route.query.creator === 'mine' || route.query.creator === 'others' || route.query.creator === 'all'
@@ -95,7 +109,10 @@ export function useListUrlState(opts: ListUrlStateOptions): ListUrlState {
   watch(
     () => route.query,
     (q) => {
-      const ns = (typeof q.scope === 'string' && q.scope) ? q.scope : opts.defaultScope
+      const ns = normalizeScope(
+        (typeof q.scope === 'string' && q.scope) ? q.scope : opts.defaultScope,
+        opts,
+      )
       const nc: CreatorFilter =
         q.creator === 'mine' || q.creator === 'others' || q.creator === 'all'
           ? (q.creator as CreatorFilter)

@@ -272,7 +272,9 @@ func (h *TenantInvitationHandler) ListTenantInvitations(c *gin.Context) {
 
 // CreateInvitation godoc
 // @Summary      发出空间邀请
-// @Description  Owner 或普通管理员通过邮箱邀请已注册用户加入空间；只能分配 admin / viewer（owner 走开通/交接，contributor 停止分配）。开启 tenant.auto_accept_invitation 后被邀请人立即自动加入（响应为成员结构），否则需在 /me/invitations 接受后成为成员。
+// @Description  Owner 或普通管理员通过邮箱邀请已注册用户加入空间；只能分配 admin / viewer（owner 走开通/交接，contributor 停止分配）。
+// @Description  单租户外壳开启时不自动加入：实名邀请一律保持待接受，由被邀请人在收件箱接受后成为成员（默认空间的邀请接受有已批准的一号一空间例外）。
+// @Description  关闭外壳且开启 tenant.auto_accept_invitation 时被邀请人立即自动加入（响应为成员结构）。
 // @Tags         空间邀请
 // @Accept       json
 // @Produce      json
@@ -330,7 +332,9 @@ func (h *TenantInvitationHandler) CreateInvitation(c *gin.Context) {
 
 	// Auto-accept switch (tenant.auto_accept_invitation): skip the pending
 	// invitation and add the already-registered invitee as a member.
-	if h.systemSettingSvc != nil &&
+	// C5：单租户外壳开启时一律禁用 auto_accept——邀请必须保持待接受，由
+	// 被邀请人确认后再入组；关闭外壳时保留上游自动加入语义。
+	if !h.singleTenantEnabled() && h.systemSettingSvc != nil &&
 		h.systemSettingSvc.GetBool(ctx, "tenant.auto_accept_invitation", "WEKNORA_TENANT_AUTO_ACCEPT_INVITATION", false) {
 		if h.memberService == nil {
 			logger.Errorf(ctx, "auto_accept_invitation enabled but memberService is nil; tenant=%d", tenantID)
@@ -583,7 +587,8 @@ func (h *TenantInvitationHandler) CountMyPendingInvitations(c *gin.Context) {
 // AcceptMyInvitation godoc
 // @Summary      接受邀请
 // @Description  当前登录用户接受一条 pending 邀请；服务端会同时写入 tenant_members 行。
-// @Description  非超管账号已属于其他空间时返回 409（一号一空间）；历史 owner/contributor 邀请角色不可分配时返回 400。
+// @Description  非超管账号已属于其他空间时返回 409（一号一空间）；单租户外壳开启且邀请指向默认空间时豁免该限制（保留旧空间关系）。
+// @Description  历史 owner/contributor 邀请角色不可分配时返回 400。
 // @Tags         我的邀请
 // @Produce      json
 // @Param        inv_id  path  string  true  "邀请 ID"
@@ -665,8 +670,9 @@ type acceptInvitationByTokenRequest struct {
 
 // AcceptMyInvitationByToken godoc
 // @Summary      通过共享链接加入空间
-// @Description  已登录用户用共享邀请链接 token 加入空间，不创建新账号；对已是成员的用户幂等。
-// @Description  非超管账号已属于其他空间时返回 409（一号一空间）；链接角色为历史 owner/contributor 时返回 400。
+// @Description  已登录用户用共享邀请链接 token 加入空间，不创建新账号；对已是成员的用户幂等（只升不降）。
+// @Description  非超管账号已属于其他空间时返回 409（一号一空间）；单租户外壳开启且链接指向默认空间时豁免该限制，按邀请角色生效。
+// @Description  链接角色为历史 owner/contributor 时返回 400。
 // @Tags         我的邀请
 // @Accept       json
 // @Produce      json

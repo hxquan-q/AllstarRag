@@ -31,9 +31,26 @@ export interface AssistantPageLink {
 }
 
 /** Where a navigated link's back button goes: an in-app path only. */
-export function pageLinkReturnPath(link: AssistantPageLink): string {
+export function pageLinkReturnPath(
+  link: AssistantPageLink,
+  options: PageLinkLocationOptions = {},
+): string {
   const path = link.navigated ? link.return_path || '' : ''
-  return path.startsWith('/') && !path.startsWith('//') && !path.includes('\\') ? path : ''
+  if (!(path.startsWith('/') && !path.startsWith('//') && !path.includes('\\'))) return ''
+  // C11：单租户下组织页与空间设置分区会被路由守卫弹回，不能当作有效
+  // 返回路径，否则「返回」按钮会跳到死链。
+  if (options.singleTenant === true && isHiddenSingleTenantPath(path)) return ''
+  return path
+}
+
+/** 单租户守卫会拦截的路径（只用于过滤链接，不做权限判定）。 */
+function isHiddenSingleTenantPath(path: string): boolean {
+  const [rawPath, rawQuery = ''] = path.split('?')
+  const normalized = rawPath.trim().toLowerCase().replace(/\/{2,}/g, '/').replace(/\/+$/, '') || '/'
+  if (normalized === '/platform/organizations' || normalized === '/join') return true
+  if (normalized !== '/platform/settings') return false
+  const section = (new URLSearchParams(rawQuery).get('section') || '').trim().toLowerCase()
+  return section === 'tenant' || section === 'members'
 }
 
 export interface PageLinkLocation {
@@ -87,6 +104,11 @@ export function pageLinkLocation(
         query: link.mcp_service_id ? { service_id: link.mcp_service_id } : {},
       }
     case 'settings':
+      // 单租户下空间信息/成员设置已隐藏，不产出会被守卫弹回的死链（C11）。
+      if (options.singleTenant === true) {
+        const section = (link.section || '').trim().toLowerCase()
+        if (section === 'tenant' || section === 'members') return null
+      }
       return {
         path: '/platform/settings',
         query: {

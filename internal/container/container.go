@@ -395,7 +395,19 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(service.NewEvaluationService))
 	must(container.Provide(provideUserService))
 	must(container.Provide(service.NewYunzhijiaUserRemover))
-	must(container.Provide(service.NewYunzhijiaProvisioner))
+	// C4：登录路径的默认空间受限判断需要外壳开关；同步/手工路径不读取。
+	must(container.Provide(func(
+		cfg *config.YunzhijiaSSOConfig,
+		userRepo interfaces.UserRepository,
+		memberService interfaces.TenantMemberService,
+		employeeRepo interfaces.YunzhijiaEmployeeRepository,
+		remover interfaces.NewlyCreatedUserRemover,
+		singleTenant interfaces.SingleTenantService,
+	) *service.YunzhijiaProvisioner {
+		return service.NewYunzhijiaProvisioner(
+			cfg, userRepo, memberService, employeeRepo, remover,
+		).WithSingleTenantService(singleTenant)
+	}))
 	must(container.Provide(service.NewYunzhijiaLifecycle))
 	must(container.Provide(provideYunzhijiaAccountLifecycle))
 	must(container.Provide(service.NewYunzhijiaSyncService))
@@ -1001,7 +1013,25 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	) *handler.SkillHandler {
 		return handler.NewSkillHandler(s, s, agents)
 	}))
-	must(container.Provide(handler.NewOrganizationHandler))
+	// C8：组织邀请候选需要隐藏平台资源空间，外壳开关通过可选 setter 注入；
+	// 构造函数签名保持不变。
+	must(container.Provide(func(
+		orgService interfaces.OrganizationService,
+		shareService interfaces.KBShareService,
+		agentShareService interfaces.AgentShareService,
+		customAgentService interfaces.CustomAgentService,
+		userService interfaces.UserService,
+		tenantService interfaces.TenantService,
+		kbService interfaces.KnowledgeBaseService,
+		knowledgeRepo interfaces.KnowledgeRepository,
+		chunkRepo interfaces.ChunkRepository,
+		singleTenant interfaces.SingleTenantService,
+	) *handler.OrganizationHandler {
+		return handler.NewOrganizationHandler(
+			orgService, shareService, agentShareService, customAgentService,
+			userService, tenantService, kbService, knowledgeRepo, chunkRepo,
+		).WithSingleTenantService(singleTenant)
+	}))
 	must(container.Provide(handler.NewMemoryHandler))
 	must(container.Provide(handler.NewAutomationHandler))
 

@@ -2034,6 +2034,15 @@ function resolveEditorSection(section?: string | null): string {
 }
 
 const currentSection = ref(resolveEditorSection(props.initialSection));
+// 单租户开关迟到翻转时，已打开的分享分区退回基础设置，避免空白面板。
+watch(
+  () => authStore.singleTenant,
+  (enabled) => {
+    if (enabled && currentSection.value === 'share') {
+      currentSection.value = 'basic';
+    }
+  },
+);
 // Refines the agent AgentList publishes; on its own it names no page.
 useAssistantPageContext(() => props.visible && props.mode === 'edit' ? { section: currentSection.value } : null);
 const suggestionTab = ref<'starters' | 'followUps'>('starters');

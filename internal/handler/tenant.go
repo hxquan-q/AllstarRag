@@ -1210,10 +1210,17 @@ func (h *TenantHandler) ListTenants(c *gin.Context) {
 		return
 	}
 
+	// C8：单租户用户侧当前空间列表不得展示平台资源空间（平台维护走
+	// ListAllTenants/管理端，不在此撤销）。
+	items := make([]*dto.TenantResponse, 0, 1)
+	if platformID := h.platformTenantHidden(); platformID == 0 || tenant.ID != platformID {
+		items = append(items, dto.NewTenantResponse(ctx, tenant))
+	}
+
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"data": gin.H{
-			"items": []*dto.TenantResponse{dto.NewTenantResponse(ctx, tenant)},
+			"items": items,
 		},
 	})
 }
@@ -1305,7 +1312,24 @@ func (h *TenantHandler) SearchTenants(c *gin.Context) {
 		pageSize = 100 // Limit max page size
 	}
 
-	tenants, total, err := h.service.SearchTenants(ctx, keyword, tenantID, page, pageSize)
+	platformID := h.platformTenantHidden()
+	var tenants []*types.Tenant
+	var total int64
+	excludedInQuery := false
+	if platformID != 0 && tenantID == platformID {
+		// 显式搜索平台空间：过滤后必为空，不泄露其存在。
+		excludedInQuery = true
+	} else if platformID != 0 {
+		if excluder, ok := h.service.(tenantSearchExcluder); ok {
+			tenants, total, err = excluder.SearchTenantsExcluding(
+				ctx, keyword, tenantID, platformID, page, pageSize)
+			excludedInQuery = true
+		} else {
+			tenants, total, err = h.service.SearchTenants(ctx, keyword, tenantID, page, pageSize)
+		}
+	} else {
+		tenants, total, err = h.service.SearchTenants(ctx, keyword, tenantID, page, pageSize)
+	}
 	if err != nil {
 		// Check if this is an application-specific error
 		if appErr, ok := errors.IsAppError(err); ok {
@@ -1317,16 +1341,15 @@ func (h *TenantHandler) SearchTenants(c *gin.Context) {
 		}
 		return
 	}
-	if platformID := h.platformTenantHidden(); platformID != 0 {
-		if tenantID == platformID {
-			// 显式搜索平台空间：过滤后必为空，不泄露其存在。
-			tenants = nil
-			total = 0
-		} else {
-			before := len(tenants)
-			tenants = h.filterPlatformTenant(tenants)
-			// 平台空间最多一条；命中当前页时同步修正总数。
-			total -= int64(before - len(tenants))
+	if platformID != 0 && !excludedInQuery {
+		// 旧服务未在查询层排除：先过滤本页，再按「平台空间最多一条」修正总数
+		// （平台空间不在本页时旧口径仍会把它计入 total）。
+		before := len(tenants)
+		tenants = h.filterPlatformTenant(tenants)
+		total -= int64(before - len(tenants))
+		if before == len(tenants) && h.platformTenantExists(ctx, platformID) &&
+			total > int64(len(tenants)) {
+			total--
 		}
 	}
 

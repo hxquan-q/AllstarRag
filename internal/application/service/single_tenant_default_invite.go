@@ -52,6 +52,16 @@ func (s *tenantMemberService) enforceSingleSpaceIfNeeded(
 	return s.assertSingleSpaceMembership(ctx, userID, tenantID)
 }
 
+// isDefaultSpaceInvite 判断目标空间是否为「外壳已开启的默认空间」。
+// 只有明确开启且目标等于注入的 DefaultTenantID 时才成立；未接线或关闭
+// 一律 false，让调用方继续执行一号一空间守卫（fail-safe）。
+func (s *tenantInvitationService) isDefaultSpaceInvite(tenantID uint64) bool {
+	if s.singleTenant == nil {
+		return false
+	}
+	return s.singleTenant.IsEnabled() && tenantID == s.singleTenant.DefaultTenantID()
+}
+
 // acceptingDefaultSpaceInvite 判断本次邀请接受是否按默认空间处理。
 //
 // 只有外壳服务已注入且明确开启时才按默认空间识别；未接线（局部 DI /
@@ -60,10 +70,10 @@ func (s *tenantMemberService) enforceSingleSpaceIfNeeded(
 func (s *tenantInvitationService) acceptingDefaultSpaceInvite(
 	inv *types.TenantInvitation,
 ) bool {
-	if inv == nil || s.singleTenant == nil {
+	if inv == nil {
 		return false
 	}
-	return s.singleTenant.IsEnabled() && inv.TenantID == s.singleTenant.DefaultTenantID()
+	return s.isDefaultSpaceInvite(inv.TenantID)
 }
 
 // addTokenAcceptMembership 写入 token 接受者（登录用户）的成员关系。

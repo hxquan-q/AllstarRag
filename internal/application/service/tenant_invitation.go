@@ -124,10 +124,11 @@ func (s *tenantInvitationService) WithSingleTenantService(svc interfaces.SingleT
 }
 
 // roleUpgradeEnabled 表示接受邀请时是否允许按邀请角色调整既有成员行。
-// 未接线（测试替身 / 旧装配）视为开启，保持 A6 之前的既有行为；生产容器
-// 一定注入外壳，enabled=false 时回到旧幂等语义。
+// 只有外壳已注入且明确开启时才改写；未接线（测试替身 / 旧装配）按关闭
+// 处理，保持上游多空间「既有成员角色不被邀请覆盖」的幂等语义。生产容器
+// 一定会注入外壳。
 func (s *tenantInvitationService) roleUpgradeEnabled() bool {
-	return s.singleTenant == nil || s.singleTenant.IsEnabled()
+	return s.singleTenant != nil && s.singleTenant.IsEnabled()
 }
 
 // emitAudit is the best-effort audit hook; mirrors tenantMemberService.
@@ -193,7 +194,11 @@ func (s *tenantInvitationService) Create(
 	// 一号一空间（T04 / AC-16）：邀请对象已属于其他空间（active/invited）
 	// 时拒绝，避免发出注定无法接受的跨空间邀请。分享链接没有 invitee，
 	// 不做用户级校验。
-	if checker, ok := s.memberSvc.(singleSpaceMemberChecker); ok {
+	//
+	// C5：单租户外壳开启且目标是默认空间时豁免——实名邀请的发出必须与
+	// 「默认空间邀请接受绕守卫」的已批准例外一致，否则管理界面永远发不出
+	// 这类邀请。其它空间与关闭外壳时保持旧规则。
+	if checker, ok := s.memberSvc.(singleSpaceMemberChecker); ok && !s.isDefaultSpaceInvite(tenantID) {
 		if err := checker.assertSingleSpaceMembership(ctx, inviteeUserID, tenantID); err != nil {
 			return nil, err
 		}
@@ -236,11 +241,11 @@ func (s *tenantInvitationService) Create(
 // owns its own write + audit emit and reaching across services here
 // would force the audit-log writes to commit/rollback in lockstep.
 // Instead, we order operations so the user-visible failure mode is
-// "you couldn't accept the invitation"; if the membership insert fails
-// AFTER the invitation transition committed (rare; collision on the
-// tenant_members unique index would be the only realistic case), the
-// row already in tenant_members wins and a subsequent Accept call sees
-// ErrInvitationNotPending which the handler renders as 409.
+// "you couldn't accept the invitation": the membership write happens
+// FIRST and the invitation is only marked accepted after it succeeds.
+// If the mark loses a concurrent race, the row is already pending/accepted
+// in the other goroutine and a later retry sees ErrInvitationNotPending
+// which the handler renders as 409.
 func (s *tenantInvitationService) Accept(
 	ctx context.Context,
 	invID uint64,
@@ -312,111 +317,51 @@ func (s *tenantInvitationService) acceptUnderUserLock(
 	}
 	inv = fresh
 
-	// 目标空间已有 active/invited 行时，接受邀请按邀请角色生效，不能
-	// 因一号一空间守卫或 ErrMembershipAlreadyExists 把角色丢掉（A6/A11）。
-	if handled, err := s.hasAcceptableMembership(ctx, inv); err != nil {
-		return nil, err
-	} else if handled {
-		if err := s.repo.MarkStatusIfPending(
-			ctx, inv.ID, types.TenantInvitationStatusAccepted, s.now(),
-		); err != nil {
-			return nil, ErrInvitationNotPending
-		}
-		member, applyErr := s.applyToExistingMembership(ctx, inv)
-		if applyErr != nil {
-			logger.Errorf(ctx,
-				"invitation %d accepted but existing membership update failed: %v", inv.ID, applyErr)
-			return nil, applyErr
-		}
-		s.emitInvitationAccepted(ctx, inv)
-		return member, nil
-	}
-
-	// A14：单租户默认空间的邀请接受绕一号一空间守卫（保留旧空间关系，
-	// 与 JoinDefaultSpace 同口径）；其它空间邀请保持既有 fail-closed 校验。
+	// C2：一号一空间守卫必须先于「复用已有 active/invited 行」执行，
+	// 否则收件箱里的 invited 行会绕过归属检查、提前激活跨空间邀请。
+	// 只有外壳开启且目标是默认空间时才保留已批准的例外（A14）。
 	if !s.acceptingDefaultSpaceInvite(inv) {
 		if err := writer.assertSingleSpaceMembership(ctx, inv.InviteeUserID, inv.TenantID); err != nil {
 			return nil, err
 		}
 	}
-	if err := s.repo.MarkStatusIfPending(
-		ctx, inv.ID, types.TenantInvitationStatusAccepted, s.now(),
-	); err != nil {
-		// Another goroutine (concurrent click) won the race. Honour
-		// the state machine.
-		return nil, ErrInvitationNotPending
-	}
 
-	member, err := s.addInviteeMembership(ctx, writer, inv)
-	if err != nil {
-		// Special-case "already a member": that's the idempotent
-		// outcome we want. Return the existing membership instead of
-		// bubbling the error up to the invitee.
-		if errors.Is(err, ErrMembershipAlreadyExists) {
-			existing, getErr := s.memberSvc.GetMembership(ctx, inv.InviteeUserID, inv.TenantID)
-			if getErr == nil && existing != nil {
-				s.emitInvitationAccepted(ctx, inv)
-				return existing, nil
-			}
-		}
-		logger.Errorf(ctx,
-			"invitation %d accepted but tenant_members insert failed: %v",
-			inv.ID, err)
+	// 目标空间已有 active/invited 行时，接受邀请按邀请角色生效，不能
+	// 因 ErrMembershipAlreadyExists 把角色丢掉（A6/A11）。
+	if handled, err := s.hasAcceptableMembership(ctx, inv); err != nil {
 		return nil, err
+	} else if handled {
+		return s.acceptExistingInvitationMembership(ctx, inv, inv.InviteeUserID)
 	}
 
-	s.emitInvitationAccepted(ctx, inv)
-	return member, nil
+	member, addErr := s.addInviteeMembership(ctx, writer, inv)
+	return s.acceptNewInvitationMembership(ctx, inv, inv.InviteeUserID, member, addErr)
 }
 
-// acceptWithoutUserLock 是会员服务替身不支持锁内写入时的回退路径，
-// 行为与 T04 之前保持一致（先标记 accepted，再建成员行）。
+// acceptWithoutUserLock 是会员服务替身不支持锁内写入时的回退路径。
+// 与加锁路径同口径：守卫先行，成员写入/激活成功后才消耗邀请。
 func (s *tenantInvitationService) acceptWithoutUserLock(
 	ctx context.Context,
 	inv *types.TenantInvitation,
 ) (*types.TenantMember, error) {
+	// C2：与加锁路径同口径，一号一空间守卫先于既有成员行复用。
+	if !s.acceptingDefaultSpaceInvite(inv) {
+		if checker, ok := s.memberSvc.(singleSpaceMemberChecker); ok {
+			if err := checker.assertSingleSpaceMembership(ctx, inv.InviteeUserID, inv.TenantID); err != nil {
+				return nil, err
+			}
+		}
+	}
+
 	// 与加锁路径同口径：已有 active/invited 行时按邀请角色生效。
 	if handled, err := s.hasAcceptableMembership(ctx, inv); err != nil {
 		return nil, err
 	} else if handled {
-		if err := s.repo.MarkStatusIfPending(
-			ctx, inv.ID, types.TenantInvitationStatusAccepted, s.now(),
-		); err != nil {
-			return nil, ErrInvitationNotPending
-		}
-		member, applyErr := s.applyToExistingMembership(ctx, inv)
-		if applyErr != nil {
-			logger.Errorf(ctx,
-				"invitation %d accepted but existing membership update failed: %v", inv.ID, applyErr)
-			return nil, applyErr
-		}
-		s.emitInvitationAccepted(ctx, inv)
-		return member, nil
+		return s.acceptExistingInvitationMembership(ctx, inv, inv.InviteeUserID)
 	}
 
-	if err := s.repo.MarkStatusIfPending(
-		ctx, inv.ID, types.TenantInvitationStatusAccepted, s.now(),
-	); err != nil {
-		return nil, ErrInvitationNotPending
-	}
-
-	member, err := s.memberSvc.AddMember(ctx, inv.InviteeUserID, inv.TenantID, inv.Role, inv.InvitedBy)
-	if err != nil {
-		if errors.Is(err, ErrMembershipAlreadyExists) {
-			existing, getErr := s.memberSvc.GetMembership(ctx, inv.InviteeUserID, inv.TenantID)
-			if getErr == nil && existing != nil {
-				s.emitInvitationAccepted(ctx, inv)
-				return existing, nil
-			}
-		}
-		logger.Errorf(ctx,
-			"invitation %d accepted but tenant_members insert failed: %v",
-			inv.ID, err)
-		return nil, err
-	}
-
-	s.emitInvitationAccepted(ctx, inv)
-	return member, nil
+	member, addErr := s.memberSvc.AddMember(ctx, inv.InviteeUserID, inv.TenantID, inv.Role, inv.InvitedBy)
+	return s.acceptNewInvitationMembership(ctx, inv, inv.InviteeUserID, member, addErr)
 }
 
 // MarkPendingAcceptedIfExists reconciles a stale per-user pending row when
@@ -443,15 +388,33 @@ func (s *tenantInvitationService) MarkPendingAcceptedIfExists(
 // established the membership. This keeps the invitation inbox consistent
 // without turning a bookkeeping failure into a failed join after the member
 // row has already been committed.
+//
+// C7：只有本次加入的实际角色不低于实名邀请角色时才关闭它。低权限分享
+// 链接不得静默消费更高权限的实名邀请（例如 admin 实名邀请 + viewer 链接），
+// 否则用户会失去一次已获批准的升级机会；这类邀请保持 pending 供用户接受。
 func (s *tenantInvitationService) reconcilePendingInvitation(
 	ctx context.Context,
 	tenantID uint64,
 	inviteeUserID string,
+	acceptedRole types.TenantRole,
 ) {
-	if err := s.MarkPendingAcceptedIfExists(ctx, tenantID, inviteeUserID); err != nil {
+	s.sweep(ctx)
+	inv, err := s.repo.GetPendingByPair(ctx, tenantID, inviteeUserID)
+	if err != nil {
 		logger.Warnf(ctx,
-			"failed to reconcile pending invitation for tenant %d user %s: %v",
+			"failed to look up pending invitation for tenant %d user %s: %v",
 			tenantID, inviteeUserID, err)
+		return
+	}
+	if inv == nil || inv.Role.Level() > acceptedRole.Level() {
+		return
+	}
+	if err := s.repo.MarkStatusIfPending(
+		ctx, inv.ID, types.TenantInvitationStatusAccepted, s.now(),
+	); err != nil {
+		logger.Warnf(ctx,
+			"failed to reconcile pending invitation %d for tenant %d user %s: %v",
+			inv.ID, tenantID, inviteeUserID, err)
 	}
 }
 
@@ -799,9 +762,20 @@ func (s *tenantInvitationService) finishTokenAccept(
 ) (*types.TenantMember, error) {
 	if addErr != nil {
 		if errors.Is(addErr, ErrMembershipAlreadyExists) {
+			// C7：既有 active/invited 行也要按邀请角色「只升不降 / 激活」，
+			// 不能把已批准的升级静默丢掉。外壳关闭时保持旧幂等语义。
+			if s.roleUpgradeEnabled() {
+				applied, applyErr := s.applyToExistingMembershipForUser(ctx, inv, newUserID)
+				if applyErr == nil && applied != nil {
+					s.reconcilePendingInvitation(ctx, inv.TenantID, newUserID, applied.Role)
+					return applied, nil
+				}
+				logger.Warnf(ctx,
+					"share-link %d role apply failed for user %s: %v", inv.ID, newUserID, applyErr)
+			}
 			existing, getErr := s.memberSvc.GetMembership(ctx, newUserID, inv.TenantID)
 			if getErr == nil && existing != nil {
-				s.reconcilePendingInvitation(ctx, inv.TenantID, newUserID)
+				s.reconcilePendingInvitation(ctx, inv.TenantID, newUserID, existing.Role)
 				return existing, nil
 			}
 		}
@@ -822,7 +796,8 @@ func (s *tenantInvitationService) finishTokenAccept(
 	// A user may have received a direct invitation and then joined through
 	// a share link first. Close that direct invitation now so its notification
 	// cannot be accepted a second time and produce a misleading audit event.
-	s.reconcilePendingInvitation(ctx, inv.TenantID, newUserID)
+	// C7：仅当本次加入角色不低于实名邀请角色时才关闭。
+	s.reconcilePendingInvitation(ctx, inv.TenantID, newUserID, member.Role)
 	s.emitAudit(ctx, &types.AuditLog{
 		TenantID:     inv.TenantID,
 		ActorUserID:  auditActor(ctx),

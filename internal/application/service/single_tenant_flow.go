@@ -139,6 +139,37 @@ func (s *userService) singleTenantSession(
 	return tenant, s.buildMembershipsForUser(ctx, user, tenant), accessToken, refreshToken, nil
 }
 
+// defaultSpaceLoginGate 供云之家等非密码登录入口在开号/修复成员关系之前
+// 判断默认空间状态（C4）：成员被暂停或软删时必须直接签受限会话，不能先
+// 通过 AddMember 把成员复活/重建后再拿到默认空间完整访问。
+type defaultSpaceLoginGate interface {
+	defaultSpaceLoginRestricted(ctx context.Context, userID string) (bool, error)
+}
+
+// defaultSpaceLoginRestricted 返回该用户在默认空间是否应受限。
+// 只有外壳开启且存在非 active（含软删）的默认空间成员行时为 true；
+// 完全没有成员行（新员工）或 active 行返回 false，由调用方继续正常开号。
+func (s *userService) defaultSpaceLoginRestricted(
+	ctx context.Context,
+	userID string,
+) (bool, error) {
+	if !s.singleTenantEnabled() || s.memberService == nil || strings.TrimSpace(userID) == "" {
+		return false, nil
+	}
+	tenantID, _, err := s.singleTenantDefault()
+	if err != nil {
+		return false, err
+	}
+	member, err := s.defaultSpaceMembership(ctx, userID, tenantID)
+	if err != nil {
+		return false, err
+	}
+	if member == nil {
+		return false, nil
+	}
+	return member.DeletedAt.Valid || member.Status != types.TenantMemberStatusActive, nil
+}
+
 // singleTenantSessionIssuer 是可选的单租户外壳会话能力，供云之家等
 // 非密码登录入口复用同一套默认空间落点逻辑。未实现或外壳关闭时返回
 // enabled=false，调用方保持原路径。

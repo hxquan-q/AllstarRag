@@ -9,24 +9,31 @@ package handler
 
 import (
 	"context"
+	"time"
 
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 )
 
 // rollbackNewlyCreatedUser 删除刚创建、尚未入组的用户行。
-func rollbackNewlyCreatedUser(ctx context.Context, svc interfaces.UserService, userID string) {
+//
+// 回滚必须与请求生命周期解耦：客户端断开或 ctx 取消时仍要完成清理，
+// 否则会留下可登录的半成品账号。这里复用项目已有的短时清理模式
+// （独立 3s 上下文，与邀请名额释放同口径）。
+func rollbackNewlyCreatedUser(_ context.Context, svc interfaces.UserService, userID string) {
 	if userID == "" {
 		return
 	}
+	rollbackCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
 	if remover, ok := svc.(interfaces.NewlyCreatedUserRemover); ok {
-		if err := remover.RemoveNewlyCreatedUser(ctx, userID); err != nil {
-			logger.Errorf(ctx,
+		if err := remover.RemoveNewlyCreatedUser(rollbackCtx, userID); err != nil {
+			logger.Errorf(rollbackCtx,
 				"hard-delete rollback of newly created user failed: user=%s err=%v", userID, err)
 		}
 		return
 	}
-	if err := svc.DeleteUser(ctx, userID); err != nil {
-		logger.Warnf(ctx, "rollback of newly created user failed: user=%s err=%v", userID, err)
+	if err := svc.DeleteUser(rollbackCtx, userID); err != nil {
+		logger.Warnf(rollbackCtx, "rollback of newly created user failed: user=%s err=%v", userID, err)
 	}
 }

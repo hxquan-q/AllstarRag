@@ -6764,13 +6764,13 @@ export default {
   },
   inviteRegister: {
     bannerTitle: '您被邀请加入「{tenant}」',
-    bannerHint: '填写下方信息完成注册，注册成功后将自动加入该团队。',
+    bannerHint: '填写下方信息完成注册；注册后邀请会保持待接受，请在本系统（默认空间）的收件箱中接受邀请后加入该团队。',
     bannerHintLogin: '登录后将自动加入该团队。',
     noAccountTitle: '您当前没有{brand}的账号，是否去创建一个全新的账号？',
     createAccount: '创建新账号',
     loginExisting: '我已有账号，去登录',
     registerTitle: '创建新账号',
-    registerHint: '填写邮箱、姓名和密码，即可创建账号并加入该空间。',
+    registerHint: '填写邮箱、姓名和密码创建账号，再到本系统（默认空间）的收件箱接受邀请即可加入。',
     passwordPolicyHint: '密码需为 8–32 位，并包含大写字母、小写字母、数字和特殊字符（{specialChars}）。',
     passwordPolicyHintSimple: '密码需为 8–32 位，且同时包含字母和数字。',
     emailExists: '该邮箱已注册，请直接登录。',
@@ -9530,7 +9530,7 @@ export default {
     },
     dialogs: {
       banTitle: '封禁该账号？',
-      banBody: '该账号将无法登录；若同时属于其他空间，也会在那里被禁用。',
+      banBody: '封禁立即生效：该账号在所有空间、所有已登录会话中都会被限制，无法继续使用。',
       banReason: '原因（可选）',
       unbanTitle: '解封该账号？',
       unbanBody: '该账号可以重新登录。已签发的登录凭证不会恢复，用户需要重新登录。',
@@ -9740,6 +9740,7 @@ export default {
   // 单租户外壳文案（T09 补充）：能力开启时主界面用「系统」口径，
   // 关闭或能力缺失时回退到原 key，旧部署文案不变。
   singleTenant: {
+    listScopeMine: '本系统',
     role: {
       owner: '拥有者',
     },

@@ -6764,13 +6764,13 @@ export default {
   },
   inviteRegister: {
     bannerTitle: '您被邀請加入「{tenant}」',
-    bannerHint: '填寫下方資訊完成註冊，註冊成功後將自動加入該團隊。',
+    bannerHint: '填寫下方資訊完成註冊；註冊後邀請會保持待接受，請在本系統（預設空間）的收件匣中接受邀請後加入該團隊。',
     bannerHintLogin: '登入後將自動加入該團隊。',
     noAccountTitle: '您目前沒有{brand}的帳號，是否要建立全新的帳號？',
     createAccount: '建立新帳號',
     loginExisting: '我已有帳號，去登入',
     registerTitle: '建立新帳號',
-    registerHint: '填寫電子信箱、姓名和密碼，即可建立帳號並加入此空間。',
+    registerHint: '填寫電子信箱、姓名和密碼建立帳號，再到本系統（預設空間）的收件匣接受邀請即可加入。',
     passwordPolicyHint: '密碼需為 8–32 位，且包含大寫字母、小寫字母、數字與特殊字元（{specialChars}）。',
     passwordPolicyHintSimple: '密碼需為 8–32 位，且同時包含字母與數字。',
     emailExists: '此電子信箱已註冊，請直接登入。',
@@ -9527,7 +9527,7 @@ export default {
     },
     dialogs: {
       banTitle: '封鎖此帳號？',
-      banBody: '此帳號將無法登入；若同時屬於其他工作區，也會在那裡被停用。',
+      banBody: '封禁立即生效：此帳號在所有工作區、所有已登入工作階段都會被限制，無法繼續使用。',
       banReason: '原因（選填）',
       unbanTitle: '解除封鎖此帳號？',
       unbanBody: '此帳號可以重新登入。已簽發的登入憑證不會恢復，使用者需要重新登入。',
@@ -9737,6 +9737,7 @@ export default {
   // 單租戶外殼文案（T09 補充）：能力開啟時主介面用「系統」口徑，
   // 關閉或能力缺失時回退到原 key，舊部署文案不變。
   singleTenant: {
+    listScopeMine: '本系統',
     role: {
       owner: '擁有者',
     },

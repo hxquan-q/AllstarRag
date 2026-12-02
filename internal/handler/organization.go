@@ -32,6 +32,9 @@ type OrganizationHandler struct {
 	kbService     interfaces.KnowledgeBaseService
 	knowledgeRepo interfaces.KnowledgeRepository
 	chunkRepo     interfaces.ChunkRepository
+	// singleTenant 是单租户外壳开关的只读入口（C8）：开启时组织邀请候选
+	// 不得暴露平台资源空间。nil/关闭时保持上游行为。
+	singleTenant interfaces.SingleTenantService
 }
 
 // NewOrganizationHandler creates a new organization handler
@@ -57,6 +60,23 @@ func NewOrganizationHandler(
 		knowledgeRepo:      knowledgeRepo,
 		chunkRepo:          chunkRepo,
 	}
+}
+
+// WithSingleTenantService 注入单租户外壳开关（C8）。保持构造函数签名
+// 不变；未接线时按关闭处理。
+func (h *OrganizationHandler) WithSingleTenantService(
+	svc interfaces.SingleTenantService,
+) *OrganizationHandler {
+	h.singleTenant = svc
+	return h
+}
+
+// hiddenPlatformTenantID 返回需要从邀请候选里隐藏的平台空间 ID；0 表示不过滤。
+func (h *OrganizationHandler) hiddenPlatformTenantID() uint64 {
+	if h.singleTenant == nil || !h.singleTenant.IsEnabled() {
+		return 0
+	}
+	return h.singleTenant.PlatformTenantID()
 }
 
 // CreateOrganization creates a new organization
@@ -1973,6 +1993,13 @@ func (h *OrganizationHandler) SearchTenantsForInvite(c *gin.Context) {
 	}
 
 	candidates := []types.TenantInviteCandidate{}
+	// C8：平台资源空间不参与组织邀请（用户侧不可见）；显式搜索其 ID 返回空。
+	if platformID := h.hiddenPlatformTenantID(); platformID != 0 {
+		if rawID, err := strconv.ParseUint(strings.TrimSpace(query), 10, 64); err == nil && rawID == platformID {
+			c.JSON(http.StatusOK, gin.H{"success": true, "data": candidates})
+			return
+		}
+	}
 	targetID, parseErr := strconv.ParseUint(strings.TrimSpace(query), 10, 64)
 	if parseErr != nil || targetID == 0 {
 		c.JSON(http.StatusOK, gin.H{"success": true, "data": candidates})

@@ -32,12 +32,25 @@ function normalizeSection(value: unknown): string {
 export function installSingleTenantRouteGuard(router: Router): void {
   router.beforeEach(async (to, _from, next) => {
     const section = normalizeSection(to.query.section)
+    // C10-1：/platform/tenant 兼容重定向会落到 /platform/settings。只有
+    // 落地页仍是设置页时才按「隐藏候选」继续回首页；如果重定向最终落在
+    // 正常页面（如知识库列表），必须放行终止一次跳转，避免循环重定向。
+    const redirectedFromTenant =
+      normalizePath(to.redirectedFrom?.path) === '/platform/tenant' &&
+      normalizePath(to.path) === '/platform/settings'
     const hiddenCandidate =
       HIDDEN_PATHS.has(normalizePath(to.path)) ||
       (to.name === 'settings' && HIDDEN_SETTINGS_SECTIONS.has(section)) ||
-      // /platform/tenant 是 redirect 到 settings 的兼容路径，看重定向来源。
-      normalizePath(to.redirectedFrom?.path) === '/platform/tenant'
+      redirectedFromTenant
     if (!hiddenCandidate) {
+      next()
+      return
+    }
+    // C9-3：未登录的深链先交给正常鉴权守卫（送 /login），不能由单租户
+    // 守卫直接甩到落地页。isLoggedIn 为 undefined（旧测试/未水合）时保持
+    // 原来的「先确认能力再决定」流程。
+    const authStore = useAuthStore()
+    if (authStore.isLoggedIn === false) {
       next()
       return
     }
@@ -45,7 +58,7 @@ export function installSingleTenantRouteGuard(router: Router): void {
     const capabilitiesStore = useCapabilitiesStore()
     await capabilitiesStore.refresh()
     if (capabilitiesStore.singleTenant === true) {
-      next(defaultLandingPath(useAuthStore(), '/platform/knowledge-bases'))
+      next(defaultLandingPath(authStore, '/platform/knowledge-bases'))
       return
     }
     next()

@@ -300,6 +300,32 @@ func (s *tenantService) SearchTenants(ctx context.Context, keyword string, tenan
 	return tenants, total, nil
 }
 
+// tenantSearchExcluderRepo 是仓储「搜索时排除指定空间」的可选窄接口。
+// 不扩进 TenantRepository 主接口，避免破坏既有逐方法测试替身。
+type tenantSearchExcluderRepo interface {
+	SearchTenantsExcluding(
+		ctx context.Context,
+		keyword string,
+		tenantID, excludeID uint64,
+		page, pageSize int,
+	) ([]*types.Tenant, int64, error)
+}
+
+// SearchTenantsExcluding 在查询层（COUNT + 分页）排除指定空间。
+// 单租户用户侧搜索用它隐藏平台资源空间，避免先统计后过滤导致 total 偏移。
+func (s *tenantService) SearchTenantsExcluding(
+	ctx context.Context,
+	keyword string,
+	tenantID, excludeID uint64,
+	page, pageSize int,
+) ([]*types.Tenant, int64, error) {
+	if excluder, ok := s.repo.(tenantSearchExcluderRepo); ok {
+		return excluder.SearchTenantsExcluding(ctx, keyword, tenantID, excludeID, page, pageSize)
+	}
+	// 旧仓储不支持查询层排除时退回既有搜索，由调用方过滤本页。
+	return s.SearchTenants(ctx, keyword, tenantID, page, pageSize)
+}
+
 // GetTenantByIDForUser gets a tenant by ID with permission check
 // This method verifies that the user has permission to access the tenant
 func (s *tenantService) GetTenantByIDForUser(ctx context.Context, tenantID uint64, userID string) (*types.Tenant, error) {

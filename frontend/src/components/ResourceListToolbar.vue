@@ -61,8 +61,9 @@ const scopes = computed(() => props.mode === 'organization' ? [
   { value: 'recents', label: t('listSpaceSidebar.recents'), count: props.countRecents },
   {
     value: 'mine',
-    // 单租户下不出现「空间」文案；这个 scope 本就是「我创建的」。
-    label: authStore.singleTenant ? t('knowledgeList.sections.mine') : t('listSpaceSidebar.workspace'),
+    // C12：单租户下这个 scope 表示「本系统」，与列表实际口径一致；
+    // 关闭外壳时仍是多空间的「当前空间」文案。
+    label: authStore.singleTenant ? t('singleTenant.listScopeMine') : t('listSpaceSidebar.workspace'),
     count: props.countMine,
   },
 ])

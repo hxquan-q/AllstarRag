@@ -34,6 +34,21 @@ function reloadUserPreferences() {
   reloadThemeFromStorage()
 }
 
+// C3：升级后旧会话的空间选择不可信；只认服务端 memberships 里非遗留的
+// active 行（旧投影缺 status 时按 active 兼容）。返回 null 表示没有可用空间。
+function selectSingleTenantMembership(
+  list: Array<{ tenant_id: number; tenant_name?: string }>,
+  legacyTenantId: number | null | undefined,
+): { tenant_id: number; tenant_name?: string } | null {
+  const legacy = legacyTenantId === null || legacyTenantId === undefined ? '' : String(legacyTenantId)
+  const match = list.find((entry) => {
+    const status = (entry as { status?: string }).status
+    if (status !== undefined && status !== 'active') return false
+    return String(entry.tenant_id) !== legacy
+  })
+  return match ?? null
+}
+
 export const useAuthStore = defineStore('auth', () => {
   // 状态
   const user = ref<UserInfo | null>(null)
@@ -71,6 +86,11 @@ export const useAuthStore = defineStore('auth', () => {
   // 单租户外壳开关。由 /auth/capabilities 的 single_tenant 投影写入
   // （capabilities store 统一落库）；缺省 false = 旧后端/测试保持多空间现状。
   const singleTenant = ref(false)
+  // 单租户旧会话归一是否已完成（本浏览器配置只迁移一次，登出后重置）。
+  // 用 localStorage 标记跨刷新记忆：否则归一写入的 selectedTenantId 会在
+  // 下次刷新被当成「遗留选择」再次排除，导致正常用户被清空空间。
+  const SINGLE_TENANT_NORMALIZED_KEY = 'weknora_single_tenant_normalized'
+  let singleTenantMembershipNormalized = false
 
   const autoAcceptInvitation = ref(false)
 
@@ -306,11 +326,45 @@ export const useAuthStore = defineStore('auth', () => {
     allTenants.value = tenants
   }
 
+  const normalizeSingleTenantMemberships = () => {
+    if (singleTenantMembershipNormalized) return
+    if (memberships.value.length === 0) {
+      // 还没有服务端成员数据（登录前 / 受限会话）：只清掉遗留空间，不标记
+      // 为已迁移，等真正的 memberships 到达后再归一。
+      setTenant(null)
+      return
+    }
+    singleTenantMembershipNormalized = true
+    localStorage.setItem(SINGLE_TENANT_NORMALIZED_KEY, 'true')
+    const candidate = selectSingleTenantMembership(memberships.value, selectedTenantId.value)
+    if (!candidate) {
+      // 没有服务端确认的默认空间 active 成员：清空旧空间进入受限引导。
+      setTenant(null)
+      return
+    }
+    const candidateId = Number(candidate.tenant_id)
+    if (!tenant.value || Number(tenant.value.id) !== candidateId) {
+      // 旧空间详情不可复用；用成员列表里的最小信息重建（其余字段留空，
+      // 后续 /auth/me 会带回完整快照）。id 保持成员投影的数值形态。
+      setTenant({
+        id: candidateId,
+        name: candidate.tenant_name || '',
+        owner_id: user.value?.id || '',
+        created_at: '',
+        updated_at: '',
+      } as unknown as TenantInfo)
+    }
+    setSelectedTenant(candidateId, candidate.tenant_name ?? null)
+  }
+
   const setMemberships = (
     list: Array<{ tenant_id: number; tenant_name?: string; role: string }>
   ) => {
     memberships.value = Array.isArray(list) ? list : []
     localStorage.setItem('weknora_memberships', JSON.stringify(memberships.value))
+    if (singleTenant.value) {
+      normalizeSingleTenantMemberships()
+    }
   }
 
   // setPendingInvitationCount is the explicit setter used by the
@@ -502,6 +556,7 @@ export const useAuthStore = defineStore('auth', () => {
     canCreateTenant.value = false
     accessRevoked.value = false
     singleTenant.value = false
+    singleTenantMembershipNormalized = false
     autoAcceptInvitation.value = false
     authMeSynced = false
     // 飞行中的 /auth/me 作废：登出之后才返回的响应不能再 setUser / setTenant。
@@ -520,6 +575,7 @@ export const useAuthStore = defineStore('auth', () => {
     localStorage.removeItem('weknora_selected_tenant_id')
     localStorage.removeItem('weknora_selected_tenant_name')
     localStorage.removeItem('weknora_memberships')
+    localStorage.removeItem(SINGLE_TENANT_NORMALIZED_KEY)
     localStorage.removeItem('weknora_lite_mode')
     isLiteMode.value = false
     try {
@@ -612,6 +668,8 @@ export const useAuthStore = defineStore('auth', () => {
     }
 
     isLiteMode.value = localStorage.getItem('weknora_lite_mode') === 'true'
+    singleTenantMembershipNormalized =
+      localStorage.getItem(SINGLE_TENANT_NORMALIZED_KEY) === 'true'
   }
 
   // 初始化时从localStorage恢复状态

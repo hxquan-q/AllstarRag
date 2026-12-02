@@ -52,7 +52,8 @@ const location = computed(() => pageLinkLocation(props.link, { singleTenant: pro
 const draft = computed(() => pageLinkDraft(props.link))
 const endpoint = computed(() => pageLinkEndpoint(props.link))
 const openedFrom = ref('')
-const returnPath = computed(() => openedFrom.value || pageLinkReturnPath(props.link))
+const returnPath = computed(() => openedFrom.value
+  || pageLinkReturnPath(props.link, { singleTenant: props.singleTenant }))
 const atTarget = computed(() => {
   if (!location.value) return false
   const target = router.resolve(location.value)

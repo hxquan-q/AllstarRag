@@ -773,6 +773,7 @@ const defaultScope: 'all' | 'mine' = authStore.hasRole('contributor') ? 'mine' :
 const { scope: spaceSelection, creator: creatorFilter, query: keyword } = useListUrlState({
   defaultScope,
   defaultCreator: 'all',
+  singleTenant: authStore.singleTenant,
 })
 
 // Per-user favorites + recents (localStorage-backed). isFavorite & touchRecent
