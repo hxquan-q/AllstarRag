@@ -105,8 +105,10 @@ func TestP2R8CE3TenantlessSystemAdminCanReachSystemSettings(t *testing.T) {
 		{"E3-1 GET settings", http.MethodGet, "/api/v1/system/admin/settings"},
 		{"E3-2 GET setting by key", http.MethodGet, "/api/v1/system/admin/settings/tenant.auto_accept_invitation"},
 		{"E3-3 PUT setting by key", http.MethodPut, "/api/v1/system/admin/settings/tenant.auto_accept_invitation"},
-		{"E3-4 DELETE setting by key", http.MethodDelete,
-			"/api/v1/system/admin/settings/tenant.auto_accept_invitation"},
+		{
+			"E3-4 DELETE setting by key", http.MethodDelete,
+			"/api/v1/system/admin/settings/tenant.auto_accept_invitation",
+		},
 		{"E3-5 GET settings-summary", http.MethodGet, "/api/v1/system/admin/settings-summary"},
 	}
 	for _, tc := range cases {
