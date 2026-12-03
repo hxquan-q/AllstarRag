@@ -81,7 +81,13 @@ type c1InvitationService struct {
 
 func (s *c1InvitationService) LookupByToken(context.Context, string) (*types.TenantInvitation, error) {
 	if s.lookup == nil {
-		return &types.TenantInvitation{TenantID: 42, Role: types.TenantRoleViewer}, nil
+		return &types.TenantInvitation{
+			ID:        1,
+			TenantID:  42,
+			Role:      types.TenantRoleViewer,
+			Status:    types.TenantInvitationStatusPending,
+			ExpiresAt: time.Now().Add(time.Hour),
+		}, nil
 	}
 	return s.lookup, nil
 }
@@ -181,7 +187,13 @@ func TestP2R8C1ForcedDefaultJoinFailureKeepsNoResidual(t *testing.T) {
 		userService:   users,
 		tenantService: &invitedRegistrationTenantService{},
 		invitationSvc: &c1InvitationService{
-			lookup: &types.TenantInvitation{TenantID: 20000, Role: types.TenantRoleAdmin},
+			lookup: &types.TenantInvitation{
+				ID:        1,
+				TenantID:  20000,
+				Role:      types.TenantRoleAdmin,
+				Status:    types.TenantInvitationStatusPending,
+				ExpiresAt: time.Now().Add(time.Hour),
+			},
 		},
 		memberService: &c1MemberService{err: errors.New("join failed")},
 		singleTenant:  r2ScopeShell{enabled: true},

@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/Tencent/WeKnora/internal/application/service"
 	"github.com/Tencent/WeKnora/internal/types"
@@ -120,7 +121,13 @@ func TestP2D6ForcedDefaultRejectsInvitationInvalidatedAfterReservation(t *testin
 	users := &d6UserService{}
 	members := &d6MemberService{}
 	invites := &d6InvitationService{
-		lookup: &types.TenantInvitation{TenantID: r2ScopeCrossTenant, Role: types.TenantRoleAdmin},
+		lookup: &types.TenantInvitation{
+			ID:        1,
+			TenantID:  r2ScopeCrossTenant,
+			Role:      types.TenantRoleAdmin,
+			Status:    types.TenantInvitationStatusPending,
+			ExpiresAt: time.Now().Add(time.Hour),
+		},
 		// 撤销/过期在 Reserve 之后发生；服务层统一折叠为 token 无效。
 		invalidateAfterReserve: true,
 	}
@@ -151,7 +158,13 @@ func TestP2D6ForcedDefaultValidInvitationJoinsDefaultSpace(t *testing.T) {
 	users := &d6UserService{}
 	members := &d6MemberService{}
 	invites := &d6InvitationService{
-		lookup: &types.TenantInvitation{TenantID: r2ScopeCrossTenant, Role: types.TenantRoleAdmin},
+		lookup: &types.TenantInvitation{
+			ID:        1,
+			TenantID:  r2ScopeCrossTenant,
+			Role:      types.TenantRoleAdmin,
+			Status:    types.TenantInvitationStatusPending,
+			ExpiresAt: time.Now().Add(time.Hour),
+		},
 	}
 	h := &AuthHandler{
 		userService:   users,
@@ -178,7 +191,13 @@ func TestP2D6DisabledShellKeepsLegacyTokenAccept(t *testing.T) {
 	users := &d6UserService{}
 	members := &d6MemberService{}
 	invites := &d6InvitationService{
-		lookup: &types.TenantInvitation{TenantID: r2ScopeCrossTenant, Role: types.TenantRoleAdmin},
+		lookup: &types.TenantInvitation{
+			ID:        1,
+			TenantID:  r2ScopeCrossTenant,
+			Role:      types.TenantRoleAdmin,
+			Status:    types.TenantInvitationStatusPending,
+			ExpiresAt: time.Now().Add(time.Hour),
+		},
 	}
 	h := &AuthHandler{
 		userService:   users,

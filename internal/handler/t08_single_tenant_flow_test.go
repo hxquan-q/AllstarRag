@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Tencent/WeKnora/internal/config"
 	"github.com/Tencent/WeKnora/internal/middleware"
@@ -219,7 +220,11 @@ func t08InviteHandler(
 		},
 	}
 	invites := &t08InvitationService{inv: &types.TenantInvitation{
-		ID: 1, TenantID: invTenant, Role: invRole,
+		ID:        1,
+		TenantID:  invTenant,
+		Role:      invRole,
+		Status:    types.TenantInvitationStatusPending,
+		ExpiresAt: time.Now().Add(time.Hour),
 	}}
 	members := &t08HandlerMemberService{}
 	h := &AuthHandler{
