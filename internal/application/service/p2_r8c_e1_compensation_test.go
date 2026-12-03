@@ -363,3 +363,60 @@ func TestP2R8CE1NormalAcceptUnchanged(t *testing.T) {
 	require.Equal(t, types.TenantMemberStatusActive, rows[0].Status)
 	require.False(t, rows[0].DeletedAt.Valid)
 }
+
+// E1-5b（守卫，预期绿，R8c RED4 2026-12-03）：接受前已存在软删成员行，
+// 接受时复活旧行后 mark 失败 → 补偿必须把 deleted_at 按快照写回（同样的
+// 行 ID），状态/角色回到接受前快照；邀请保持 pending，第二次接受成功并
+// 复活同一行（ID 不变、active、角色按邀请）。
+//
+// 这是 ④ 指出的 E1 覆盖缺口：E1-5 只验证了复活成功，没有验证「复活后
+// mark 失败」的补偿是否真把 deleted_at 写回。
+func TestP2R8CE1BRevivedSoftDeletedRowRestoredWhenMarkFails(t *testing.T) {
+	env := newR8cE1Env(t)
+	const userID = "e1-5b-revive"
+	env.seedUser(t, userID)
+	originalJoinedAt := time.Now().Add(-96 * time.Hour).UTC().Truncate(time.Second)
+	old := env.seedMember(t, userID, r8DefaultTenant,
+		types.TenantRoleViewer, types.TenantMemberStatusActive,
+		originalJoinedAt, nil)
+	require.NoError(t, env.db.Model(&types.TenantMember{}).
+		Where("id = ?", old.ID).
+		Update("deleted_at", time.Now().Add(-time.Hour)).Error)
+	oldID := old.ID
+	invID := env.seedInvitation(t, r8DefaultTenant, userID, types.TenantRoleAdmin)
+
+	repo := &d1FailingMarkRepo{
+		TenantInvitationRepository: env.invRepo,
+		failRemaining:              1,
+	}
+	svc := newD1D2InviteService(t, repo, env.members)
+
+	_, err := svc.Accept(context.Background(), invID, userID)
+	require.Error(t, err, "mark 失败时接受必须报错")
+
+	rows := env.allMemberRows(t, userID, r8DefaultTenant)
+	require.Len(t, rows, 1, "复活失败补偿不得删行或新建第二行")
+	row := rows[0]
+	require.Equal(t, oldID, row.ID, "补偿必须写回同一行 ID，不得删旧建新")
+	require.True(t, row.DeletedAt.Valid,
+		"复活后 mark 失败必须把 deleted_at 按接受前快照写回")
+	require.Equal(t, types.TenantMemberStatusActive, row.Status,
+		"状态必须回到接受前快照（本次种子为 active 软删行）")
+	require.Equal(t, types.TenantRoleViewer, row.Role,
+		"角色必须回到接受前快照 viewer，不得留下邀请角色 admin")
+	require.WithinDuration(t, originalJoinedAt, row.JoinedAt, time.Second,
+		"joined_at 必须回到接受前快照")
+	require.Equal(t, types.TenantInvitationStatusPending, env.invitationStatus(t, invID),
+		"失败的接受必须保持 pending，便于重试")
+
+	member, err := svc.Accept(context.Background(), invID, userID)
+	require.NoError(t, err, "补偿后同一邀请必须可重试成功")
+	require.NotNil(t, member)
+	require.Equal(t, oldID, member.ID, "重试必须复活同一行（保留旧 ID）")
+	require.Equal(t, types.TenantMemberStatusActive, member.Status)
+	require.Equal(t, types.TenantRoleAdmin, member.Role)
+	require.False(t, member.DeletedAt.Valid)
+	require.Equal(t, types.TenantInvitationStatusAccepted, env.invitationStatus(t, invID))
+	require.Len(t, env.allMemberRows(t, userID, r8DefaultTenant), 1,
+		"不得同时留下软删旧行与复活行")
+}

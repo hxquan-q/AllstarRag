@@ -122,3 +122,30 @@ test('E6-3 守卫：六 locale bannerHint 存在且非空', () => {
     assert.ok((value as string).trim().length > 0, `${locale}.inviteRegister.bannerHint 不能为空`)
   }
 })
+
+// E6-4（预期红，R8c RED4）：ru-RU 的 registerHint 仍是英文整句（Codex E6
+// 「俄语注册提示」未闭合）。必须本地化为西里尔字母，不能再保留英文原文。
+test('E6-4 俄语 registerHint 已本地化', () => {
+  const ruHint = getLocaleValueAtPath(LOCALE_BUNDLES['ru-RU'], 'inviteRegister.registerHint')
+  assert.equal(typeof ruHint, 'string', 'ru-RU 缺少 inviteRegister.registerHint')
+  const text = ruHint as string
+  assert.match(text, /[Ѐ-ӿ]/,
+    `ru-RU registerHint 必须包含西里尔字母；当前: ${text}`)
+  assert.doesNotMatch(text, /Enter your email|You join this team/i,
+    `ru-RU registerHint 不得保留英文整句；当前: ${text}`)
+})
+
+// E6-5（守卫）：en-US registerHint 仍为英文、zh-CN 仍为中文提示，语义不变。
+test('E6-5 守卫：en-US/zh-CN registerHint 语言不变', () => {
+  const enHint = getLocaleValueAtPath(LOCALE_BUNDLES['en-US'], 'inviteRegister.registerHint')
+  assert.equal(typeof enHint, 'string', 'en-US 缺少 inviteRegister.registerHint')
+  assert.match(enHint as string, /Enter your email/i,
+    'en-US registerHint 必须保持英文原文')
+
+  const zhHint = getLocaleValueAtPath(LOCALE_BUNDLES['zh-CN'], 'inviteRegister.registerHint')
+  assert.equal(typeof zhHint, 'string', 'zh-CN 缺少 inviteRegister.registerHint')
+  assert.match(zhHint as string, /[一-鿿]/,
+    `zh-CN registerHint 必须包含中文；当前: ${zhHint}`)
+  assert.doesNotMatch(zhHint as string, /[Ѐ-ӿ]/,
+    `zh-CN registerHint 不得混入西里尔字母；当前: ${zhHint}`)
+})

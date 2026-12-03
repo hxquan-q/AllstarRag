@@ -228,3 +228,69 @@ test('E4-2 /auth/me：保持服务端确认的默认空间', async t => {
   assert.equal(store.hasValidTenant, true,
     '/auth/me 的 tenantSnapshot 不得被归一逻辑清空')
 })
+
+// ---------------------------------------------------------------------------
+// R8c RED4（2026-12-03）：persistLoginResponseToStore 的写入顺序。
+//
+// 现状先 setMemberships 再 setSingleTenant：归一在 singleTenant=false 时被跳过，
+// 预置的旧 selectedTenantId 会残留；紧随的 /auth/me 一旦失败就无法纠正。
+// 期望 setSingleTenant 提前到 setMemberships 之前，登录响应自带
+// capabilities.single_tenant 即可完成归一。下列用例不调用 /auth/me。
+// ---------------------------------------------------------------------------
+
+function red4LoginResponse(singleTenant: boolean) {
+  return {
+    success: true,
+    token: 'red4-login-token',
+    user: {
+      id: 'p2-r8c-red4',
+      username: 'p2-r8c-red4',
+      email: 'p2-r8c-red4@example.com',
+      tenant_id: 20000,
+      is_active: true,
+      created_at: '2026-01-01T00:00:00Z',
+      updated_at: '2026-01-01T00:00:00Z',
+    },
+    active_tenant: { id: 10024, name: '主系统' },
+    memberships: [
+      { tenant_id: 10024, tenant_name: '主系统', role: 'viewer', status: 'active' },
+    ],
+    capabilities: { single_tenant: singleTenant },
+  }
+}
+
+function loadPersistLogin(t: TestContext) {
+  const { store, f } = loadAuthStoreWith(t)
+  const { persistLoginResponseToStore } = f.evaluate(
+    readFileSync(new URL('./authPersistence.ts', import.meta.url), 'utf8'),
+    { '@/api/auth': { userInfoFromApi: (u: unknown) => u } },
+  )
+  return { store, persistLoginResponseToStore }
+}
+
+// RED4-1（预期红）：登录响应 single_tenant=true 时必须用本次成员关系归一，
+// 旧 selectedTenantId(20000) 不得残留；不依赖紧随的 /auth/me。
+test('RED4-1 登录响应 single_tenant=true：登录即落默认空间', t => {
+  const { store, persistLoginResponseToStore } = loadPersistLogin(t)
+  store.setSelectedTenant(20000, '旧空间')
+
+  persistLoginResponseToStore(store, red4LoginResponse(true))
+
+  assert.equal(store.effectiveTenantId, 10024,
+    '登录后必须用本次响应的 single_tenant+memberships 归一为默认空间，不得残留旧 selectedTenantId')
+  assert.equal(store.hasValidTenant, true,
+    '登录响应确认的默认空间必须被视为有效空间')
+  assert.equal(store.tenant?.id, 10024,
+    'tenant 必须是本次登录确认的默认空间')
+})
+
+// RED4-2（守卫）：single_tenant=false 时保持原多空间行为，不归一。
+test('RED4-2 守卫：single_tenant=false 保持旧多空间行为', t => {
+  const { store, persistLoginResponseToStore } = loadPersistLogin(t)
+  store.setSelectedTenant(20000, '旧空间')
+
+  persistLoginResponseToStore(store, red4LoginResponse(false))
+
+  assert.equal(store.effectiveTenantId, 20000,
+    '关闭单租户时必须保留旧的选中空间语义')
+})

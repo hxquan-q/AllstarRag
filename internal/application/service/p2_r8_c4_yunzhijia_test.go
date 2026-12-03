@@ -11,6 +11,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -238,4 +239,124 @@ func TestP2R8C4DisabledShellKeepsEmployeeTenant(t *testing.T) {
 	require.True(t, resp.Success, resp.Message)
 	require.NotNil(t, resp.ActiveTenant)
 	require.Equal(t, yzjT03TenantHR, resp.ActiveTenant.ID)
+}
+
+// ---------------------------------------------------------------------------
+// P2 R8c RED4（C4 fail-closed，2026-12-03）：默认空间成员探测读库失败时
+// 必须按受限处理。现状 `loginDefaultSpaceRestricted` / `defaultSpaceRestricted`
+// 在查询报错时返回 false（不限制），调用方会继续补成员，极端下可复活被移除
+// 的成员。预期红：两条探测错误用例当前返回 false。
+//
+// 守卫：active/false、suspended/deleted/true、外壳关闭或未接线/false。
+// ---------------------------------------------------------------------------
+
+// r8cRed4MembershipProbe 实现 defaultSpaceMembershipReader，可注入错误或
+// 指定成员行，用于直接驱动 YunzhijiaProvisioner 的受限探测。
+type r8cRed4MembershipProbe struct {
+	interfaces.TenantMemberService
+	member *types.TenantMember
+	err    error
+}
+
+func (p *r8cRed4MembershipProbe) getMembershipIncludingDeleted(
+	context.Context, string, uint64,
+) (*types.TenantMember, error) {
+	if p.err != nil {
+		return nil, p.err
+	}
+	return p.member, nil
+}
+
+func newR8cRed4Provisioner(probe *r8cRed4MembershipProbe) *YunzhijiaProvisioner {
+	return (&YunzhijiaProvisioner{memberService: probe}).
+		WithSingleTenantService(r8Shell{enabled: true})
+}
+
+// C4-RED4-1（预期红）：成员读取报错 → 必须视为受限（true），防止继续补成员。
+func TestP2R8CRed4ProvisionerMemberReadErrorIsRestricted(t *testing.T) {
+	probe := &r8cRed4MembershipProbe{err: errors.New("member read failed (injected)")}
+	provisioner := newR8cRed4Provisioner(probe)
+
+	require.True(t,
+		provisioner.loginDefaultSpaceRestricted(context.Background(), "u-c4-red4-error"),
+		"成员读取失败时必须 fail-closed（按受限处理），不得返回 false 继续补成员")
+}
+
+// C4 守卫：正常状态判定不受本次修复影响。
+func TestP2R8CRed4ProvisionerRestrictionGuards(t *testing.T) {
+	ctx := context.Background()
+	active := &types.TenantMember{
+		UserID: "u", TenantID: r8DefaultTenant, Status: types.TenantMemberStatusActive,
+	}
+	suspended := &types.TenantMember{
+		UserID: "u", TenantID: r8DefaultTenant, Status: types.TenantMemberStatusSuspended,
+	}
+	softDeleted := &types.TenantMember{
+		UserID: "u", TenantID: r8DefaultTenant, Status: types.TenantMemberStatusActive,
+		DeletedAt: gorm.DeletedAt{Valid: true, Time: time.Now()},
+	}
+
+	require.False(t, newR8cRed4Provisioner(&r8cRed4MembershipProbe{member: active}).
+		loginDefaultSpaceRestricted(ctx, "u"), "active 成员不得被判受限")
+	require.True(t, newR8cRed4Provisioner(&r8cRed4MembershipProbe{member: suspended}).
+		loginDefaultSpaceRestricted(ctx, "u"), "suspended 成员必须被判受限")
+	require.True(t, newR8cRed4Provisioner(&r8cRed4MembershipProbe{member: softDeleted}).
+		loginDefaultSpaceRestricted(ctx, "u"), "软删成员必须被判受限")
+	require.False(t, newR8cRed4Provisioner(&r8cRed4MembershipProbe{}).
+		loginDefaultSpaceRestricted(ctx, "u"), "无成员行（新员工）不得被判受限")
+
+	readErr := errors.New("member read failed (injected)")
+	disabled := (&YunzhijiaProvisioner{
+		memberService: &r8cRed4MembershipProbe{err: readErr},
+	}).WithSingleTenantService(r8Shell{enabled: false})
+	require.False(t, disabled.loginDefaultSpaceRestricted(ctx, "u"),
+		"外壳关闭时保持旧语义（不限制），即使读取报错")
+
+	unwired := &YunzhijiaProvisioner{
+		memberService: &r8cRed4MembershipProbe{err: readErr},
+	}
+	require.False(t, unwired.loginDefaultSpaceRestricted(ctx, "u"),
+		"外壳未接线时保持旧语义（不限制），即使读取报错")
+}
+
+// r8cRed4LoginGate 实现 defaultSpaceLoginGate（defaultSpaceLoginRestricted），
+// 用嵌入接口满足 UserService 类型断言，避免构造整套用户服务。
+type r8cRed4LoginGate struct {
+	interfaces.UserService
+	restricted bool
+	err        error
+}
+
+func (g *r8cRed4LoginGate) defaultSpaceLoginRestricted(
+	context.Context, string,
+) (bool, error) {
+	return g.restricted, g.err
+}
+
+// C4-RED4-2（预期红）：登录服务探测 gate 报错 → 必须按受限（true）。
+func TestP2R8CRed4LoginServiceGateErrorIsRestricted(t *testing.T) {
+	svc := &YunzhijiaLoginService{
+		userService: &r8cRed4LoginGate{err: errors.New("member read failed (injected)")},
+	}
+	require.True(t, svc.defaultSpaceRestricted(context.Background(), "u-c4-red4-login"),
+		"默认空间成员状态检查报错时必须 fail-closed（按受限处理）")
+}
+
+// C4 登录守卫：gate 正常返回与未接线时保持既有行为。
+func TestP2R8CRed4LoginServiceRestrictionGuards(t *testing.T) {
+	ctx := context.Background()
+
+	restricted := &YunzhijiaLoginService{
+		userService: &r8cRed4LoginGate{restricted: true},
+	}
+	require.True(t, restricted.defaultSpaceRestricted(ctx, "u"), "gate 返回受限时必须透传 true")
+
+	allowed := &YunzhijiaLoginService{
+		userService: &r8cRed4LoginGate{restricted: false},
+	}
+	require.False(t, allowed.defaultSpaceRestricted(ctx, "u"), "gate 返回不限制时必须透传 false")
+
+	unwired := &YunzhijiaLoginService{}
+	require.False(t, unwired.defaultSpaceRestricted(ctx, "u"),
+		"用户服务未接线（不实现 gate）时保持旧语义（不限制）")
 }
