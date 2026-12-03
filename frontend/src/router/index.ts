@@ -385,6 +385,13 @@ router.beforeEach(async (to, from, next) => {
     return
   }
 
+  // D3：系统管理员/跨租户超管没有成员记录时仍要能到达系统设置（只放行约定路径）。
+  // 这里定义成惰性判断，供恢复会话分支在 hydrateSessionFromToken 成功后调用，
+  // 读到的是本次 /auth/me 校准后的角色；普通页面与普通用户不享受豁免。
+  const isAdminSystemSettingsTarget = () =>
+    to.path === '/platform/settings' && to.query.section === 'system-global'
+    && (authStore.isSystemAdmin || authStore.canAccessAllTenants)
+
   // 检查用户认证状态
   if (to.meta.requiresAuth !== false) {
     if (!authStore.isLoggedIn) {
@@ -392,6 +399,7 @@ router.beforeEach(async (to, from, next) => {
       if (restored) {
         next(
           !authStore.hasValidTenant && to.meta.requiresTenant !== false
+            && !isAdminSystemSettingsTarget()
             ? '/onboarding/workspace'
             : to.fullPath,
         )
@@ -419,8 +427,7 @@ router.beforeEach(async (to, from, next) => {
   }
 
   // D3：系统管理员/跨租户超管没有成员记录时仍要能到达系统设置（只放行约定路径）。
-  const adminSystemSettings = to.path === '/platform/settings' && to.query.section === 'system-global'
-    && (authStore.isSystemAdmin || authStore.canAccessAllTenants)
+  const adminSystemSettings = isAdminSystemSettingsTarget()
   if (to.meta.requiresTenant !== false && !authStore.hasValidTenant && !adminSystemSettings) {
     next('/onboarding/workspace')
     return

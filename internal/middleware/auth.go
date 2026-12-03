@@ -299,6 +299,14 @@ func authenticateJWTUser(
 			attachTenantlessUserContext(c, user)
 			return true
 		}
+		// P2 R8c（E3）：无成员的系统管理员在单租户外壳下仍要能读写平台
+		// 设置（方案 A 窄放行）。普通用户与外壳关闭时保持 409。
+		if user.IsSystemAdmin &&
+			singleTenantShellEnabled(cfg) &&
+			isSystemAdminSettingsAPI(c.Request.URL.Path, c.Request.Method) {
+			attachTenantlessUserContext(c, user)
+			return true
+		}
 		c.JSON(http.StatusConflict, gin.H{
 			"error": "Workspace required",
 			"code":  "TENANT_REQUIRED",
