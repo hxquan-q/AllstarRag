@@ -219,7 +219,7 @@ func TestP2R8C4NewEmployeeStillProvisioned(t *testing.T) {
 	require.True(t, resp.Success, resp.Message)
 	require.NotNil(t, resp.ActiveTenant)
 	require.Equal(t, p2DefaultTenant, resp.ActiveTenant.ID)
-	require.Equal(t, uint64(1), env.members.create)
+	require.Equal(t, 1, env.members.create)
 }
 
 // C4-4（守卫，预期绿）：关闭外壳时保持 employee.TenantID 旧语义。

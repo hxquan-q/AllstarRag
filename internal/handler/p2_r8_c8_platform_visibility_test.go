@@ -64,7 +64,7 @@ func (s *r8OrgServiceForInvite) IsTenantOrgAdmin(context.Context, string, uint64
 
 func (s *r8OrgServiceForInvite) ListTenantMembers(
 	context.Context, string,
-) ([]*types.TenantMember, error) {
+) ([]*types.OrganizationTenantMember, error) {
 	return nil, nil
 }
 

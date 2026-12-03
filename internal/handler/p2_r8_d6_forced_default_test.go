@@ -26,11 +26,11 @@ import (
 // 实现需在入组前复核邀请状态才能通过 D6-1。
 type d6InvitationService struct {
 	interfaces.TenantInvitationService
-	lookup                *types.TenantInvitation
+	lookup                 *types.TenantInvitation
 	invalidateAfterReserve bool
-	acceptCalls           int
-	reserveCalls          int
-	releaseCalls          int
+	acceptCalls            int
+	reserveCalls           int
+	releaseCalls           int
 }
 
 func (s *d6InvitationService) LookupByToken(context.Context, string) (*types.TenantInvitation, error) {

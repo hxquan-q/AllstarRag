@@ -19,6 +19,7 @@ type invitedRegistrationUserService struct {
 	registeredMode types.TenantProvisioningMode
 	updatedTenant  uint64
 	updateCalls    []uint64
+	removed        []string
 }
 
 func (s *invitedRegistrationUserService) GetUserByEmail(context.Context, string) (*types.User, error) {
@@ -33,6 +34,13 @@ func (s *invitedRegistrationUserService) Register(_ context.Context, req *types.
 func (s *invitedRegistrationUserService) UpdateUser(_ context.Context, user *types.User) error {
 	s.updatedTenant = user.TenantID
 	s.updateCalls = append(s.updateCalls, user.TenantID)
+	return nil
+}
+
+// RemoveNewlyCreatedUser 记录物理删除：与生产 UserService 一样实现
+// NewlyCreatedUserRemover，回滚走物理删除而不是软删。
+func (s *invitedRegistrationUserService) RemoveNewlyCreatedUser(_ context.Context, id string) error {
+	s.removed = append(s.removed, id)
 	return nil
 }
 
@@ -74,7 +82,10 @@ type invitedRegistrationTenantService struct {
 	interfaces.TenantService
 }
 
-func TestRegisterByInviteRestoresTenantlessAccountWhenInviteExpiresDuringRegistration(t *testing.T) {
+// 邀请在注册途中失效（非 forcedDefault 接受失败）：按 P2 R8 C1 用户裁决，
+// 新账号必须被物理删除（不可再登录、查不到），且删除前先把归属修回 0，
+// 保证即使删除失败也不残留租户指针。
+func TestRegisterByInviteHardDeletesAccountWhenInviteExpiresDuringRegistration(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	users := &invitedRegistrationUserService{}
 	h := &AuthHandler{
@@ -100,6 +111,9 @@ func TestRegisterByInviteRestoresTenantlessAccountWhenInviteExpiresDuringRegistr
 	}
 	if len(users.updateCalls) != 2 || users.updateCalls[0] != 42 || users.updateCalls[1] != 0 {
 		t.Fatalf("update calls=%v, want [42 0]", users.updateCalls)
+	}
+	if len(users.removed) != 1 || users.removed[0] != "new-user" {
+		t.Fatalf("removed=%v, want 新账号被物理删除", users.removed)
 	}
 }
 

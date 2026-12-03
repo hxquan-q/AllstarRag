@@ -28,8 +28,17 @@ import (
 type c1RecordingUserService struct {
 	interfaces.UserService
 	removed    []string
-	removeCtx  []context.Context
+	removeCtx  []c1CtxAtCall
 	updateCall []uint64
+}
+
+// c1CtxAtCall 在替身被调用的那一刻记录上下文状态。
+// 不能在函数返回后再查 ctx：实现里 defer cancel() 会让它事后必然变成已取消，
+// 事后检查测不到「调用时是否可用」。
+type c1CtxAtCall struct {
+	err         error
+	hasDeadline bool
+	remaining   time.Duration
 }
 
 func (s *c1RecordingUserService) GetUserByEmail(context.Context, string) (*types.User, error) {
@@ -56,7 +65,12 @@ func (s *c1RecordingUserService) RemoveNewlyCreatedUser(ctx context.Context, id 
 }
 
 func (s *c1RecordingUserService) removedCtxSnapshot(ctx context.Context) {
-	s.removeCtx = append(s.removeCtx, ctx)
+	snap := c1CtxAtCall{err: ctx.Err()}
+	if deadline, ok := ctx.Deadline(); ok {
+		snap.hasDeadline = true
+		snap.remaining = time.Until(deadline)
+	}
+	s.removeCtx = append(s.removeCtx, snap)
 }
 
 type c1InvitationService struct {
@@ -146,16 +160,17 @@ func TestP2R8C1RollbackUsesDetachedContext(t *testing.T) {
 	if len(users.removed) != 1 {
 		t.Fatalf("removed=%v, want 物理删除被调用", users.removed)
 	}
-	rollbackCtx := users.removeCtx[len(users.removeCtx)-1]
-	if err := rollbackCtx.Err(); err != nil {
-		t.Fatalf("回滚上下文已被取消（err=%v）；请求取消后清理必须仍能执行", err)
+	// 以下均为删除被调用那一刻的快照。请求 ctx 已取消，调用时仍未取消
+	// 即证明回滚上下文与请求 ctx 解耦。
+	atCall := users.removeCtx[len(users.removeCtx)-1]
+	if atCall.err != nil {
+		t.Fatalf("删除被调用时回滚上下文已被取消（err=%v）；请求取消后清理必须仍能执行", atCall.err)
 	}
-	deadline, ok := rollbackCtx.Deadline()
-	if !ok {
+	if !atCall.hasDeadline {
 		t.Fatal("回滚上下文缺少超时；应复用项目短时清理模式（约 3s）")
 	}
-	if remaining := time.Until(deadline); remaining <= 0 || remaining > 5*time.Second {
-		t.Fatalf("回滚超时剩余 %v，期望不超过 3s 的 detached 清理窗口", remaining)
+	if atCall.remaining <= 0 || atCall.remaining > 3*time.Second {
+		t.Fatalf("调用时回滚超时剩余 %v，期望 (0, 3s] 的 detached 清理窗口", atCall.remaining)
 	}
 }
 
