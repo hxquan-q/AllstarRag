@@ -235,17 +235,12 @@ func (s *tenantInvitationService) Create(
 	return inv, nil
 }
 
-// Accept transitions a pending invitation into accepted AND creates
-// the active tenant_members row in the same flow. We do NOT wrap both
-// writes in a single DB transaction because TenantMemberService.AddMember
-// owns its own write + audit emit and reaching across services here
-// would force the audit-log writes to commit/rollback in lockstep.
-// Instead, we order operations so the user-visible failure mode is
-// "you couldn't accept the invitation": the membership write happens
-// FIRST and the invitation is only marked accepted after it succeeds.
-// If the mark loses a concurrent race, the row is already pending/accepted
-// in the other goroutine and a later retry sees ErrInvitationNotPending
-// which the handler renders as 409.
+// Accept 把一条 pending 邀请转为 accepted，并在同一流程里创建 active 的
+// tenant_members 行。两次写入不包在同一个数据库事务里：TenantMemberService.AddMember
+// 自己负责写入与审计事件，跨服务包事务会强迫审计日志与之同提交/回滚。
+// 因此用顺序保证用户可见的失败语义是「这次接受没成功」：先写成员关系，
+// 成功后才把邀请标记为 accepted。若标记时竞争失败，对方已把该行推进到
+// pending/accepted，稍后重试会看到 ErrInvitationNotPending，由处理器返回 409。
 func (s *tenantInvitationService) Accept(
 	ctx context.Context,
 	invID uint64,

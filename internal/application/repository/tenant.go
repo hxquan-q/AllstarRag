@@ -78,9 +78,9 @@ func (r *tenantRepository) SearchTenants(ctx context.Context, keyword string, te
 	return r.searchTenants(ctx, keyword, tenantID, 0, page, pageSize)
 }
 
-// SearchTenantsExcluding is SearchTenants with one tenant ID removed from both
-// the COUNT and the page query. Single-tenant mode uses it to hide the platform
-// resource space without the "count first, filter the page later" skew.
+// SearchTenantsExcluding 是带排除项的 SearchTenants：同一个租户 ID 会同时
+// 从 COUNT 和分页查询中剔除。单租户模式用它隐藏平台资源空间，避免「先统计、
+// 再事后过滤」造成的分页偏差。
 func (r *tenantRepository) SearchTenantsExcluding(
 	ctx context.Context,
 	keyword string,
@@ -90,9 +90,8 @@ func (r *tenantRepository) SearchTenantsExcluding(
 	return r.searchTenants(ctx, keyword, tenantID, excludeID, page, pageSize)
 }
 
-// searchTenants is the shared implementation. excludeID == 0 disables the
-// exclusion; otherwise the row is dropped before COUNT so pagination stays
-// consistent.
+// searchTenants 是共享实现。excludeID == 0 表示不排除；否则在 COUNT 之前
+// 就剔除该行，保证分页结果一致。
 func (r *tenantRepository) searchTenants(
 	ctx context.Context,
 	keyword string,
