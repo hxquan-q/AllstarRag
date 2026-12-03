@@ -16,7 +16,7 @@ import * as vue from 'vue'
 import * as pinia from 'pinia'
 import { fixture } from '../test-utils/vueFixture.ts'
 
-const AUTH_STORE = new URL('../../stores/auth.ts', import.meta.url)
+const AUTH_STORE = new URL('./auth.ts', import.meta.url)
 
 function loadAuthStore(t: TestContext) {
   const f = fixture(t)
