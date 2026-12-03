@@ -221,7 +221,8 @@ func (p *YunzhijiaProvisioner) reuseExistingAccount(
 }
 
 // loginDefaultSpaceRestricted 判断登录路径下该用户是否应在默认空间受限。
-// 外壳未接线/关闭、会员服务缺失或查询失败时返回 false（保持原开号语义）。
+// 外壳未接线/关闭或会员服务缺失时返回 false（保持原开号语义）；
+// 成员查询失败时按受限处理（fail-closed），避免复活被移除成员。
 func (p *YunzhijiaProvisioner) loginDefaultSpaceRestricted(
 	ctx context.Context,
 	userID string,
@@ -244,8 +245,8 @@ func (p *YunzhijiaProvisioner) loginDefaultSpaceRestricted(
 	}
 	if err != nil {
 		logger.Warnf(ctx,
-			"[Yunzhijia] 登录默认空间成员查询失败: user=%s tenant=%d err=%v", userID, tenantID, err)
-		return false
+			"[Yunzhijia] 登录默认空间成员查询失败，按受限处理: user=%s tenant=%d err=%v", userID, tenantID, err)
+		return true
 	}
 	if member == nil {
 		return false

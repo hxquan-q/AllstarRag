@@ -147,7 +147,8 @@ func (s *YunzhijiaLoginService) Login(
 }
 
 // defaultSpaceRestricted 判断已有账号是否应在单租户登录中被限为受限会话。
-// 外壳未接线/关闭或会员服务不提供该探测能力时返回 false，保持旧开号语义。
+// 外壳未接线/关闭或会员服务不提供该探测能力时返回 false，保持旧开号语义；
+// 成员状态检查失败时按受限处理（fail-closed），避免复活被移除成员。
 func (s *YunzhijiaLoginService) defaultSpaceRestricted(
 	ctx context.Context,
 	userID string,
@@ -158,8 +159,8 @@ func (s *YunzhijiaLoginService) defaultSpaceRestricted(
 	}
 	restricted, err := gate.defaultSpaceLoginRestricted(ctx, userID)
 	if err != nil {
-		logger.Warnf(ctx, "[Yunzhijia] 默认空间成员状态检查失败: user=%s err=%v", userID, err)
-		return false
+		logger.Warnf(ctx, "[Yunzhijia] 默认空间成员状态检查失败，按受限处理: user=%s err=%v", userID, err)
+		return true
 	}
 	return restricted
 }
