@@ -44,25 +44,31 @@ func (s *tenantInvitationService) acceptExistingInvitationMembership(
 
 // acceptNewInvitationMembership 处理新建成员行的结果：写入失败时按「已是
 // 成员」幂等处理（并发场景），最后统一 mark。
+//
+// previous 是调用方在写成员之前读取的接受前快照（含软删行）；nil 表示
+// 本次新建了成员行，补偿时物理清理（E1）。
 func (s *tenantInvitationService) acceptNewInvitationMembership(
 	ctx context.Context,
 	inv *types.TenantInvitation,
 	userID string,
+	previous *types.TenantMember,
 	member *types.TenantMember,
 	addErr error,
 ) (*types.TenantMember, error) {
-	// previous 记录接受前的成员行；nil 表示本次新建了成员行（D1 补偿用）。
-	var previous *types.TenantMember
 	if addErr != nil {
 		if !errors.Is(addErr, ErrMembershipAlreadyExists) {
 			logger.Errorf(ctx,
 				"invitation %d accepted but tenant_members insert failed: %v", inv.ID, addErr)
 			return nil, addErr
 		}
-		var getErr error
-		previous, getErr = s.memberSvc.GetMembership(ctx, userID, inv.TenantID)
-		if getErr != nil {
-			return nil, getErr
+		// 快照为 nil 说明写入前该 pair 没有行；并发插入被唯一键拦下时
+		// 补读当前行作为补偿快照。
+		if previous == nil {
+			var getErr error
+			previous, getErr = s.memberSvc.GetMembership(ctx, userID, inv.TenantID)
+			if getErr != nil {
+				return nil, getErr
+			}
 		}
 		applied, applyErr := s.applyToExistingMembershipForUser(ctx, inv, userID)
 		if applyErr != nil {

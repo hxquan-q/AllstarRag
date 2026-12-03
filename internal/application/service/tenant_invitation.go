@@ -334,8 +334,16 @@ func (s *tenantInvitationService) acceptUnderUserLock(
 		return s.acceptExistingInvitationMembership(ctx, inv, inv.InviteeUserID)
 	}
 
-	member, addErr := s.addInviteeMembership(ctx, writer, inv)
-	return s.acceptNewInvitationMembership(ctx, inv, inv.InviteeUserID, member, addErr)
+	// 接受前快照（含软删行）：既有 suspended 行恢复、预存软删行复活、
+	// mark 失败后的补偿都依赖它（R8c / E1）。
+	previous, err := s.membershipSnapshotIncludingDeleted(ctx, inv.InviteeUserID, inv.TenantID)
+	if err != nil {
+		return nil, err
+	}
+	member, addErr := s.addMembershipFromSnapshot(ctx, inv, previous, func() (*types.TenantMember, error) {
+		return s.addInviteeMembership(ctx, writer, inv)
+	})
+	return s.acceptNewInvitationMembership(ctx, inv, inv.InviteeUserID, previous, member, addErr)
 }
 
 // acceptWithoutUserLock 是会员服务替身不支持锁内写入时的回退路径。
@@ -360,8 +368,14 @@ func (s *tenantInvitationService) acceptWithoutUserLock(
 		return s.acceptExistingInvitationMembership(ctx, inv, inv.InviteeUserID)
 	}
 
-	member, addErr := s.memberSvc.AddMember(ctx, inv.InviteeUserID, inv.TenantID, inv.Role, inv.InvitedBy)
-	return s.acceptNewInvitationMembership(ctx, inv, inv.InviteeUserID, member, addErr)
+	previous, err := s.membershipSnapshotIncludingDeleted(ctx, inv.InviteeUserID, inv.TenantID)
+	if err != nil {
+		return nil, err
+	}
+	member, addErr := s.addMembershipFromSnapshot(ctx, inv, previous, func() (*types.TenantMember, error) {
+		return s.memberSvc.AddMember(ctx, inv.InviteeUserID, inv.TenantID, inv.Role, inv.InvitedBy)
+	})
+	return s.acceptNewInvitationMembership(ctx, inv, inv.InviteeUserID, previous, member, addErr)
 }
 
 // MarkPendingAcceptedIfExists reconciles a stale per-user pending row when
