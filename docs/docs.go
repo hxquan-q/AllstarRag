@@ -13625,7 +13625,7 @@ const docTemplate = `{
                         "Bearer": []
                     }
                 ],
-                "description": "已登录用户用共享邀请链接 token 加入空间，不创建新账号；对已是成员的用户幂等。\n非超管账号已属于其他空间时返回 409（一号一空间）；链接角色为历史 owner/contributor 时返回 400。",
+                "description": "已登录用户用共享邀请链接 token 加入空间，不创建新账号；对已是成员的用户幂等（只升不降）。\n非超管账号已属于其他空间时返回 409（一号一空间）；单租户外壳开启且链接指向默认空间时豁免该限制，按邀请角色生效。\n链接角色为历史 owner/contributor 时返回 400。",
                 "consumes": [
                     "application/json"
                 ],
@@ -13709,7 +13709,7 @@ const docTemplate = `{
                         "Bearer": []
                     }
                 ],
-                "description": "当前登录用户接受一条 pending 邀请；服务端会同时写入 tenant_members 行。\n非超管账号已属于其他空间时返回 409（一号一空间）；历史 owner/contributor 邀请角色不可分配时返回 400。",
+                "description": "当前登录用户接受一条 pending 邀请；服务端会同时写入 tenant_members 行。\n非超管账号已属于其他空间时返回 409（一号一空间）；单租户外壳开启且邀请指向默认空间时豁免该限制（保留旧空间关系）。\n历史 owner/contributor 邀请角色不可分配时返回 400。",
                 "produces": [
                     "application/json"
                 ],
@@ -23772,7 +23772,7 @@ const docTemplate = `{
                         "Bearer": []
                     }
                 ],
-                "description": "Owner 或普通管理员通过邮箱邀请已注册用户加入空间；只能分配 admin / viewer（owner 走开通/交接，contributor 停止分配）。开启 tenant.auto_accept_invitation 后被邀请人立即自动加入（响应为成员结构），否则需在 /me/invitations 接受后成为成员。",
+                "description": "Owner 或普通管理员通过邮箱邀请已注册用户加入空间；只能分配 admin / viewer（owner 走开通/交接，contributor 停止分配）。\n单租户外壳开启时不自动加入：实名邀请一律保持待接受，由被邀请人在收件箱接受后成为成员（默认空间的邀请接受有已批准的一号一空间例外）。\n关闭外壳且开启 tenant.auto_accept_invitation 时被邀请人立即自动加入（响应为成员结构）。",
                 "consumes": [
                     "application/json"
                 ],
