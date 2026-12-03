@@ -42,6 +42,8 @@ func p2R8CE5AuthMe(
 				TenantID: 10024, IsActive: true,
 			},
 		},
+		// 外壳关闭时 /auth/me 会回退 home 租户并查询租户信息，需要只读替身。
+		tenantService:    &r2ScopeTenantService{},
 		systemSettingSvc: &autoAcceptSettingSvc{enabled: autoAccept},
 	}
 	// 受限会话：上下文没有活动租户（tenantless），外壳开启时不回退 home。
