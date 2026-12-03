@@ -260,6 +260,17 @@ func (h *AuthHandler) RegisterByInvite(c *gin.Context) {
 			_ = c.Error(apperrors.NewInternalServerError("membership service unavailable"))
 			return
 		}
+		// R8c（E2）：建号/写 home 与入组之间还有窗口，链接可能已被撤销或
+		// 过期。入组提交点做最终复核；失效则物理删号并统一 410（defer 释放名额）。
+		finalInv, finalErr := h.invitationSvc.LookupByToken(ctx, req.Token)
+		if finalErr != nil || !invitationStillJoinable(finalInv, inv) {
+			logger.Errorf(ctx,
+				"register-by-invite: invitation %d invalidated before membership commit: %v",
+				inv.ID, finalErr)
+			rollbackNewlyCreatedUser(ctx, h.userService, user.ID)
+			replyInvitationGone(c)
+			return
+		}
 		if _, joinErr := h.memberService.AddMember(
 			ctx, user.ID, targetTenantID, targetRole, nil,
 		); joinErr != nil {
