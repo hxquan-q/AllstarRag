@@ -47,7 +47,11 @@ export function pageLinkReturnPath(
 function isHiddenSingleTenantPath(path: string): boolean {
   const [rawPath, rawQuery = ''] = path.split('?')
   const normalized = rawPath.trim().toLowerCase().replace(/\/{2,}/g, '/').replace(/\/+$/, '') || '/'
-  if (normalized === '/platform/organizations' || normalized === '/join') return true
+  if (
+    normalized === '/platform/organizations' ||
+    normalized === '/platform/tenant' ||
+    normalized === '/join'
+  ) return true
   if (normalized !== '/platform/settings') return false
   const section = (new URLSearchParams(rawQuery).get('section') || '').trim().toLowerCase()
   return section === 'tenant' || section === 'members'
