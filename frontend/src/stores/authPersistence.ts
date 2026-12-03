@@ -29,20 +29,22 @@ export function persistLoginResponseToStore(authStore: AuthStore, response: Logi
   } else {
     authStore.setTenant(null)
   }
+  // 单租户能力必须先写入 store：下面的成员关系归一要据此判断是否收敛到
+  // 默认空间，不能等归一之后才补能力（/auth/me 失败时修复不了）。
+  const capabilities = response.capabilities
+  if (typeof capabilities?.single_tenant === 'boolean') {
+    authStore.setSingleTenant(capabilities.single_tenant)
+  }
   if (Array.isArray(response.memberships)) {
     // E4：active_tenant 是本次登录服务端确认的默认空间，归一优先选它。
     authStore.setMemberships(response.memberships, activeTenant?.id)
   }
   // 登录响应携带能力投影，引导页在 /auth/me 返回前就能隐藏创建/邀请入口。
-  const capabilities = response.capabilities
   if (typeof capabilities?.can_create_tenant === 'boolean') {
     authStore.setCanCreateTenant(capabilities.can_create_tenant)
   }
   if (typeof capabilities?.access_revoked === 'boolean') {
     authStore.setAccessRevoked(capabilities.access_revoked)
-  }
-  if (typeof capabilities?.single_tenant === 'boolean') {
-    authStore.setSingleTenant(capabilities.single_tenant)
   }
   // 后端若按上次活跃空间登录，设置覆盖；否则清掉上一个账号残留。
   const activeIdNum = Number(activeTenant?.id)
