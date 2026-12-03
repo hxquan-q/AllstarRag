@@ -3,13 +3,16 @@ package handler
 // P2 R8c（E2）：邀请注册「入组提交点」的最终有效性复核。
 //
 // 建号与写 home 完成之后、写入成员关系之前，链接可能被撤销/过期（D6 窗口）。
-// 这里在 AddMember 之前再读一次邀请行，并用与入口相同的口径校验：行 ID 一致、
-// 仍为 pending、未过期、角色可分配。失效时调用方删号并统一返回 410。
+// 这里在 AddMember 之前再读一次邀请行，校验：行 ID 与入口一致、仍为 pending、
+// 未过期。失效时调用方删号并统一返回 410。
+//
+// 此处刻意不校验邀请角色是否可分配：本分支（forcedDefault）固定把新成员写成
+// viewer，历史 owner 邀请也只进默认空间且为 viewer（用户已定 legacy 口径）；
+// 非 forcedDefault 的 AcceptByToken 路径已在 LookupByToken 内校验角色可分配。
 
 import (
 	"time"
 
-	"github.com/Tencent/WeKnora/internal/application/service"
 	"github.com/Tencent/WeKnora/internal/types"
 )
 
@@ -29,5 +32,5 @@ func invitationStillJoinable(
 	if current.IsExpired(time.Now()) {
 		return false
 	}
-	return service.IsAssignableMemberRole(current.Role)
+	return true
 }
