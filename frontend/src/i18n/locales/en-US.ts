@@ -4801,7 +4801,7 @@ export default {
       networkError: 'Network error, please try again later'
     },
     globalSettings: {
-      autoAcceptInviteLockedHint: 'Single-tenant mode is on: real-name invitations always stay pending until the invitee logs in and accepts them, so this switch has no effect.',
+      autoAcceptInviteLockedHint: 'Single-system mode is on: real-name invitations always stay pending until the invitee logs in and accepts them, so this switch has no effect.',
       yunzhijiaSync: {
         title: 'Yunzhijia sync',
         description: 'Employee accounts sync from the Yunzhijia directory; system administrators only.',
