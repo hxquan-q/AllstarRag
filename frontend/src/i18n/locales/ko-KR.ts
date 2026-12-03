@@ -4399,6 +4399,7 @@ export default {
     graphDatabaseEngineDescription: '현재 사용 중인 그래프 데이터베이스 엔진',
     unknown: '알 수 없음',
     globalSettings: {
+      autoAcceptInviteLockedHint: '단일 테넌트 모드가 활성화되어 있습니다. 실명 초대는 항상 수락 대기 상태로 유지되며 초대받은 사용자가 로그인 후 직접 수락해야 하므로 이 스위치는 적용되지 않습니다.',
       yunzhijiaSync: {
         title: 'Yunzhijia 동기화',
         description: '직원 계정은 Yunzhijia 직원 디렉터리에서 동기화됩니다. 시스템 관리자만 조작할 수 있습니다.',

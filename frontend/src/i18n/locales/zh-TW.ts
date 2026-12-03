@@ -4401,6 +4401,7 @@ export default {
     graphDatabaseEngineDescription: '當前使用的圖資料庫引擎',
     unknown: '未知',
     globalSettings: {
+      autoAcceptInviteLockedHint: '已啟用單租戶模式：實名邀請一律保持待接受，被邀請人登入後需自行接受，本開關不生效。',
       yunzhijiaSync: {
         title: '雲之家同步',
         description: '員工帳號由雲之家員工目錄同步；僅系統管理員可操作。',

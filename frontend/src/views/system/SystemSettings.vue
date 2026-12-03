@@ -105,6 +105,10 @@
                   }}</t-tag>
               </div>
               <p v-if="settingDescription(item)" class="desc">{{ settingDescription(item) }}</p>
+              <!-- E5：单租户下 auto_accept 开关不生效，整行保留并给出说明。 -->
+              <p v-if="isAutoAcceptLocked(item.key)" class="desc setting-lock-hint">
+                {{ t('system.globalSettings.autoAcceptInviteLockedHint') }}
+              </p>
               <div v-if="modifiedMeta(item)" class="setting-meta">
                 {{ t('system.globalSettings.modifiedAt', { value: modifiedMeta(item) }) }}
               </div>
@@ -146,11 +150,13 @@
                   @visible-change="highRiskPopconfirm.onVisibleChange">
                   <div class="setting-control-anchor">
                     <t-switch v-model="editValues[item.key]" :aria-label="keyLabel(item.key)"
-                      :disabled="savingKey === item.key" @change="onHighRiskBoolChange(item)" />
+                      :disabled="savingKey === item.key || isAutoAcceptLocked(item.key)"
+                      @change="onHighRiskBoolChange(item)" />
                   </div>
                 </t-popconfirm>
                 <t-switch v-else-if="item.value_type === 'bool'" v-model="editValues[item.key]"
-                  :aria-label="keyLabel(item.key)" :disabled="savingKey === item.key" @change="onChange(item)" />
+                  :aria-label="keyLabel(item.key)"
+                  :disabled="savingKey === item.key || isAutoAcceptLocked(item.key)" @change="onChange(item)" />
                 <t-input-number v-else-if="item.value_type === 'int'" v-model="editValues[item.key]"
                   :placeholder="placeholderFor(item)" :aria-label="keyLabel(item.key)"
                   :disabled="savingKey === item.key" theme="normal" :step="1" :min="minimumFor(item)"
@@ -252,11 +258,13 @@ import {
 } from '@/api/system'
 import UserManagement from './UserManagement.vue'
 import { useDeploymentCapabilitiesStore } from '@/stores/deploymentCapabilities'
+import { useAuthStore } from '@/stores/auth'
 import { PASSWORD_SPECIAL_CHARS } from '@/utils/passwordPolicy'
 import { isSettingValueDirty, resolveCurrentSetting } from './systemSettingsEdit'
 import { STORAGE_QUOTA_KEYS, resolveStorageQuota, formatStorageQuota } from './storageQuota'
 
 const deploymentCapabilities = useDeploymentCapabilitiesStore()
+const authStore = useAuthStore()
 
 const { t, tm, te, locale } = useI18n()
 const route = useRoute()
@@ -304,6 +312,12 @@ function isHighRiskKey(key: string): boolean {
 
 function isHighImpactKey(key: string): boolean {
   return HIGH_IMPACT_KEYS.has(key)
+}
+
+// E5：单租户下实名邀请一律保持待接受，auto_accept 开关不生效。
+// 按用户裁决整行保留，只禁用开关并显示说明（不隐藏）。
+function isAutoAcceptLocked(key: string): boolean {
+  return authStore.singleTenant && key === 'tenant.auto_accept_invitation'
 }
 
 type PopconfirmBtn = { content: string; theme?: 'primary' | 'danger' | 'warning' }
