@@ -8,7 +8,8 @@ package handler
 //
 // 此处刻意不校验邀请角色是否可分配：本分支（forcedDefault）固定把新成员写成
 // viewer，历史 owner 邀请也只进默认空间且为 viewer（用户已定 legacy 口径）；
-// 非 forcedDefault 的 AcceptByToken 路径已在 LookupByToken 内校验角色可分配。
+// 非 forcedDefault 的路径由 AcceptByToken 校验角色可分配（入口与加锁复读后），
+// LookupByToken 只查 token 有效/过期。
 
 import (
 	"time"
