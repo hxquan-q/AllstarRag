@@ -9,7 +9,7 @@
 
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { pageLinkLocation, type AssistantPageLink } from './assistantPageLink.ts'
+import { pageLinkLocation, pageLinkReturnPath, type AssistantPageLink } from './assistantPageLink.ts'
 
 function link(overrides: Partial<AssistantPageLink>): AssistantPageLink {
   return { display_type: 'open_page', page: 'agent_editor', label: 'x', ...overrides }
@@ -45,5 +45,42 @@ test('D5-7 单租户保留智能体基础/模型分区链接', () => {
       { singleTenant: true },
     )
     assert.notEqual(location, null, `单租户下非分享分区 ${section} 应保留`)
+  }
+})
+
+// P2 R8c E7（D5 收尾）：单租户下 /platform/tenant 已被路由守卫隐藏，
+// 助手返回路径不得再指向该页面。
+
+// E7-1（预期红）：单租户下 /platform/tenant 返回路径置空。
+test('E7-1 单租户下拒绝 /platform/tenant 返回路径', () => {
+  const path = pageLinkReturnPath(
+    link({ page: 'settings', navigated: true, return_path: '/platform/tenant?x=1' }),
+    { singleTenant: true },
+  )
+  assert.equal(path, '',
+    '单租户下 /platform/tenant 是已隐藏的空间页，返回路径必须置空，避免死链')
+})
+
+// E7-2（守卫）：关闭外壳时保持原样。
+test('E7-2 关闭外壳保留 /platform/tenant 返回路径', () => {
+  const path = pageLinkReturnPath(
+    link({ page: 'settings', navigated: true, return_path: '/platform/tenant?x=1' }),
+    { singleTenant: false },
+  )
+  assert.equal(path, '/platform/tenant?x=1')
+})
+
+// E7-3（守卫）：既有组织页与空间设置分区的返回路径继续拒绝。
+test('E7-3 守卫：既有隐藏路径的返回路径仍被拒绝', () => {
+  for (const hidden of [
+    '/platform/organizations',
+    '/platform/settings?section=tenant',
+    '/platform/settings?section=members',
+  ]) {
+    const path = pageLinkReturnPath(
+      link({ page: 'settings', navigated: true, return_path: hidden }),
+      { singleTenant: true },
+    )
+    assert.equal(path, '', `${hidden} 应继续被拒绝为返回路径`)
   }
 })

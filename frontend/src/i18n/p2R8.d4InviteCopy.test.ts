@@ -9,6 +9,7 @@
  */
 
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import {
   LOCALE_BUNDLES,
@@ -88,5 +89,36 @@ test('D4 守卫：六 locale inviteRegister 键结构一致', () => {
       .join(',')
   for (const locale of LOCALES) {
     assert.equal(keys(locale), keys('en-US'), `${locale} 缺少或多出 inviteRegister 键`)
+  }
+})
+
+// P2 R8c E6（D4 收尾）：邀请横幅接入 bannerHint，且俄语完成本地化。
+
+const LOGIN_VIEW = new URL('../views/auth/Login.vue', import.meta.url)
+
+// E6-1（预期红）：Login.vue 的邀请横幅必须使用 bannerHint（而不是 bannerHintLogin）。
+test('E6-1 邀请横幅接入 inviteRegister.bannerHint', () => {
+  const source = readFileSync(LOGIN_VIEW, 'utf8')
+  assert.match(source, /inviteRegister\.bannerHint(?!Login)/,
+    'Login.vue 的邀请横幅必须使用 inviteRegister.bannerHint，以区分分享链接与实名邀请')
+})
+
+// E6-2（预期红）：ru-RU 的 bannerHint 不得再是英文整句，必须含西里尔字母。
+test('E6-2 俄语 bannerHint 已本地化', () => {
+  const ruHint = getLocaleValueAtPath(LOCALE_BUNDLES['ru-RU'], 'inviteRegister.bannerHint')
+  assert.equal(typeof ruHint, 'string', 'ru-RU 缺少 inviteRegister.bannerHint')
+  const text = ruHint as string
+  assert.match(text, /[Ѐ-ӿ]/,
+    `ru-RU bannerHint 必须包含西里尔字母；当前: ${text}`)
+  assert.doesNotMatch(text, /Fill in the details below|Real-name invitations require/i,
+    `ru-RU bannerHint 不得保留英文整句；当前: ${text}`)
+})
+
+// E6-3（守卫）：六个 locale 的 bannerHint 均存在且非空。
+test('E6-3 守卫：六 locale bannerHint 存在且非空', () => {
+  for (const locale of LOCALES) {
+    const value = getLocaleValueAtPath(LOCALE_BUNDLES[locale], 'inviteRegister.bannerHint')
+    assert.equal(typeof value, 'string', `${locale} 缺少 inviteRegister.bannerHint`)
+    assert.ok((value as string).trim().length > 0, `${locale}.inviteRegister.bannerHint 不能为空`)
   }
 })
