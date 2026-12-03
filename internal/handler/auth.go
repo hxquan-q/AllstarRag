@@ -816,7 +816,10 @@ func (h *AuthHandler) GetCurrentUser(c *gin.Context) {
 	if h.tenantShellEnabled() {
 		canCreateTenant = false
 	}
-	autoAcceptInvitation := h.systemSettingSvc != nil &&
+	// E5：投影必须是真实生效值。单租户外壳开启时邀请一律保持待接受，
+	// auto_accept 开关不生效；开关判断与 tenant_invitation.go 的 C5 同口径。
+	autoAcceptInvitation := !h.tenantShellEnabled() &&
+		h.systemSettingSvc != nil &&
 		h.systemSettingSvc.GetBool(ctx, "tenant.auto_accept_invitation", "WEKNORA_TENANT_AUTO_ACCEPT_INVITATION", false)
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
