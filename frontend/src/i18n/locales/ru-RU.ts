@@ -6770,7 +6770,7 @@ export default {
     createAccount: 'Create a new account',
     loginExisting: 'I already have an account — log in',
     registerTitle: 'Create a new account',
-    registerHint: 'Enter your email, name, and password to create an account. You join this team as soon as registration completes.',
+    registerHint: 'Введите адрес электронной почты, имя и пароль, чтобы создать аккаунт. Вы присоединитесь к этой команде сразу после завершения регистрации.',
     passwordPolicyHint: 'Password must be 8–32 characters and include uppercase and lowercase letters, numbers, and special characters ({specialChars}).',
     passwordPolicyHintSimple: 'Password must be 8–32 characters and contain both letters and numbers.',
     emailExists: 'This email is already registered. Please log in instead.',
