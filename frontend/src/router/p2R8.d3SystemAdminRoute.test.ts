@@ -22,6 +22,8 @@ const SOURCE = readFileSync(new URL('./index.ts', import.meta.url), 'utf8')
 
 interface GuardOptions {
   auth?: Record<string, unknown>
+  /** 非空时 localStorage 的 weknora_token 返回该值，用于触发恢复会话分支。 */
+  storedToken?: string
 }
 
 interface GuardHarness {
@@ -46,6 +48,7 @@ function authStore(overrides: Record<string, unknown> = {}) {
 
 function loadIndexGuard(options: GuardOptions = {}): GuardHarness {
   const auth = options.auth ?? authStore()
+  const storedToken = options.storedToken ?? null
   const beforeEach: Array<(to: any, from: any, next: (arg?: unknown) => void) => unknown> = []
   const router = {
     beforeEach(fn: (to: any, from: any, next: (arg?: unknown) => void) => unknown) {
@@ -61,7 +64,11 @@ function loadIndexGuard(options: GuardOptions = {}): GuardHarness {
   runInNewContext(compiled, {
     exports,
     console,
-    localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    localStorage: {
+      getItem: (key: string) => (key === 'weknora_token' ? storedToken : null),
+      setItem() {},
+      removeItem() {},
+    },
     sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} },
     require(name: string) {
       switch (name) {
@@ -183,4 +190,74 @@ test('D3-4 有成员的系统管理员访问系统设置页正常放行', async 
     query: { section: 'system-global' },
   })
   assert.equal(nextArg, undefined)
+})
+
+// E3 恢复会话分支：isLoggedIn=false 时守卫会先 hydrateSessionFromToken；
+// 恢复出的系统管理员 memberships 为空，导航系统设置页当前被送
+// /onboarding/workspace（D3 豁免在恢复分支之后，走不到）。
+const SETTINGS_FULL_PATH = '/platform/settings?section=system-global'
+
+// E3-R1（预期红）：无成员系统管理员通过 token 恢复会话后，可到达系统设置页。
+test('E3-R1 恢复会话的无成员系统管理员可到达系统设置页', async () => {
+  const auth = authStore({ isLoggedIn: false, memberships: [] })
+  auth.refreshFromAuthMe = async () => {
+    auth.isLoggedIn = true
+    auth.isSystemAdmin = true
+    auth.canAccessAllTenants = true
+    auth.hasValidTenant = false
+    auth.memberships = []
+    return true
+  }
+  const { navigate } = loadIndexGuard({ auth, storedToken: 'restored-token' })
+
+  const nextArg = await navigate({
+    path: '/platform/settings',
+    name: 'settings',
+    query: { section: 'system-global' },
+    fullPath: SETTINGS_FULL_PATH,
+  })
+  assert.notEqual(nextArg, '/onboarding/workspace',
+    `恢复会话的系统管理员不得被送回 onboarding；目标 ${SETTINGS_FULL_PATH}，实际 next=${JSON.stringify(nextArg)}`)
+  assert.notEqual(nextArg, '/login', 'token 恢复成功后不得再被送回登录页')
+})
+
+// E3-R2（守卫）：同一恢复场景下的普通受限用户仍送邀请引导页。
+test('E3-R2 恢复会话的普通受限用户仍被送往邀请引导页', async () => {
+  const auth = authStore({ isLoggedIn: false, memberships: [] })
+  auth.refreshFromAuthMe = async () => {
+    auth.isLoggedIn = true
+    auth.isSystemAdmin = false
+    auth.canAccessAllTenants = false
+    auth.hasValidTenant = false
+    auth.memberships = []
+    return true
+  }
+  const { navigate } = loadIndexGuard({ auth, storedToken: 'restored-token' })
+
+  const nextArg = await navigate({
+    path: '/platform/settings',
+    name: 'settings',
+    query: { section: 'system-global' },
+    fullPath: SETTINGS_FULL_PATH,
+  })
+  assert.equal(nextArg, '/onboarding/workspace',
+    '恢复会话的普通受限用户没有成员记录时必须留在邀请引导页')
+})
+
+// E3-R3（守卫）：恢复会话的系统管理员访问其他 requiresTenant 页面仍回 onboarding。
+test('E3-R3 恢复会话的系统管理员访问非系统设置页仍回 onboarding', async () => {
+  const auth = authStore({ isLoggedIn: false, memberships: [] })
+  auth.refreshFromAuthMe = async () => {
+    auth.isLoggedIn = true
+    auth.isSystemAdmin = true
+    auth.canAccessAllTenants = true
+    auth.hasValidTenant = false
+    auth.memberships = []
+    return true
+  }
+  const { navigate } = loadIndexGuard({ auth, storedToken: 'restored-token' })
+
+  const nextArg = await navigate({ path: '/platform/knowledge-bases' })
+  assert.equal(nextArg, '/onboarding/workspace',
+    '恢复分支只对约定的系统设置路径豁免，不能放开所有 requiresTenant 页面')
 })
