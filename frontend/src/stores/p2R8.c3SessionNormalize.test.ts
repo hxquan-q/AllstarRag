@@ -268,29 +268,52 @@ function loadPersistLogin(t: TestContext) {
   return { store, persistLoginResponseToStore }
 }
 
-// RED4-1（预期红）：登录响应 single_tenant=true 时必须用本次成员关系归一，
-// 旧 selectedTenantId(20000) 不得残留；不依赖紧随的 /auth/me。
-test('RED4-1 登录响应 single_tenant=true：登录即落默认空间', t => {
+// RED4-1（派单场景实测守卫）：登录响应带 active_tenant=10024 时，即使
+// setMemberships 在 setSingleTenant 之前，末尾的 active/home 比较也会把
+// selectedTenantId 设为 10024，所以本场景当前已通过。保留为回归守卫。
+test('RED4-1 登录响应 single_tenant=true 且带 active_tenant：落默认空间', t => {
   const { store, persistLoginResponseToStore } = loadPersistLogin(t)
   store.setSelectedTenant(20000, '旧空间')
 
   persistLoginResponseToStore(store, red4LoginResponse(true))
 
   assert.equal(store.effectiveTenantId, 10024,
-    '登录后必须用本次响应的 single_tenant+memberships 归一为默认空间，不得残留旧 selectedTenantId')
+    '登录后必须落到本次响应确认的默认空间')
   assert.equal(store.hasValidTenant, true,
     '登录响应确认的默认空间必须被视为有效空间')
-  assert.equal(store.tenant?.id, 10024,
+  assert.equal(String(store.tenant?.id), '10024',
     'tenant 必须是本次登录确认的默认空间')
 })
 
-// RED4-2（守卫）：single_tenant=false 时保持原多空间行为，不归一。
+// RED4-1b（预期红）：真正的顺序敏感场景——登录响应没有 active_tenant，
+// 但 memberships 已给出默认空间 active 成员。归一必须在 setMemberships 时
+// 用本次 capabilities.single_tenant 完成；现状先 setMemberships（此时
+// singleTenant=false，跳过归一）再 setSingleTenant，/auth/me 一旦失败就
+// 没有任何归一，登录被清空空间/送去 onboarding。
+test('RED4-1b 登录无 active_tenant：memberships 归一默认空间', t => {
+  const { store, persistLoginResponseToStore } = loadPersistLogin(t)
+  store.setSelectedTenant(20000, '旧空间')
+
+  const response = red4LoginResponse(true)
+  delete (response as { active_tenant?: unknown }).active_tenant
+
+  persistLoginResponseToStore(store, response)
+
+  assert.equal(store.effectiveTenantId, 10024,
+    '没有 active_tenant 时也必须用 capabilities.single_tenant + memberships 归一')
+  assert.equal(store.hasValidTenant, true,
+    'memberships 中的唯一 active 成员必须被视为有效空间')
+})
+
+// RED4-2（守卫）：single_tenant=false 时保持原多空间行为：沿用登录响应的
+// active_tenant（多空间下 active 优先于旧 selected）。
 test('RED4-2 守卫：single_tenant=false 保持旧多空间行为', t => {
   const { store, persistLoginResponseToStore } = loadPersistLogin(t)
   store.setSelectedTenant(20000, '旧空间')
 
   persistLoginResponseToStore(store, red4LoginResponse(false))
 
-  assert.equal(store.effectiveTenantId, 20000,
-    '关闭单租户时必须保留旧的选中空间语义')
+  assert.equal(store.singleTenant, false, '关闭单租户时能力投影必须为 false')
+  assert.equal(store.effectiveTenantId, 10024,
+    '关闭单租户时沿用登录响应的 active_tenant（旧多空间语义）')
 })
