@@ -14,7 +14,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"reflect"
 	"testing"
 
 	"github.com/Tencent/WeKnora/internal/types"
@@ -139,10 +138,9 @@ func TestP2R8C8InviteCandidatesExcludePlatformSpace(t *testing.T) {
 		orgService:    &r8OrgServiceForInvite{},
 		tenantService: tenantSvc,
 	}
-	// 允许实现通过字段或可选 setter 注入外壳（当前两者都不存在 → 红）。
-	if field := reflect.ValueOf(h).Elem().FieldByName("singleTenant"); field.IsValid() && field.CanSet() {
-		field.Set(reflect.ValueOf(r2ScopeShell{enabled: true}))
-	}
+	// 通过可选 setter WithSingleTenantService 注入外壳（不存在时 no-op → 红）。
+	// 原写法用反射设置未导出字段，CanSet() 恒为 false，外壳从未注入。
+	r2WireSingleTenant(h, r2ScopeShell{enabled: true})
 
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
