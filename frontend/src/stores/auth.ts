@@ -36,16 +36,26 @@ function reloadUserPreferences() {
 
 // C3：升级后旧会话的空间选择不可信；只认服务端 memberships 里非遗留的
 // active 行（旧投影缺 status 时按 active 兼容）。返回 null 表示没有可用空间。
+// E4：preferredTenantId 是本次服务端响应确认的默认空间（登录/C3 归一），
+// 命中时优先选它，避免把唯一有效成员当成遗留选择排除；未命中再走旧逻辑。
 function selectSingleTenantMembership(
-  list: Array<{ tenant_id: number; tenant_name?: string }>,
+  list: Array<{ tenant_id: number; tenant_name?: string; status?: string }>,
   legacyTenantId: number | null | undefined,
-): { tenant_id: number; tenant_name?: string } | null {
+  preferredTenantId?: number | null,
+): { tenant_id: number; tenant_name?: string; status?: string } | null {
+  const isActive = (entry: { status?: string }) =>
+    entry.status === undefined || entry.status === 'active'
+  if (preferredTenantId !== null && preferredTenantId !== undefined) {
+    const preferred = String(preferredTenantId)
+    const preferredMatch = list.find(
+      (entry) => isActive(entry) && String(entry.tenant_id) === preferred,
+    )
+    if (preferredMatch) return preferredMatch
+  }
   const legacy = legacyTenantId === null || legacyTenantId === undefined ? '' : String(legacyTenantId)
-  const match = list.find((entry) => {
-    const status = (entry as { status?: string }).status
-    if (status !== undefined && status !== 'active') return false
-    return String(entry.tenant_id) !== legacy
-  })
+  const match = list.find(
+    (entry) => isActive(entry) && String(entry.tenant_id) !== legacy,
+  )
   return match ?? null
 }
 
@@ -326,7 +336,7 @@ export const useAuthStore = defineStore('auth', () => {
     allTenants.value = tenants
   }
 
-  const normalizeSingleTenantMemberships = () => {
+  const normalizeSingleTenantMemberships = (preferredTenantId?: number | null) => {
     if (singleTenantMembershipNormalized) return
     if (memberships.value.length === 0) {
       // 还没有服务端成员数据（登录前 / 受限会话）：只清掉遗留空间，不标记
@@ -336,14 +346,19 @@ export const useAuthStore = defineStore('auth', () => {
     }
     singleTenantMembershipNormalized = true
     localStorage.setItem(SINGLE_TENANT_NORMALIZED_KEY, 'true')
-    const candidate = selectSingleTenantMembership(memberships.value, selectedTenantId.value)
+    const candidate = selectSingleTenantMembership(
+      memberships.value,
+      selectedTenantId.value,
+      preferredTenantId,
+    )
     if (!candidate) {
       // 没有服务端确认的默认空间 active 成员：清空旧空间进入受限引导。
       setTenant(null)
       return
     }
     const candidateId = Number(candidate.tenant_id)
-    if (!tenant.value || Number(tenant.value.id) !== candidateId) {
+    const currentTenant = tenant.value
+    if (!currentTenant || Number(currentTenant.id) !== candidateId) {
       // 旧空间详情不可复用；用成员列表里的最小信息重建（其余字段留空，
       // 后续 /auth/me 会带回完整快照）。id 保持成员投影的数值形态。
       setTenant({
@@ -353,17 +368,22 @@ export const useAuthStore = defineStore('auth', () => {
         created_at: '',
         updated_at: '',
       } as unknown as TenantInfo)
+    } else if (typeof currentTenant.id !== 'number') {
+      // 同一份服务端快照刚写入的 id 可能是字符串形态；归一后统一成成员
+      // 投影的数值 id，其余字段原样保留，避免把完整快照降级成最小信息。
+      setTenant({ ...currentTenant, id: candidateId as unknown as string })
     }
     setSelectedTenant(candidateId, candidate.tenant_name ?? null)
   }
 
   const setMemberships = (
-    list: Array<{ tenant_id: number; tenant_name?: string; role: string }>
+    list: Array<{ tenant_id: number; tenant_name?: string; role: string }>,
+    preferredTenantId?: number | null,
   ) => {
     memberships.value = Array.isArray(list) ? list : []
     localStorage.setItem('weknora_memberships', JSON.stringify(memberships.value))
     if (singleTenant.value) {
-      normalizeSingleTenantMemberships()
+      normalizeSingleTenantMemberships(preferredTenantId)
     }
   }
 
@@ -485,7 +505,10 @@ export const useAuthStore = defineStore('auth', () => {
     }
 
     if (Array.isArray(list)) {
-      setMemberships(list)
+      // E4：本次 /auth/me 的 tenantSnapshot 即服务端确认的默认空间；受限会话
+      // （无 memberships）不传 preferred，保持清空空间的原行为。
+      const preferredTenantId = tenantSnapshot ? Number(tenantSnapshot.id) : undefined
+      setMemberships(list, restrictedSingleTenant ? undefined : preferredTenantId)
     }
 
     const createCapability = response.data?.capabilities?.can_create_tenant

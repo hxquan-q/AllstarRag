@@ -30,7 +30,8 @@ export function persistLoginResponseToStore(authStore: AuthStore, response: Logi
     authStore.setTenant(null)
   }
   if (Array.isArray(response.memberships)) {
-    authStore.setMemberships(response.memberships)
+    // E4：active_tenant 是本次登录服务端确认的默认空间，归一优先选它。
+    authStore.setMemberships(response.memberships, activeTenant?.id)
   }
   // 登录响应携带能力投影，引导页在 /auth/me 返回前就能隐藏创建/邀请入口。
   const capabilities = response.capabilities
