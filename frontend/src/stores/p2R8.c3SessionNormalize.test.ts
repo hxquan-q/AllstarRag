@@ -19,13 +19,22 @@ import { fixture } from '../test-utils/vueFixture.ts'
 const AUTH_STORE = new URL('./auth.ts', import.meta.url)
 
 function loadAuthStore(t: TestContext) {
+  return loadAuthStoreWith(t).store
+}
+
+interface AuthStoreOptions {
+  /** 覆盖动态 import 的 getCurrentUser，用于驱动 applyAuthMeResponse。 */
+  getCurrentUser?: () => Promise<unknown>
+}
+
+function loadAuthStoreWith(t: TestContext, options: AuthStoreOptions = {}) {
   const f = fixture(t)
   const { useAuthStore } = f.evaluate(readFileSync(AUTH_STORE, 'utf8'), {
     vue,
     pinia,
     '@/api/auth': {
       userInfoFromApi: (u: unknown) => u,
-      getCurrentUser: async () => ({ success: false }),
+      getCurrentUser: options.getCurrentUser ?? (async () => ({ success: false })),
     },
     '@/stores/authPersistence': { persistLoginResponseToStore() {} },
     '@/i18n': { __esModule: true, default: { global: { t: (key: string) => key } } },
@@ -55,7 +64,7 @@ function loadAuthStore(t: TestContext) {
   t.after(() => pinia.disposePinia(root))
   const store: any = useAuthStore()
   t.after(() => store.$dispose())
-  return store
+  return { store, f }
 }
 
 function seedLegacySession(store: any) {
@@ -114,4 +123,108 @@ test('C3-3 关闭外壳：旧空间选择保持不变', t => {
 
   assert.equal(store.effectiveTenantId, 20000,
     '关闭外壳时必须保留旧的多空间语义')
+})
+
+// ---------------------------------------------------------------------------
+// E4（R8c，Codex P2-2F9A）：正常新登录不再清空有效空间。
+//
+// 现状：归一逻辑把 selectedTenantId 命中的行当作「遗留选择」排除。登录写库
+// （persistLoginResponseToStore）在 setMemberships 之后才 setSelectedTenant，
+// /auth/me（applyAuthMeResponse）在 setTenant(snapshot) 之后才 setMemberships；
+// 两条路径下 selectedTenantId 都可能是本次服务端确认的默认空间，唯一有效成员
+// 关系因此被清空。
+//
+// 修复口径（用户 2026-12-02 拍板）：前端 preferred-id——归一优先使用本次服务端
+// 确认的 active tenant，不新增后端字段。
+// ---------------------------------------------------------------------------
+
+const E4_PREFERRED_TENANT_ID = 10024
+
+function seedConfirmedDefaultTenant(store: any, userId: string) {
+  store.setSingleTenant(true)
+  store.setTenant({
+    id: E4_PREFERRED_TENANT_ID,
+    name: '主系统',
+    owner_id: userId,
+    created_at: '2026-01-01T00:00:00Z',
+    updated_at: '2026-01-01T00:00:00Z',
+  })
+  store.setSelectedTenant(E4_PREFERRED_TENANT_ID, '主系统')
+}
+
+// E4-1（预期红）：正常新登录。home=20000、服务端确认的默认空间=10024、
+// memberships=[10024 active]。写库时 selectedTenantId 仍是本次确认的 10024，
+// 归一把这条唯一有效成员当遗留选择排除，tenant 被清空（hasValidTenant=false）。
+// 修复后 preferred-id 应保留 10024，登录后不会被送进 onboarding。
+test('E4-1 正常新登录：保留服务端确认的默认空间', t => {
+  const { store, f } = loadAuthStoreWith(t)
+  seedConfirmedDefaultTenant(store, 'p2-r8c-e4')
+
+  const { persistLoginResponseToStore } = f.evaluate(
+    readFileSync(new URL('./authPersistence.ts', import.meta.url), 'utf8'),
+    { '@/api/auth': { userInfoFromApi: (u: unknown) => u } },
+  )
+
+  persistLoginResponseToStore(store, {
+    success: true,
+    token: 'e4-login-token',
+    user: {
+      id: 'p2-r8c-e4',
+      username: 'p2-r8c-e4',
+      email: 'p2-r8c-e4@example.com',
+      tenant_id: 20000,
+      is_active: true,
+      created_at: '2026-01-01T00:00:00Z',
+      updated_at: '2026-01-01T00:00:00Z',
+    },
+    active_tenant: { id: E4_PREFERRED_TENANT_ID, name: '主系统' },
+    memberships: [
+      { tenant_id: E4_PREFERRED_TENANT_ID, tenant_name: '主系统', role: 'viewer', status: 'active' },
+    ],
+    capabilities: { single_tenant: true },
+  })
+
+  assert.equal(store.effectiveTenantId, E4_PREFERRED_TENANT_ID,
+    '登录后必须回到服务端确认的默认空间 10024，不得清空')
+  assert.equal(store.hasValidTenant, true,
+    '服务端确认的默认空间必须仍被视为有效空间（否则登录后被送 onboarding）')
+  assert.equal(store.tenant?.id, E4_PREFERRED_TENANT_ID,
+    '本次登录确认的空间详情不得被归一逻辑清空')
+})
+
+// E4-2（预期红）：/auth/me 应用。tenantSnapshot=10024、memberships=[10024]、
+// selected 旧值=10024；归一把 snapshot 对应的唯一 active 行排除后清空空间。
+test('E4-2 /auth/me：保持服务端确认的默认空间', async t => {
+  const authMeResponse = {
+    success: true,
+    data: {
+      user: {
+        id: 'p2-r8c-e4b',
+        username: 'p2-r8c-e4b',
+        email: 'p2-r8c-e4b@example.com',
+        tenant_id: 20000,
+        is_active: true,
+        created_at: '2026-01-01T00:00:00Z',
+        updated_at: '2026-01-01T00:00:00Z',
+      },
+      tenant: { id: E4_PREFERRED_TENANT_ID, name: '主系统' },
+      memberships: [
+        { tenant_id: E4_PREFERRED_TENANT_ID, tenant_name: '主系统', role: 'viewer', status: 'active' },
+      ],
+      single_tenant: true,
+      capabilities: { single_tenant: true },
+    },
+  }
+  const { store } = loadAuthStoreWith(t, {
+    getCurrentUser: async () => authMeResponse,
+  })
+  seedConfirmedDefaultTenant(store, 'p2-r8c-e4b')
+
+  const applied = await store.refreshFromAuthMe()
+  assert.equal(applied, true, '/auth/me 应用失败，无法验证 E4-2')
+
+  assert.equal(store.effectiveTenantId, E4_PREFERRED_TENANT_ID,
+    '/auth/me 返回的默认空间 10024 必须保持为有效空间')
+  assert.equal(store.hasValidTenant, true,
+    '/auth/me 的 tenantSnapshot 不得被归一逻辑清空')
 })
