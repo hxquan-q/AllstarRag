@@ -157,7 +157,7 @@ import { persistLoginResponseToStore, useAuthStore } from '@/stores/auth'
                 {{ $t('inviteRegister.bannerTitle', { tenant: inviteLookup.tenant_name || '' }) }}
               </div>
               <div class="invite-banner__hint">
-                {{ $t('inviteRegister.bannerHintLogin') }}
+                {{ $t('inviteRegister.bannerHint') }}
               </div>
             </div>
           </div>

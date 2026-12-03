@@ -6764,8 +6764,8 @@ export default {
   },
   inviteRegister: {
     bannerTitle: 'You have been invited to join "{tenant}"',
-    bannerHint: 'Fill in the details below to register. Share-link registration joins the team directly. Real-name invitations require you to log in and accept them from your inbox in this system.',
-    bannerHintLogin: 'Log in to join this team automatically.',
+    bannerHint: 'Заполните данные ниже, чтобы зарегистрироваться. Регистрация по ссылке-приглашению сразу добавляет вас в команду. Именные приглашения требуют входа в систему и принятия приглашения в разделе «Входящие».',
+    bannerHintLogin: 'Войдите, чтобы автоматически присоединиться к этой команде.',
     noAccountTitle: 'You do not have a {brand} account yet. Would you like to create a new one?',
     createAccount: 'Create a new account',
     loginExisting: 'I already have an account — log in',
