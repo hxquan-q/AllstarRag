@@ -9,7 +9,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import * as vue from 'vue'
-import { fixture, flush } from '../test-utils/vueFixture.ts'
+import { fixture, flush } from '../../test-utils/vueFixture.ts'
 
 const ONBOARDING = new URL('./WorkspaceOnboarding.vue', import.meta.url)
 

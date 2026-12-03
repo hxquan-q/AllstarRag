@@ -14,7 +14,7 @@ import { readFileSync } from 'node:fs'
 import test, { type TestContext } from 'node:test'
 import * as vue from 'vue'
 import * as pinia from 'pinia'
-import { fixture } from '../../test-utils/vueFixture.ts'
+import { fixture } from '../test-utils/vueFixture.ts'
 
 const AUTH_STORE = new URL('../../stores/auth.ts', import.meta.url)
 

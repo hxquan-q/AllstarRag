@@ -16,12 +16,24 @@ import test from 'node:test'
 const APP = new URL('../App.vue', import.meta.url)
 const KB_EDITOR = new URL('../views/knowledge/KnowledgeBaseEditorModal.vue', import.meta.url)
 
+// 从 watch( 起按括号配对截出整个调用，对尾逗号、换行、缩进写法不敏感。
+function extractWatchCall(source: string, start: RegExp): string | null {
+  const m = start.exec(source)
+  if (!m) return null
+  let depth = 0
+  for (let i = source.indexOf('(', m.index); i < source.length; i++) {
+    if (source[i] === '(') depth++
+    else if (source[i] === ')' && --depth === 0) return source.slice(m.index, i + 1)
+  }
+  return null
+}
+
 // C9-1（预期红）：能力 loaded 前不覆盖已确认的 singleTenant。
 test('C9-1 能力 loaded 前不覆盖已确认的单租户状态', () => {
   const source = readFileSync(APP, 'utf8')
-  const watchBlock = source.match(/watch\(\s*\(\)\s*=>\s*capabilitiesStore\.[\s\S]{0,500}?\}\s*\)/)
-  assert.ok(watchBlock, 'App.vue 应保留 single_tenant 镜像 watch')
-  assert.match(watchBlock[0], /capabilitiesStore\.loaded|loaded\.value|\.loaded\b/,
+  const watchBlock = extractWatchCall(source, /watch\(\s*\(\)\s*=>\s*capabilitiesStore\.singleTenant\b/)
+  if (watchBlock === null) assert.fail('App.vue 应保留 single_tenant 镜像 watch')
+  assert.match(watchBlock, /capabilitiesStore\.loaded|loaded\.value|\.loaded\b/,
     '镜像 watch 必须先确认能力已 loaded，否则默认 false 会覆盖已确认的 true')
 })
 

@@ -250,6 +250,8 @@ function mountPlatform(t: TestContext, systemUserResult: Record<string, unknown>
   const f = fixture(t)
   const { vm } = f.component(PLATFORM, {
     'vue-i18n': { useI18n: () => ({ t: (key: string) => key }) },
+    // C10 起表单读 auth store 的单租户开关；这些旧用例测多空间默认行为（含开通独立空间）。
+    '@/stores/auth': { useAuthStore: () => vue.reactive({ singleTenant: false }) },
     'tdesign-vue-next': { MessagePlugin: { success() {}, error() {}, warning() {}, info() {} } },
     '@/api/user-management': {
       provisionOwnerSpace: async (...args: any[]) => { calls.provision.push(args); return { success: true } },

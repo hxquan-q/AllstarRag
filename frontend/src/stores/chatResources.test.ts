@@ -20,6 +20,8 @@ function setup(t: TestContext) {
     '@/api/knowledge-base': api, '@/api/agent': api,
     '@/api/model': api, '@/api/web-search-provider': {}, '@/api/system': {},
     '@/utils/request': { getCurrentLanguage: () => 'en-US' },
+    // C11 起 chatResources 读 auth store 的单租户开关；这些旧用例测多空间默认行为。
+    '@/stores/auth': { useAuthStore: () => ({ singleTenant: false }) },
     '@/stores/organization': { useOrganizationStore: () => ({
       async fetchSharedKnowledgeBases() {}, async fetchSharedAgents() {},
     }) },

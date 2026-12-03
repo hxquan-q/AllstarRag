@@ -129,9 +129,11 @@ test('auth store 暴露 singleTenant 状态并严格按布尔写入（A5）', ()
 })
 
 test('App.vue 把 capabilities.singleTenant 镜像到 auth store（A6）', () => {
+  // 回调允许写成表达式或代码块（P2 R8 C9-1 在块内加了 loaded 门槛，由 C9-1 单独断言）；
+  // 镜像对象、严格布尔写入、immediate 三点不变。
   assert.match(
     APP_SOURCE,
-    /watch\(\s*\(\) => capabilitiesStore\.singleTenant,\s*\(enabled\) => authStore\.setSingleTenant\(enabled === true\),\s*\{ immediate: true \},?\s*\)/,
+    /watch\(\s*\(\) => capabilitiesStore\.singleTenant,\s*\(enabled\) => (?:authStore\.setSingleTenant\(enabled === true\)|\{[^}]{0,200}?authStore\.setSingleTenant\(enabled === true\)\s*\}),\s*\{ immediate: true \},?\s*\)/,
   )
 })
 

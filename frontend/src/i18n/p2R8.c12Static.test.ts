@@ -6,7 +6,8 @@
  *   - 封禁文案说明即时全账号影响；
  *   - 资源「mine」标签与单租户实际列表一致（本系统，而不是「我创建的」）；
  *   - 6 个 locale 同步、键引用存在；
- *   - 发布说明区分「旧会话需重登」与「无待接受邀请的正常登录」。
+ *   - 原 C12-4（发布说明区分旧会话重登与正常登录）读 docs/devflow/ 本地文件，
+ *     该目录按项目红线 C1 永不入库、CI 必然找不到，已删除，改为队长人工核对发布说明。
  *
  * 预期红：邀请文案仍写「自动加入」；封禁文案未说明即时全账号影响；
  * ResourceListToolbar 的 mine 标签仍复用 knowledgeList.sections.mine。
@@ -22,10 +23,6 @@ import {
 
 const LOCALES: LocaleName[] = ['en-US', 'zh-CN', 'zh-TW', 'ko-KR', 'ja-JP', 'ru-RU']
 const TOOLBAR = new URL('../components/ResourceListToolbar.vue', import.meta.url)
-const RELEASE_NOTES = new URL(
-  '../../../docs/devflow/single-tenant/P2-RELEASE-NOTES.md',
-  import.meta.url,
-)
 
 function flattenStrings(value: unknown, out: string[] = []): string[] {
   if (typeof value === 'string') out.push(value)
@@ -66,7 +63,8 @@ test('C12-1 守卫：6 locale inviteRegister 键结构一致', () => {
 // C12-2（预期红）：封禁文案说明即时全账号影响。
 test('C12-2 封禁文案说明即时全账号影响', () => {
   const body = getLocaleValueAtPath(LOCALE_BUNDLES['zh-CN'], 'userManagement.dialogs.banBody')
-  assert.equal(typeof body, 'string')
+  // 用 assert.fail（返回 never）做类型收窄，检查强度与 assert.equal(typeof …) 相同。
+  if (typeof body !== 'string') assert.fail(`zh-CN 缺少 userManagement.dialogs.banBody；当前类型: ${typeof body}`)
   assert.ok(body.includes('立即'), `封禁文案需说明即时生效；当前: ${body}`)
   assert.ok(body.includes('所有') || body.includes('全部'),
     `封禁文案需说明影响全部空间/会话；当前: ${body}`)
@@ -89,12 +87,4 @@ test('C12-3 单租户 mine 标签使用本系统口径', () => {
   }
   assert.equal(getLocaleValueAtPath(LOCALE_BUNDLES['zh-CN'], key), '本系统',
     '中文 mine 标签必须与本系统实际列表一致')
-})
-
-// C12-4（守卫/红）：发布说明区分旧会话重登与正常登录。
-test('C12-4 发布说明区分旧会话重登与无待接受邀请的正常登录', () => {
-  const notes = readFileSync(RELEASE_NOTES, 'utf8')
-  assert.match(notes, /旧[^\n]{0,12}(refresh|会话)/, '发布说明必须点名旧会话')
-  assert.match(notes, /重新登录/, '发布说明必须说明旧会话需要重新登录')
-  assert.match(notes, /无待接受邀请|无 pending/, '发布说明必须区分无待接受邀请的正常登录')
 })

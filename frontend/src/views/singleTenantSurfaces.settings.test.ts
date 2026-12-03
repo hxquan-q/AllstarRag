@@ -73,7 +73,9 @@ async function mountToolbar(f: ReturnType<typeof fixture>, singleTenant: boolean
   return { vm, fetchCalls }
 }
 
-test('E8 资源工具栏：单租户隐藏组织筛选、不拉组织、mine 改「我创建的」；恢复反之', async t => {
+// P2 R8 C12-3（用户裁决）：单租户 mine 标签改为「本系统」口径（singleTenant.listScopeMine），
+// 不再复用 knowledgeList.sections.mine（「我创建的」）。
+test('E8 资源工具栏：单租户隐藏组织筛选、不拉组织、mine 改「本系统」；恢复反之', async t => {
   const f = fixture(t)
   const hidden = await mountToolbar(f, true)
   const hiddenNodes = renderWith(hidden.vm, renderToolbar)
@@ -81,7 +83,7 @@ test('E8 资源工具栏：单租户隐藏组织筛选、不拉组织、mine 改
   assert.equal(hidden.vm.spaceOptions.length, 1, '数据仍在，只隐藏 UI')
   assert.deepEqual(hidden.fetchCalls, [], '单租户下不应请求组织列表')
   const hiddenMine = hidden.vm.scopes.find((s: any) => s.value === 'mine')
-  assert.equal(hiddenMine.label, 'knowledgeList.sections.mine')
+  assert.equal(hiddenMine.label, 'singleTenant.listScopeMine')
 
   const shown = await mountToolbar(f, false)
   const shownNodes = renderWith(shown.vm, renderToolbar)

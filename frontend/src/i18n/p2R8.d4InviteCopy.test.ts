@@ -34,7 +34,8 @@ function inviteStrings(locale: LocaleName): string[] {
 // D4-1（预期红）：分享链接注册提示不得再要求去收件箱接受。
 test('D4-1 分享链接注册提示说明「注册后已加入」', () => {
   const zhHint = getLocaleValueAtPath(LOCALE_BUNDLES['zh-CN'], 'inviteRegister.registerHint')
-  assert.equal(typeof zhHint, 'string', 'zh-CN 缺少 inviteRegister.registerHint')
+  // 用 assert.fail（返回 never）做类型收窄，检查强度与 assert.equal(typeof …) 相同。
+  if (typeof zhHint !== 'string') assert.fail('zh-CN 缺少 inviteRegister.registerHint')
   assert.ok(!zhHint.includes('收件箱'), `分享链接注册已直接入组，不能再指向收件箱；当前: ${zhHint}`)
   assert.ok(!zhHint.includes('待接受'), `分享链接注册不再是待接受状态；当前: ${zhHint}`)
   assert.ok(zhHint.includes('加入'), `注册提示应说明注册即加入；当前: ${zhHint}`)
