@@ -46,21 +46,20 @@ func (s *tenantInvitationService) acceptExistingInvitationMembership(
 	return member, nil
 }
 
-// acceptNewInvitationMembership 处理新建成员行的结果：写入失败时按「已是
-// 成员」幂等处理（并发场景），最后统一 mark。
+// acceptNewInvitationMembership 处理新建/复活成员行的结果：写入失败时按
+// 「已是成员」幂等处理（并发场景），最后统一 mark。
 //
-// previous 是调用方在写成员之前读取的接受前快照（含软删行）；nil 表示
-// 本次新建了成员行，补偿时物理清理（E1）。
+// previous 是调用方在写成员之前读取的接受前快照（含软删行）；written 是
+// 本请求确认发生的写入（A1），nil 表示没有写入，补偿必须 no-op。
 func (s *tenantInvitationService) acceptNewInvitationMembership(
 	ctx context.Context,
 	inv *types.TenantInvitation,
 	userID string,
 	previous *types.TenantMember,
 	member *types.TenantMember,
+	written *types.TenantMember,
 	addErr error,
 ) (*types.TenantMember, error) {
-	// H-B2：只有本请求确认发生的写入才进入补偿范围。
-	written := membershipWriteFromAdd(inv, previous, member, addErr)
 	if addErr != nil {
 		if !errors.Is(addErr, ErrMembershipAlreadyExists) {
 			logger.Errorf(ctx,
@@ -96,30 +95,6 @@ func (s *tenantInvitationService) acceptNewInvitationMembership(
 	}
 	s.emitInvitationAccepted(ctx, inv)
 	return member, nil
-}
-
-// membershipWriteFromAdd 推导「新增/复活路径本请求确认发生的写入」。
-//   - AddMember 成功返回成员行时就是写后状态；
-//   - 返回错误且带接受前快照时，复活旧行是「先写后读」，读失败可能已经
-//     写入，按写后终态登记；条件补偿会再核对当前行，没写入时不会误回滚；
-//   - 没有快照（纯新建）且返回错误时不登记：Create 失败没有单独的回读
-//     环节，视为未写入。
-func membershipWriteFromAdd(
-	inv *types.TenantInvitation,
-	previous *types.TenantMember,
-	member *types.TenantMember,
-	addErr error,
-) *types.TenantMember {
-	if member != nil {
-		return member
-	}
-	if addErr == nil || errors.Is(addErr, ErrMembershipAlreadyExists) {
-		return nil
-	}
-	if previous != nil {
-		return writtenMembershipState(previous, inv.Role)
-	}
-	return nil
 }
 
 // markInvitationAccepted 是 C6 的消费点：成员写入成功后才会走到这里。

@@ -63,22 +63,19 @@ func (s *tenantInvitationService) applyToExistingMembershipForUser(
 		// 登录自动补的 viewer 不会抢在邀请前面（A6），admin 也不会被历史
 		// viewer 邀请降级。外壳关闭时保持旧幂等语义（角色不变）。
 		if s.shouldUpgradeExistingRole(ctx, inv, existing) {
-			if err := s.memberSvc.UpdateRole(ctx, userID, inv.TenantID, inv.Role); err != nil {
-				// 单条 UPDATE 失败即没有确认写入，written 保持 nil。
-				return nil, nil, err
+			written, err = s.upgradeExistingRoleForInvitation(ctx, inv, userID, existing)
+			if err != nil {
+				return nil, written, err
 			}
-			written = writtenMembershipState(existing, inv.Role)
 		}
 	case types.TenantMemberStatusInvited:
-		if err := s.activateInvitedMembership(ctx, inv, userID); err != nil {
-			// 激活在仓储里是「先写后读」：非「已是成员」的错误可能发生在
-			// 写入之后，按写后状态登记（条件补偿会再核对当前行）。
+		written, err = s.activateInvitedForInvitation(ctx, inv, userID, existing)
+		if err != nil {
 			if errors.Is(err, ErrMembershipAlreadyExists) {
 				return nil, nil, err
 			}
-			return nil, writtenMembershipState(existing, inv.Role), err
+			return nil, written, err
 		}
-		written = writtenMembershipState(existing, inv.Role)
 	default:
 		return nil, nil, errors.New("membership is not active or invited")
 	}
@@ -90,6 +87,60 @@ func (s *tenantInvitationService) applyToExistingMembershipForUser(
 		return nil, written, errors.New("membership disappeared after applying invitation")
 	}
 	return updated, written, nil
+}
+
+// upgradeExistingRoleForInvitation 把既有 active 行提升到邀请角色。会员服务
+// 支持结果化写入时只把确认写入的写后镜像交给补偿；测试替身没有该能力时
+// 保留旧的写入语义，由条件补偿侧核对当前行。
+func (s *tenantInvitationService) upgradeExistingRoleForInvitation(
+	ctx context.Context,
+	inv *types.TenantInvitation,
+	userID string,
+	existing *types.TenantMember,
+) (*types.TenantMember, error) {
+	if updater, ok := s.memberSvc.(membershipRoleUpdaterWithResult); ok {
+		result, err := updater.UpdateRoleWithResult(ctx, userID, inv.TenantID, inv.Role)
+		if err != nil {
+			return nil, err
+		}
+		if !result.Changed {
+			return nil, nil
+		}
+		return result.After, nil
+	}
+	if err := s.memberSvc.UpdateRole(ctx, userID, inv.TenantID, inv.Role); err != nil {
+		return nil, err
+	}
+	return writtenMembershipState(existing, inv.Role), nil
+}
+
+// activateInvitedForInvitation 激活 invited 行并返回本请求确认写入的写后镜像。
+// 并发已激活（Changed=false）按「已是成员」交给幂等分支；回读失败但写入已
+// 确认时仍返回写后镜像，供补偿使用。
+func (s *tenantInvitationService) activateInvitedForInvitation(
+	ctx context.Context,
+	inv *types.TenantInvitation,
+	userID string,
+	existing *types.TenantMember,
+) (*types.TenantMember, error) {
+	if activator, ok := s.memberSvc.(invitedMemberActivatorWithResult); ok {
+		result, err := activator.activateInvitedWithResult(
+			ctx, existing.ID, userID, inv.TenantID, inv.Role, inv.InvitedBy)
+		if err != nil {
+			return writtenAfterResult(result), err
+		}
+		if !result.Changed {
+			return nil, ErrMembershipAlreadyExists
+		}
+		return result.After, nil
+	}
+	if err := s.activateInvitedMembership(ctx, inv, userID); err != nil {
+		if errors.Is(err, ErrMembershipAlreadyExists) {
+			return nil, err
+		}
+		return writtenMembershipState(existing, inv.Role), err
+	}
+	return writtenMembershipState(existing, inv.Role), nil
 }
 
 // writtenMembershipState 构造「本请求写入成功后的成员行」快照：角色取邀请

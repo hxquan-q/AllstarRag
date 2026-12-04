@@ -24,10 +24,12 @@ import (
 
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
+	"gorm.io/gorm"
 )
 
-// invitationMembershipCompensator 是会员服务「补偿邀请接受」的可选窄接口。
-// 真实会员服务实现它；只实现主接口的测试替身不会走到补偿分支。
+// invitationMembershipCompensator 是旧的补偿窄接口。生产补偿路径已改为
+// invitationMembershipScopedCompensator（A1）；这里保留类型定义供既有测试
+// 替身做编译期断言，不再有生产实现依赖它。
 type invitationMembershipCompensator interface {
 	compensateInvitationMembership(
 		ctx context.Context,
@@ -37,10 +39,8 @@ type invitationMembershipCompensator interface {
 	) error
 }
 
-// invitationMembershipScopedCompensator 是 H-B2 的条件补偿窄接口：调用方把
-// 「本请求写入后的成员行」一并传入，只恢复当前行仍等于该状态的行。真实
-// 会员服务实现它；测试包装器只实现旧接口时，邀请服务先用含软删读取核对
-// 当前行，再退回旧补偿。
+// invitationMembershipScopedCompensator 是条件补偿窄接口：调用方把「本请求
+// 写入后的成员行」一并传入，只恢复当前行仍等于该状态的行（A1）。
 type invitationMembershipScopedCompensator interface {
 	compensateInvitationMembershipForWrite(
 		ctx context.Context,
@@ -51,14 +51,14 @@ type invitationMembershipScopedCompensator interface {
 	) error
 }
 
-// invitationMembershipRestorer 是仓储「恢复成员行快照」的可选窄接口。
-type invitationMembershipRestorer interface {
-	RestoreInvitationMembership(ctx context.Context, previous *types.TenantMember) error
-}
-
-// invitationMembershipPurger 是仓储「物理清理本次新建成员行」的可选窄接口。
-type invitationMembershipPurger interface {
-	PurgeInvitationMembership(ctx context.Context, userID string, tenantID uint64) error
+// invitationMembershipConditionalRestorer 是仓储「当前行仍等于写后状态才恢复
+// 快照」的可选窄接口（H-B2 / A1）。
+type invitationMembershipConditionalRestorer interface {
+	RestoreInvitationMembershipIfUnchanged(
+		ctx context.Context,
+		previous *types.TenantMember,
+		written *types.TenantMember,
+	) error
 }
 
 // invitationMembershipConditionalRestorer 是仓储「当前行仍等于写后状态才恢复
@@ -148,6 +148,10 @@ func (s *tenantInvitationService) compensateAcceptedMembership(
 
 // applyInvitationCompensation 执行实际的成员行回退/清理；所有早返回都只结束
 // 补偿本身，失败审计由调用方在其后统一写出。
+//
+// 主路径必须实现条件补偿（A1）：本次确认写入 → 只回退仍等于写后镜像的行。
+// 没有该能力时补偿直接失败并记录错误，不再回落旧的无条件恢复路径
+// （防御审计 #16–#21）。
 func (s *tenantInvitationService) applyInvitationCompensation(
 	compCtx context.Context,
 	inv *types.TenantInvitation,
@@ -155,31 +159,16 @@ func (s *tenantInvitationService) applyInvitationCompensation(
 	previous *types.TenantMember,
 	written *types.TenantMember,
 ) {
-	if scoped, ok := s.memberSvc.(invitationMembershipScopedCompensator); ok {
-		if err := scoped.compensateInvitationMembershipForWrite(
-			compCtx, userID, inv.TenantID, previous, written,
-		); err != nil {
-			logger.Errorf(compCtx,
-				"invitation %d accepted but membership compensation failed: %v", inv.ID, err)
-		}
-		return
-	}
-	// 测试包装器只实现旧接口：先用含软删读取核对当前行仍等于写后状态，
-	// 不满足（并发改角色/移除）就不恢复；满足才走旧补偿。
-	if !s.membershipWriteStillCurrent(compCtx, userID, inv.TenantID, written) {
-		logger.Warnf(compCtx,
-			"invitation %d: membership changed after this request's write, skip compensation",
-			inv.ID)
-		return
-	}
-	compensator, ok := s.memberSvc.(invitationMembershipCompensator)
+	scoped, ok := s.memberSvc.(invitationMembershipScopedCompensator)
 	if !ok {
 		logger.Errorf(compCtx,
-			"invitation %d accepted but membership cannot be compensated: service lacks capability",
+			"invitation %d accepted but membership service cannot compensate confirmed write",
 			inv.ID)
 		return
 	}
-	if err := compensator.compensateInvitationMembership(compCtx, userID, inv.TenantID, previous); err != nil {
+	if err := scoped.compensateInvitationMembershipForWrite(
+		compCtx, userID, inv.TenantID, previous, written,
+	); err != nil {
 		logger.Errorf(compCtx,
 			"invitation %d accepted but membership compensation failed: %v", inv.ID, err)
 	}
@@ -209,33 +198,9 @@ func (s *tenantInvitationService) emitInvitationCompensationAudit(
 	})
 }
 
-// membershipWriteStillCurrent 核对当前成员行（含软删）是否仍等于本请求写入
-// 后的状态：行 ID、角色、状态与 deleted_at 是否有效。并发管理员改角色或
-// RemoveMember 软删后不满足，补偿不得恢复/复活。
-func (s *tenantInvitationService) membershipWriteStillCurrent(
-	ctx context.Context,
-	userID string,
-	tenantID uint64,
-	written *types.TenantMember,
-) bool {
-	current, err := s.membershipSnapshotIncludingDeleted(ctx, userID, tenantID)
-	if err != nil {
-		logger.Warnf(ctx,
-			"invitation compensation: membership lookup failed, skip compensation: %v", err)
-		return false
-	}
-	if current == nil {
-		return false
-	}
-	return current.ID == written.ID &&
-		current.Role == written.Role &&
-		current.Status == written.Status &&
-		current.DeletedAt.Valid == written.DeletedAt.Valid
-}
-
-// compensateInvitationMembershipForWrite 是条件补偿的生产实现：仓储支持条件
-// 更新时只恢复/清理仍等于 written 的行；存储层能力缺失时退回旧的无条件
-// 路径（测试替身/旧装配）。
+// compensateInvitationMembershipForWrite 是条件补偿的生产实现：只恢复/清理仍
+// 等于 written 的行。仓储缺条件能力时返回错误（防御审计 #16–#21：不再回落
+// 无条件恢复/清理）。
 func (s *tenantMemberService) compensateInvitationMembershipForWrite(
 	ctx context.Context,
 	userID string,
@@ -247,36 +212,17 @@ func (s *tenantMemberService) compensateInvitationMembershipForWrite(
 		return nil
 	}
 	if previous == nil {
-		if purger, ok := s.repo.(invitationMembershipConditionalPurger); ok {
-			return purger.PurgeInvitationMembershipIfUnchanged(ctx, userID, tenantID, written)
+		purger, ok := s.repo.(invitationMembershipConditionalPurger)
+		if !ok {
+			return errors.New("membership repository cannot conditionally purge invitation compensation row")
 		}
-		return s.compensateInvitationMembership(ctx, userID, tenantID, previous)
+		return purger.PurgeInvitationMembershipIfUnchanged(ctx, userID, tenantID, written)
 	}
-	if restorer, ok := s.repo.(invitationMembershipConditionalRestorer); ok {
-		return restorer.RestoreInvitationMembershipIfUnchanged(ctx, previous, written)
-	}
-	return s.compensateInvitationMembership(ctx, userID, tenantID, previous)
-}
-
-// compensateInvitationMembership 把成员行恢复到接受邀请前的快照。
-func (s *tenantMemberService) compensateInvitationMembership(
-	ctx context.Context,
-	userID string,
-	tenantID uint64,
-	previous *types.TenantMember,
-) error {
-	if previous == nil {
-		if purger, ok := s.repo.(invitationMembershipPurger); ok {
-			return purger.PurgeInvitationMembership(ctx, userID, tenantID)
-		}
-		// 仓储没有物理清理能力时退回软删，保持旧测试替身可用。
-		return s.repo.SoftDelete(ctx, userID, tenantID)
-	}
-	restorer, ok := s.repo.(invitationMembershipRestorer)
+	restorer, ok := s.repo.(invitationMembershipConditionalRestorer)
 	if !ok {
-		return errors.New("membership repository cannot restore invitation compensation state")
+		return errors.New("membership repository cannot conditionally restore invitation compensation row")
 	}
-	return restorer.RestoreInvitationMembership(ctx, previous)
+	return restorer.RestoreInvitationMembershipIfUnchanged(ctx, previous, written)
 }
 
 // membershipSnapshotIncludingDeleted 读取接受前的成员行快照（含软删行）。
@@ -294,47 +240,66 @@ func (s *tenantInvitationService) membershipSnapshotIncludingDeleted(
 
 // addMembershipFromSnapshot 按快照决定写入路径：预存软删行用复活旧行代替
 // 新建（SQLite 普通唯一索引不接受软删行占键，且用户已裁决保留旧行 ID）。
-// 会员服务没有复活能力（测试替身）时退回原有新建/恢复路径。
+// 返回 (成员, 本请求确认写入的状态, 错误)：written 为 nil 表示没有本请求的
+// 写入（含并发复活/激活），失败时补偿必须 no-op。
 func (s *tenantInvitationService) addMembershipFromSnapshot(
 	ctx context.Context,
 	inv *types.TenantInvitation,
 	previous *types.TenantMember,
 	add func() (*types.TenantMember, error),
-) (*types.TenantMember, error) {
+) (*types.TenantMember, *types.TenantMember, error) {
 	if previous != nil && previous.DeletedAt.Valid {
-		if reviver, ok := s.memberSvc.(invitationMembershipReviver); ok {
-			return reviver.reviveInvitationMembership(
+		if reviver, ok := s.memberSvc.(invitationMembershipReviverWithResult); ok {
+			result, err := reviver.reviveInvitationMembershipWithResult(
 				ctx, previous, inv.Role, inv.InvitedBy)
+			if err != nil {
+				return nil, writtenAfterResult(result), err
+			}
+			if !result.Changed {
+				// 并发已复活：按「已是成员」交给既有幂等分支回读。
+				return nil, nil, ErrMembershipAlreadyExists
+			}
+			return result.After, result.After, nil
+		}
+		if reviver, ok := s.memberSvc.(invitationMembershipReviver); ok {
+			member, err := reviver.reviveInvitationMembership(
+				ctx, previous, inv.Role, inv.InvitedBy)
+			if err != nil {
+				// 测试替身没有结果能力：保留旧推断，由条件补偿侧核对当前行。
+				return nil, writtenMembershipState(previous, inv.Role), err
+			}
+			return member, member, nil
 		}
 	}
-	return add()
+	member, err := add()
+	if err != nil {
+		return nil, nil, err
+	}
+	return member, member, nil
 }
 
-// reviveInvitationMembership 是会员服务复活软删行的实现：仓储写回后补
-// 成员新增审计与 home 回填，与新建/恢复挂起行同口径。
+// writtenAfterResult 把写入结果转换成补偿用的写后镜像：只有确认写入时返回。
+func writtenAfterResult(result types.MembershipWriteResult) *types.TenantMember {
+	if !result.Changed {
+		return nil
+	}
+	return result.After
+}
+
+// reviveInvitationMembership 保留旧签名：条件更新与结果判断在
+// reviveInvitationMembershipWithResult（A1）。
 func (s *tenantMemberService) reviveInvitationMembership(
 	ctx context.Context,
 	previous *types.TenantMember,
 	role types.TenantRole,
 	invitedBy *string,
 ) (*types.TenantMember, error) {
-	reviver, ok := s.repo.(invitationMembershipReviverRepo)
-	if !ok {
-		return nil, errors.New("membership repository cannot revive invitation row")
-	}
-	member, err := reviver.ReviveInvitationMembership(ctx, previous, role, invitedBy)
+	result, err := s.reviveInvitationMembershipWithResult(ctx, previous, role, invitedBy)
 	if err != nil {
 		return nil, err
 	}
-	s.emitAudit(ctx, &types.AuditLog{
-		TenantID:     previous.TenantID,
-		ActorUserID:  auditActor(ctx),
-		ActorRole:    auditActorRole(ctx),
-		Action:       types.AuditActionMemberAdded,
-		TargetType:   "tenant_member",
-		TargetUserID: previous.UserID,
-		Outcome:      types.AuditOutcomeSuccess,
-	})
-	s.adoptHomeTenantIfEmpty(ctx, previous.UserID, previous.TenantID)
-	return member, nil
+	if !result.Changed {
+		return nil, gorm.ErrRecordNotFound
+	}
+	return result.After, nil
 }
