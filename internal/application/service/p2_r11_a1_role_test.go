@@ -49,6 +49,16 @@ func (s *p2r11MemberService) GetMembership(
 	return s.real.GetMembership(ctx, userID, tenantID)
 }
 
+func (s *p2r11MemberService) AddMember(
+	ctx context.Context,
+	userID string,
+	tenantID uint64,
+	role types.TenantRole,
+	invitedBy *string,
+) (*types.TenantMember, error) {
+	return s.real.AddMember(ctx, userID, tenantID, role, invitedBy)
+}
+
 func (s *p2r11MemberService) UpdateRole(
 	ctx context.Context,
 	userID string,
