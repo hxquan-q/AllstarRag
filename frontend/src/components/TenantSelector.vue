@@ -1,5 +1,5 @@
 <template>
-  <div class="tenant-selector" ref="selectorRef">
+  <div v-if="!authStore.singleTenant" class="tenant-selector" ref="selectorRef">
     <div class="tenant-trigger" @click="toggleDropdown">
       <div class="tenant-info">
         <div class="tenant-label">{{ $t('tenant.currentTenant') }}</div>
@@ -275,7 +275,7 @@ const createDialogVisible = ref(false)
 
 const openCreateDialog = () => {
   closeDropdown()
-  if (!authStore.canCreateTenant) {
+  if (authStore.singleTenant || !authStore.canCreateTenant) {
     MessagePlugin.info(t('tenant.create.disabled'))
     return
   }
