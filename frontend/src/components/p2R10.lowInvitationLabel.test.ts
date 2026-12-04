@@ -53,8 +53,9 @@ function render(singleTenant: boolean): string {
     onDecline: () => {},
   }
   const nodes: VNode[] = renderWith(vm, renderDialog)
+  // 元素节点的静态/插值文本可能是元素自身的 string children，排除注释节点即可。
   return flatten(nodes)
-    .map(n => (n.type === vue.Text && typeof n.children === 'string' ? n.children : ''))
+    .map(n => (n.type !== vue.Comment && typeof n.children === 'string' ? n.children : ''))
     .join(' ')
 }
 
