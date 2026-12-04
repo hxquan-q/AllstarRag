@@ -2,11 +2,13 @@ package service
 
 // 单租户外壳：登录自动加入默认空间（T08）。
 //
-// 与 AddMember 的区别只有一处：这里故意**不执行** T04 一号一空间守卫。
-// 用户 2026-11-30 裁决：enabled 时登录发现用户不在默认空间就自动加入
-// viewer，且不删除其旧空间成员关系；旧空间与旧成员关系由 P4 迁移删除
-// 统一处理（D15/D23）。除此之外（按用户加锁、幂等、审计、home 回填）
-// 与 addMemberLocked 保持一致。
+// 与 AddMember 的主要区别：
+//   - 故意**不执行** T04 一号一空间守卫（用户 2026-11-30 裁决：保留旧空间
+//     成员关系，由 P4 迁移统一删除，D15/D23）；
+//   - 读取包含软删行：已有任意状态（active/suspended/invited/deleted）的
+//     行一律原样返回，不复活 suspended/软删行（避免登录绕过管理员移除）；
+//   - 幂等时不返回 ErrMembershipAlreadyExists，直接返回已有行。
+// 除以上几点外（按用户加锁、审计、home 回填）与 addMemberLocked 保持一致。
 
 import (
 	"context"

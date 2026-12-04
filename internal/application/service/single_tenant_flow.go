@@ -46,12 +46,9 @@ func (s *userService) singleTenantDefault() (uint64, types.TenantRole, error) {
 	if tenantID == 0 {
 		return 0, "", errors.New("single tenant default workspace is not configured")
 	}
-	// D52 只允许 viewer；配置被绕过校验时也按最小权限兜底。
-	role := types.TenantRoleViewer
-	if r := types.TenantRole(strings.TrimSpace(s.singleTenant.DefaultRole())); r == types.TenantRoleViewer {
-		role = r
-	}
-	return tenantID, role, nil
+	// D52 只允许 viewer（Validate 已锁死）；这里直接返回最小权限。原先
+	// 读取 DefaultRole() 再判断恒等于 viewer 的分支没有任何作用。
+	return tenantID, types.TenantRoleViewer, nil
 }
 
 // singleTenantLoginTenantID 返回重新签发 token（登录/换发）应落到的空间。

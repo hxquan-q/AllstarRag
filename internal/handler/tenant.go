@@ -1210,8 +1210,8 @@ func (h *TenantHandler) ListTenants(c *gin.Context) {
 		return
 	}
 
-	// C8：单租户用户侧当前空间列表不得展示平台资源空间（平台维护走
-	// ListAllTenants/管理端，不在此撤销）。
+	// C8：单租户用户侧当前空间列表不得展示平台资源空间。ListAllTenants
+	// 在用户侧同样过滤；平台资源的维护走系统管理端接口，不在这里撤销。
 	items := make([]*dto.TenantResponse, 0, 1)
 	if platformID := h.platformTenantHidden(); platformID == 0 || tenant.ID != platformID {
 		items = append(items, dto.NewTenantResponse(ctx, tenant))

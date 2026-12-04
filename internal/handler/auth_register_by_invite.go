@@ -282,11 +282,10 @@ func (h *AuthHandler) RegisterByInvite(c *gin.Context) {
 			return
 		}
 	} else if _, err := h.invitationSvc.AcceptByToken(ctx, req.Token, user.ID); err != nil {
-		// Race: link was revoked between Lookup and Accept. The account must
-		// not remain loginable: a tenantless account would be auto-joined to
-		// the default workspace on the next single-tenant login. Repair the
-		// home binding first (so a failed hard delete still leaves no tenant
-		// pointer), then physically remove the half-provisioned identity.
+		// 竞态：链接在 Lookup 与 Accept 之间被撤销。账号不能保留可登录状态：
+		// 无租户账号会在下次单租户登录时被自动补进默认空间。先把 home 绑定
+		// 归零（即使物理删除失败也不留下租户指针），再物理删除这个未完成的
+		// 身份。
 		logger.Errorf(ctx, "register-by-invite: accept failed for user %s: %v", user.ID, err)
 		user.TenantID = 0
 		if rollbackErr := h.userService.UpdateUser(ctx, user); rollbackErr != nil {

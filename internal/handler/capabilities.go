@@ -87,7 +87,7 @@ func (h *AuthHandler) singleTenantEnabled() bool {
 //
 // 与能力投影不同：投影未接线时按 D47 默认 true，行为面则要求真实注入，
 // 未接线保持上游多空间语义（避免测试夹具/局部装配被误拦截）。生产容器
-// 一定会注入，漏接会在启动时被 provideUserService / 容器断言发现。
+// 通过 setter 注入；未接线时行为面按关闭处理。
 func (h *AuthHandler) tenantShellEnabled() bool {
 	return h.singleTenant != nil && h.singleTenant.IsEnabled()
 }

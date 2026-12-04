@@ -27,10 +27,6 @@ func (h *AuthHandler) singleTenantInviteTarget(
 	if inv.TenantID == defaultTenantID {
 		return inv.TenantID, inv.Role, false
 	}
-	// 只认 viewer；配置被绕过校验时按最小权限兜底（D52）。
-	role = types.TenantRoleViewer
-	if r := types.TenantRole(h.singleTenant.DefaultRole()); r == types.TenantRoleViewer {
-		role = r
-	}
-	return defaultTenantID, role, true
+	// D52 只允许 viewer（配置校验已锁死），直接返回最小权限。
+	return defaultTenantID, types.TenantRoleViewer, true
 }
