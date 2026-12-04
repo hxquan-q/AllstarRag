@@ -135,11 +135,26 @@ func (s *tenantInvitationService) compensateAcceptedMembership(
 	}
 	compCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 	defer cancel()
+	// AUD-61A7：先走既有条件补偿，再写失败审计。两者共享同一个脱离请求
+	// 取消的 3s 预算，但审计放在补偿之后，避免审计的慢查询/锁等待抢占
+	// 回退成员行的窗口；不引入重试或额外抽象。
+	s.applyInvitationCompensation(compCtx, inv, userID, previous, written)
 	// B-M2：角色/成员写入成功但最终没有接受成功（回读或 mark 失败、或随后
 	// 被补偿回滚），必须补一条非 success 审计，不能只留下「升级成功」的假象。
-	// AUD-61A7：审计与补偿清理同口径，使用脱离请求取消的 compCtx；请求已
-	// 取消时用原 ctx 写会直接失败，失败审计丢失。
+	// AUD-61A7：审计与补偿同口径使用 compCtx；请求已取消时用原 ctx 写会
+	// 直接失败，失败审计丢失。
 	s.emitInvitationCompensationAudit(compCtx, inv, userID)
+}
+
+// applyInvitationCompensation 执行实际的成员行回退/清理；所有早返回都只结束
+// 补偿本身，失败审计由调用方在其后统一写出。
+func (s *tenantInvitationService) applyInvitationCompensation(
+	compCtx context.Context,
+	inv *types.TenantInvitation,
+	userID string,
+	previous *types.TenantMember,
+	written *types.TenantMember,
+) {
 	if scoped, ok := s.memberSvc.(invitationMembershipScopedCompensator); ok {
 		if err := scoped.compensateInvitationMembershipForWrite(
 			compCtx, userID, inv.TenantID, previous, written,
@@ -159,7 +174,7 @@ func (s *tenantInvitationService) compensateAcceptedMembership(
 	}
 	compensator, ok := s.memberSvc.(invitationMembershipCompensator)
 	if !ok {
-		logger.Errorf(ctx,
+		logger.Errorf(compCtx,
 			"invitation %d accepted but membership cannot be compensated: service lacks capability",
 			inv.ID)
 		return
