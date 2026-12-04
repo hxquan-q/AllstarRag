@@ -22,7 +22,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test, { type TestContext } from 'node:test'
 import * as vue from 'vue'
-import { fixture, flush } from '../test-utils/vueFixture.ts'
+import { fixture, flush } from '../../test-utils/vueFixture.ts'
 import {
   compileTemplate, renderWith, type VNode,
 } from '../../views/singleTenantSurfaces.helpers.ts'

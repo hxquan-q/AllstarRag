@@ -113,7 +113,7 @@ function loadAuthStore(t: TestContext, options: LoadOptions, storage = makeStora
   return { store, storage }
 }
 
-/** 接受邀请前的会话：单租户、默认空间已选中、成员关系只有默认空间这一条。 */
+/** 接受邀请前的会话：单租户、成员关系只有默认空间这一条，selected 指向默认空间。 */
 function seedDefaultSpaceSession(store: any) {
   store.setSingleTenant(true)
   store.setUser({
@@ -123,10 +123,12 @@ function seedDefaultSpaceSession(store: any) {
     tenant_id: DEFAULT_TENANT,
   })
   store.setTenant(defaultTenantSnapshot())
-  store.setSelectedTenant(DEFAULT_TENANT, '主系统')
+  // 先让归一把成员关系认作唯一默认空间并落下 latch（此时还没选 selected）。
   store.setMemberships([
     { tenant_id: DEFAULT_TENANT, tenant_name: '主系统', role: 'viewer' },
   ])
+  // 再把 selected 指向默认空间，复现“接受前 selected 已是默认空间”的前置。
+  store.setSelectedTenant(DEFAULT_TENANT, '主系统')
 }
 
 // H-F1-1（预期红）：接受默认空间邀请后，默认空间仍必须是有效会话。

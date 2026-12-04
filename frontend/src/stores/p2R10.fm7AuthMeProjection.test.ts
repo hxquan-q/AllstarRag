@@ -114,7 +114,7 @@ function loadAppWatcher(authStore: Record<string, unknown>): WatchHarness {
 function watch(_source, cb) { __captured = cb }
 ${block}
 exports.cb = __captured`,
-    { exports, console, watch, capabilitiesStore, authStore: sandboxAuth },
+    { exports, console, capabilitiesStore, authStore: sandboxAuth },
   )
   assert.equal(typeof exports.cb, 'function', 'watch 回调应为函数')
   captured = exports.cb
