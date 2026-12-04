@@ -132,7 +132,9 @@ func (s *tenantInvitationService) activateInvitedForInvitation(
 		if !result.Changed {
 			return nil, ErrMembershipAlreadyExists
 		}
-		return resultMember(result), nil
+		// 这里返回补偿指纹，必须是本次 UPDATE 写出的状态；回读结果只用于
+		// 展示（resultMember），不能把并发改动当成自己的写入。
+		return result.After, nil
 	}
 	if err := s.activateInvitedMembership(ctx, inv, userID); err != nil {
 		if errors.Is(err, ErrMembershipAlreadyExists) {
