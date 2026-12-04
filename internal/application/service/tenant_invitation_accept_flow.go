@@ -32,6 +32,11 @@ func (s *tenantInvitationService) acceptExistingInvitationMembership(
 	if err != nil {
 		logger.Errorf(ctx,
 			"invitation %d accepted but existing membership update failed: %v", inv.ID, err)
+		// H3：写入可能已经提交、随后回读失败；按接受前快照补偿，避免
+		// 留下「权限已生效但邀请仍 pending」。
+		if previous != nil {
+			s.compensateAcceptedMembership(ctx, inv, userID, previous)
+		}
 		return nil, err
 	}
 	if err := s.markInvitationAccepted(ctx, inv); err != nil {
@@ -59,6 +64,11 @@ func (s *tenantInvitationService) acceptNewInvitationMembership(
 		if !errors.Is(addErr, ErrMembershipAlreadyExists) {
 			logger.Errorf(ctx,
 				"invitation %d accepted but tenant_members insert failed: %v", inv.ID, addErr)
+			// H3：复活/写入可能已经提交、随后（回读等）报错；有接受前快照时
+			// 按快照补偿，不能把未确认的权限留在 active。
+			if previous != nil {
+				s.compensateAcceptedMembership(ctx, inv, userID, previous)
+			}
 			return nil, addErr
 		}
 		// 快照为 nil 说明写入前该 pair 没有行；并发插入被唯一键拦下时
@@ -74,6 +84,10 @@ func (s *tenantInvitationService) acceptNewInvitationMembership(
 		if applyErr != nil {
 			logger.Errorf(ctx,
 				"invitation %d accepted but existing membership update failed: %v", inv.ID, applyErr)
+			// H3：与上面的写入失败同口径，回读失败也要按快照补偿。
+			if previous != nil {
+				s.compensateAcceptedMembership(ctx, inv, userID, previous)
+			}
 			return nil, applyErr
 		}
 		member = applied
