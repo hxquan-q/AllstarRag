@@ -292,6 +292,30 @@ func (s *t08TenantListService) SearchTenants(
 	return s.search, s.total, nil
 }
 
+// SearchTenantsExcluding 模拟生产查询层排除：单租户开启时 handler 必须走
+// 这条真实路径（不再依赖已删除的 handler 回退）。
+func (s *t08TenantListService) SearchTenantsExcluding(
+	_ context.Context, _ string, _, excludeID uint64, _, _ int,
+) ([]*types.Tenant, int64, error) {
+	items := make([]*types.Tenant, 0, len(s.search))
+	for _, tenant := range s.search {
+		if tenant == nil || tenant.ID == excludeID {
+			continue
+		}
+		items = append(items, tenant)
+	}
+	total := s.total
+	if total > 0 {
+		for _, tenant := range s.all {
+			if tenant != nil && tenant.ID == excludeID {
+				total--
+				break
+			}
+		}
+	}
+	return items, total, nil
+}
+
 type t08TenantListPayload struct {
 	Success bool `json:"success"`
 	Data    struct {

@@ -27,6 +27,11 @@ type r8TenantSearchService struct {
 	all    []*types.Tenant
 	search []*types.Tenant
 	total  int64
+
+	// 记录查询层排除调用，证明 handler 走的是真实排除路径而非已删除的
+	// handler 回退（platformTenantExists / 本页过滤）。
+	excludingCalls     int
+	excludingExcludeID uint64
 }
 
 func (s *r8TenantSearchService) ListAllTenants(context.Context) ([]*types.Tenant, error) {
@@ -37,6 +42,33 @@ func (s *r8TenantSearchService) SearchTenants(
 	context.Context, string, uint64, int, int,
 ) ([]*types.Tenant, int64, error) {
 	return s.search, s.total, nil
+}
+
+// SearchTenantsExcluding 模拟真实仓储的查询层排除：items 剔除 excludeID，
+// total 在计数前同样排除（平台空间最多一条）。
+func (s *r8TenantSearchService) SearchTenantsExcluding(
+	_ context.Context, _ string, _, excludeID uint64, _, _ int,
+) ([]*types.Tenant, int64, error) {
+	s.excludingCalls++
+	s.excludingExcludeID = excludeID
+
+	items := make([]*types.Tenant, 0, len(s.search))
+	for _, tenant := range s.search {
+		if tenant == nil || tenant.ID == excludeID {
+			continue
+		}
+		items = append(items, tenant)
+	}
+	total := s.total
+	if total > 0 {
+		for _, tenant := range s.all {
+			if tenant != nil && tenant.ID == excludeID {
+				total--
+				break
+			}
+		}
+	}
+	return items, total, nil
 }
 
 func (s *r8TenantSearchService) GetTenantsByIDs(
@@ -99,7 +131,9 @@ func TestP2R8C8CurrentTenantListHidesPlatformSpace(t *testing.T) {
 	require.Empty(t, resp.Data.Items, "用户侧空间列表不得出现平台资源空间")
 }
 
-// C8-2（预期红）：平台空间不在当前页时，total 也必须先排除平台空间。
+// C8-2：平台空间不在当前页时，total 也必须先排除平台空间。
+// 走生产真实的查询层排除路径（service 实现 tenantSearchExcluder），
+// 不再依赖将被删除的 handler 回退。
 func TestP2R8C8SearchTotalExcludesPlatformSpace(t *testing.T) {
 	// 模拟：关键词命中 1 个业务空间 + 平台空间；平台空间不在本页返回的
 	// 列表中（分页顺序把它放到后页），旧实现只修正本页条数，total 仍为 2。
@@ -129,6 +163,10 @@ func TestP2R8C8SearchTotalExcludesPlatformSpace(t *testing.T) {
 	require.Len(t, resp.Data.Items, 1)
 	require.Equal(t, int64(1), resp.Data.Total,
 		"分页总数必须按同样口径排除平台空间（不能先 Count 再过滤本页）")
+	require.Equal(t, 1, svc.excludingCalls,
+		"单租户开启时必须走服务层查询层排除，不能依赖 handler 回退")
+	require.Equal(t, uint64(10000), svc.excludingExcludeID,
+		"查询层排除必须传入平台空间 ID")
 }
 
 // C8-3（预期红）：组织邀请候选不得解析出平台资源空间。
