@@ -13655,7 +13655,7 @@
                         }
                     },
                     "409": {
-                        "description": "已属于其他空间（一号一空间）",
+                        "description": "已属于其他空间（一号一空间），或成员角色并发变化（刷新后重试）",
                         "schema": {
                             "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError"
                         }
