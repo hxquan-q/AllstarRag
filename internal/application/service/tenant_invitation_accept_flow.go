@@ -134,3 +134,60 @@ func (s *tenantInvitationService) markInvitationAccepted(
 	}
 	return nil
 }
+
+// finishTokenAcceptOnError 处理分享链接加入失败：既有 active/invited 行
+// 按邀请角色复用（C7「只升不降 / 激活」），其它错误原样返回。
+// （H2：从 tenant_invitation.go 移入，避免继续扩大上游大文件切口。）
+func (s *tenantInvitationService) finishTokenAcceptOnError(
+	ctx context.Context,
+	inv *types.TenantInvitation,
+	newUserID string,
+	addErr error,
+) (*types.TenantMember, error) {
+	if !errors.Is(addErr, ErrMembershipAlreadyExists) {
+		logger.Errorf(ctx,
+			"share-link %d accept failed for user %s: %v",
+			inv.ID, newUserID, addErr)
+		return nil, addErr
+	}
+	if s.roleUpgradeEnabled() {
+		applied, applyErr := s.applyTokenRoleToExisting(ctx, inv, newUserID)
+		if applyErr != nil {
+			// D2：激活/升级失败必须如实返回错误，不能回读旧成员冒充
+			// 成功；也不调用 reconcile，避免把同租户实名邀请静默消费掉。
+			logger.Errorf(ctx,
+				"share-link %d role apply failed for user %s: %v", inv.ID, newUserID, applyErr)
+			return nil, applyErr
+		}
+		if applied != nil {
+			return applied, nil
+		}
+	}
+	existing, getErr := s.memberSvc.GetMembership(ctx, newUserID, inv.TenantID)
+	if getErr == nil && existing != nil {
+		s.reconcilePendingInvitation(ctx, inv.TenantID, newUserID, existing.Role)
+		return existing, nil
+	}
+	logger.Errorf(ctx,
+		"share-link %d accept failed for user %s: %v",
+		inv.ID, newUserID, addErr)
+	return nil, addErr
+}
+
+// applyTokenRoleToExisting 把分享链接角色应用到既有 active/invited 行，
+// 成功时同步关闭同租户 pending 的直接邀请。
+// （H2：从 tenant_invitation.go 移入，避免继续扩大上游大文件切口。）
+func (s *tenantInvitationService) applyTokenRoleToExisting(
+	ctx context.Context,
+	inv *types.TenantInvitation,
+	userID string,
+) (*types.TenantMember, error) {
+	applied, _, err := s.applyToExistingMembershipForUser(ctx, inv, userID)
+	if err != nil {
+		return nil, err
+	}
+	if applied != nil {
+		s.reconcilePendingInvitation(ctx, inv.TenantID, userID, applied.Role)
+	}
+	return applied, nil
+}
