@@ -70,6 +70,7 @@ type p2r11DowngradeBeforeWriteRepo struct {
 	conditionalPurge   p2r11ConditionalPurgeRepo
 	adminReads         int
 	downgraded         bool
+	roleWriteApplied   bool
 }
 
 func (r *p2r11DowngradeBeforeWriteRepo) Get(
@@ -105,7 +106,14 @@ func (r *p2r11DowngradeBeforeWriteRepo) UpdateRoleWithResult(
 	tenantID uint64,
 	expectedRole, newRole types.TenantRole,
 ) (types.MembershipWriteResult, error) {
-	return r.updater.UpdateRoleWithResult(ctx, memberID, userID, tenantID, expectedRole, newRole)
+	result, err := r.updater.UpdateRoleWithResult(
+		ctx, memberID, userID, tenantID, expectedRole, newRole)
+	if err == nil && result.Changed {
+		// 记录邀请确实写入了 admin：否则「没写入 → 不补偿 → 行仍是 viewer」
+		// 会让断言假绿，无法证明补偿用的是写入时刻 Before。
+		r.roleWriteApplied = true
+	}
+	return result, err
 }
 
 func (r *p2r11DowngradeBeforeWriteRepo) RestoreInvitationMembershipIfUnchanged(
@@ -163,6 +171,8 @@ func TestP2R11A1EarlySnapshotDoesNotOverrideWriteTimeBefore(t *testing.T) {
 	require.Error(t, err, "mark 失败时接受必须报错")
 	require.True(t, repo.downgraded,
 		"夹具必须制造「早快照之后、邀请写入之前」的管理员独立降级")
+	require.True(t, repo.roleWriteApplied,
+		"邀请必须真实写入 admin 后 mark 失败，才能证明补偿回退到写入时刻 Before；否则「未写入 + 不补偿」会假绿")
 
 	rows := env.allMemberRows(t, userID, r8DefaultTenant)
 	require.Len(t, rows, 1)
