@@ -25,6 +25,23 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// p2r11ActivateHook / p2r11ReviveHook 把较长的函数类型拆成具名类型，
+// 避免结构体字段行超过 120 列（lint lll）。
+type p2r11ActivateHook func(
+	ctx context.Context,
+	userID string,
+	tenantID uint64,
+	role types.TenantRole,
+	invitedBy *string,
+) (*types.TenantMember, error)
+
+type p2r11ReviveHook func(
+	ctx context.Context,
+	previous *types.TenantMember,
+	role types.TenantRole,
+	invitedBy *string,
+) (*types.TenantMember, error)
+
 // p2r11MemberService 包住真实会员服务，用于在 Accept 流程的精确时点注入
 // 「另一位管理员」的并发写入。未设置的钩子一律转发真实服务。
 type p2r11MemberService struct {
@@ -32,8 +49,8 @@ type p2r11MemberService struct {
 	real                interfaces.TenantMemberService
 	getMembershipHook   func(call int, ctx context.Context, userID string, tenantID uint64) (*types.TenantMember, error)
 	updateRoleHook      func(ctx context.Context, userID string, tenantID uint64, role types.TenantRole) error
-	activateInvitedHook func(ctx context.Context, userID string, tenantID uint64, role types.TenantRole, invitedBy *string) (*types.TenantMember, error)
-	reviveHook          func(ctx context.Context, previous *types.TenantMember, role types.TenantRole, invitedBy *string) (*types.TenantMember, error)
+	activateInvitedHook p2r11ActivateHook
+	reviveHook          p2r11ReviveHook
 	getCalls            int
 }
 
