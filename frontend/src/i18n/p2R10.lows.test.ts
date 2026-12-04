@@ -20,7 +20,7 @@ const GUARD_SOURCE = readFileSync(new URL('../router/singleTenantGuard.ts', impo
 
 // L-R10-1（预期红）：交接成功 toast 走单租户中性文案。
 test('L-R10-1 单租户交接成功 toast 不再说「空间已交接」', () => {
-  const value = zhCN.singleTenant?.userManagement?.transferSuccess
+  const value = (zhCN.singleTenant?.userManagement as any)?.transferSuccess
   assert.equal(typeof value, 'string',
     '缺少 singleTenant.userManagement.transferSuccess；单租户下交接成功仍复用「空间已交接」')
   assert.ok((value as string).trim().length > 0, '交接成功文案为空')
