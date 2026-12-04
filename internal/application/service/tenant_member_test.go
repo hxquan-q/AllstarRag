@@ -149,6 +149,40 @@ func (r *fakeTenantMemberRepo) UpdateRole(ctx context.Context, userID string, te
 	return errors.New("not found")
 }
 
+// UpdateRoleByExpectedRole 模拟生产仓储的条件改角色（R1）：按
+// userID+tenantID+写前角色匹配未软删的行（memberID 非 0 时再按 id），
+// 不限制 status，因此 suspended/invited 行也能改角色。命中返回
+// (true, nil)，未命中返回 (false, nil)；failUpdateRole 注入时直接返回该错误。
+func (r *fakeTenantMemberRepo) UpdateRoleByExpectedRole(
+	ctx context.Context,
+	memberID uint64,
+	userID string,
+	tenantID uint64,
+	expectedRole, newRole types.TenantRole,
+) (bool, error) {
+	if r.failUpdateRole != nil {
+		return false, r.failUpdateRole
+	}
+	if expectedRole == newRole {
+		return false, nil
+	}
+	for _, e := range r.rows {
+		if e.UserID != userID || e.TenantID != tenantID || e.DeletedAt.Valid {
+			continue
+		}
+		if memberID != 0 && e.ID != memberID {
+			continue
+		}
+		if e.Role != expectedRole {
+			continue
+		}
+		e.Role = newRole
+		e.UpdatedAt = time.Now()
+		return true, nil
+	}
+	return false, nil
+}
+
 func (r *fakeTenantMemberRepo) SoftDelete(ctx context.Context, userID string, tenantID uint64) error {
 	if r.failSoftDelete != nil {
 		return r.failSoftDelete
