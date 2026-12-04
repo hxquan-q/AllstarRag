@@ -31,6 +31,9 @@
         <p v-if="authStore.singleTenant" class="workspace-description">
           {{ $t('auth.workspaceOnboarding.singleTenantDescription') }}
         </p>
+        <p v-if="authStore.singleTenant" class="workspace-help workspace-help--relogin">
+          {{ $t('auth.workspaceOnboarding.singleTenantReloginHint') }}
+        </p>
         <p v-else-if="surfaces.showCreate" class="workspace-description">
           {{ $t('auth.workspaceOnboarding.description') }}
         </p>
