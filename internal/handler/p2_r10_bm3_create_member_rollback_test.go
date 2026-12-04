@@ -46,6 +46,7 @@ func (s *p2r10RollbackUserService) SetUserActive(
 func p2r10CreateMemberRouter(h *TenantMemberHandler) *gin.Engine {
 	return accountTestRouter(h)
 }
+
 // B-M3（预期红）：AddMember 失败且物理删除回滚失败时，必须停用新账号。
 func TestP2R10BM3CreateMemberRollbackFailureDisablesUser(t *testing.T) {
 	us := &p2r10RollbackUserService{
