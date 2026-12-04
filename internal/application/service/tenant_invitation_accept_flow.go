@@ -134,10 +134,14 @@ func (s *tenantInvitationService) finishTokenAcceptOnError(
 		return nil, addErr
 	}
 	if s.roleUpgradeEnabled() {
-		applied, applyErr := s.applyTokenRoleToExisting(ctx, inv, newUserID)
+		applied, applyWritten, applyPrevious, applyErr := s.applyTokenRoleToExisting(
+			ctx, inv, newUserID)
 		if applyErr != nil {
 			// D2：激活/升级失败必须如实返回错误，不能回读旧成员冒充
 			// 成功；也不调用 reconcile，避免把同租户实名邀请静默消费掉。
+			// RED4-5：写入可能已经提交、随后回读失败；按写入时刻的
+			// Before/After 条件补偿，不能把 invited 行留在 active。
+			s.compensateAcceptedMembership(ctx, inv, newUserID, applyPrevious, applyWritten)
 			logger.Errorf(ctx,
 				"share-link %d role apply failed for user %s: %v", inv.ID, newUserID, applyErr)
 			return nil, applyErr
@@ -159,18 +163,20 @@ func (s *tenantInvitationService) finishTokenAcceptOnError(
 
 // applyTokenRoleToExisting 把分享链接角色应用到既有 active/invited 行，
 // 成功时同步关闭同租户 pending 的直接邀请。
+// 同时返回写入时刻的写后/写前镜像，供调用方在失败（含回读失败）时条件
+// 补偿（RED4-5）；没有本请求写入时两者为 nil。
 // （H2：从 tenant_invitation.go 移入，避免继续扩大上游大文件切口。）
 func (s *tenantInvitationService) applyTokenRoleToExisting(
 	ctx context.Context,
 	inv *types.TenantInvitation,
 	userID string,
-) (*types.TenantMember, error) {
-	applied, _, _, err := s.applyToExistingMembershipForUser(ctx, inv, userID)
+) (*types.TenantMember, *types.TenantMember, *types.TenantMember, error) {
+	applied, written, previous, err := s.applyToExistingMembershipForUser(ctx, inv, userID)
 	if err != nil {
-		return nil, err
+		return nil, written, previous, err
 	}
 	if applied != nil {
 		s.reconcilePendingInvitation(ctx, inv.TenantID, userID, applied.Role)
 	}
-	return applied, nil
+	return applied, written, previous, nil
 }

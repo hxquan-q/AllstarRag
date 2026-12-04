@@ -102,7 +102,18 @@ func (s *tenantInvitationService) applyToExistingMembershipForUser(
 		return nil, written, previous, err
 	}
 	if updated == nil {
-		return nil, written, previous, errors.New("membership disappeared after applying invitation")
+		// 并发移除：不能把「行已消失」当成功消费邀请（RED4-4 / H3）。
+		return nil, written, previous, ErrMembershipChanged
+	}
+	// 消费邀请前的最后读必须仍满足接受条件（RED4-4 / H4）：
+	//   - 行必须是 active；
+	//   - 单租户「按邀请角色生效」开启时，角色不得低于邀请级别（并发降级
+	//     后必须冲突重试）；外壳关闭时保留既有「角色不被覆盖」的幂等语义。
+	if updated.Status != types.TenantMemberStatusActive {
+		return nil, written, previous, ErrMembershipChanged
+	}
+	if s.roleUpgradeEnabled() && updated.Role.Level() < inv.Role.Level() {
+		return nil, written, previous, ErrMembershipChanged
 	}
 	return updated, written, previous, nil
 }
@@ -163,7 +174,19 @@ func (s *tenantInvitationService) activateInvitedForInvitationWithBefore(
 		return writtenAfterResult(result), result.Before, err
 	}
 	if !result.Changed {
-		return nil, result.Before, ErrMembershipAlreadyExists
+		// 0 行不等于「并发已激活」：另一请求可能已激活、移除或改成更低角色。
+		// 只有当前行仍 active 且角色达到邀请级别才算并发已达成；否则按冲突
+		// 返回可重试错误，邀请保持 pending（RED4 同源 medium / H9）。
+		current, getErr := s.memberSvc.GetMembership(ctx, userID, inv.TenantID)
+		if getErr != nil {
+			return nil, result.Before, getErr
+		}
+		if current == nil ||
+			current.Status != types.TenantMemberStatusActive ||
+			current.Role.Level() < inv.Role.Level() {
+			return nil, result.Before, ErrMembershipChanged
+		}
+		return nil, result.Before, nil
 	}
 	// 这里返回补偿指纹，必须是本次 UPDATE 写出的状态；回读结果只用于
 	// 展示（resultMember），不能把并发改动当成自己的写入。

@@ -405,8 +405,10 @@ func (s *tenantMemberService) reactivateSuspendedWithResult(
 		return result, ErrMembershipAlreadyExists
 	}
 	// medium：仓储自称写入成功却仍返回 suspended 写后镜像时，不得当作加入
-	// 成功——接受流程会据此把权限当成已生效。
-	if result.After == nil || result.After.Status != types.TenantMemberStatusActive {
+	// 成功——接受流程会据此把权限当成已生效。优先校验真实回读行（Readback），
+	// After 只是本请求期望写入的终态，不能用来判断实际结果。
+	observed := resultMember(result)
+	if observed == nil || observed.Status != types.TenantMemberStatusActive {
 		return result, errSuspendedReactivationIncomplete
 	}
 	s.emitMemberAddedAudit(ctx, tenantID, userID)

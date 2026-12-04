@@ -24,7 +24,9 @@ func (s *tenantMemberService) confirmRoleUpgradeApplied(
 		return result, err
 	}
 	if current == nil {
-		return result, ErrMembershipNotFound
+		// 并发移除（软删）后默认作用域读不到行：按冲突处理，让邀请保持
+		// pending 并由客户端刷新重试，不把裸 not-found 漏成 500（RED4-3b）。
+		return result, ErrMembershipChanged
 	}
 	if current.Status != types.TenantMemberStatusActive ||
 		current.Role.Level() < newRole.Level() {

@@ -80,34 +80,52 @@ type invitationWriteCompensationPreflighter interface {
 }
 
 // ensureInvitationWriteCompensation 是邀请服务侧的预检入口。本次操作所需
-// 条件补偿能力缺失时必须在写前报错，不再对「零能力仓储」按旧行为放行。
+// 能力缺失时必须在写前报错（RED4-1）：
+//   - 条件补偿（invitationMembershipScopedCompensator）是必需契约，缺失即
+//     报错，不再对「不实现预检接口」的包装静默放行；
+//   - 结果化写入能力由各写入分支在调用前检查（升级/激活/复活/新建各自
+//     断言自己的窄接口），因此这里不需要再按路径猜测。
+//
+// 会员服务同时实现仓储能力预检时，交给它按真实快照判断 purge/restore。
 func (s *tenantInvitationService) ensureInvitationWriteCompensation(
 	previous *types.TenantMember,
 ) error {
-	preflighter, ok := s.memberSvc.(invitationWriteCompensationPreflighter)
-	if !ok {
-		return nil
+	if _, ok := s.memberSvc.(invitationMembershipScopedCompensator); !ok {
+		return errMembershipWriteResultUnsupported
 	}
-	return preflighter.ensureInvitationWriteCompensation(previous)
+	if preflighter, ok := s.memberSvc.(invitationWriteCompensationPreflighter); ok {
+		return preflighter.ensureInvitationWriteCompensation(previous)
+	}
+	return nil
 }
 
-// ensureInvitationWriteCompensation 校验本次邀请写入所需的补偿能力：
+// ensureInvitationWriteCompensation 按本次写入实际可能走的分支校验补偿能力
+// （RED4-2 / H15）：
 //   - 新建成员（previous=nil）补偿会物理清理新行，需要条件清理能力；
-//   - 既有行升级/激活/解挂/复活补偿会恢复快照，需要条件恢复能力。
+//   - 软删行复活（previous.DeletedAt 有效）补偿会按快照恢复，需要条件恢复；
+//   - 其它既有行（如 suspended）并发软删后实际写入会变成 Create，补偿需要
+//     purge；未并发时走恢复/解挂，需要 restore —— 两种都可能，故同时要求。
 //
 // 条件补偿能力是无条件必需契约：生产仓储与测试替身都必须提供；缺失时写前
 // 报错，不得先写入再依赖尽力而为的补偿日志（PITFALLS D-7）。
 func (s *tenantMemberService) ensureInvitationWriteCompensation(
 	previous *types.TenantMember,
 ) error {
-	if previous == nil {
-		if _, ok := s.repo.(invitationMembershipConditionalPurger); !ok {
+	_, canPurge := s.repo.(invitationMembershipConditionalPurger)
+	_, canRestore := s.repo.(invitationMembershipConditionalRestorer)
+	switch {
+	case previous == nil:
+		if !canPurge {
 			return errMembershipWriteResultUnsupported
 		}
-		return nil
-	}
-	if _, ok := s.repo.(invitationMembershipConditionalRestorer); !ok {
-		return errMembershipWriteResultUnsupported
+	case previous.DeletedAt.Valid:
+		if !canRestore {
+			return errMembershipWriteResultUnsupported
+		}
+	default:
+		if !canPurge || !canRestore {
+			return errMembershipWriteResultUnsupported
+		}
 	}
 	return nil
 }
