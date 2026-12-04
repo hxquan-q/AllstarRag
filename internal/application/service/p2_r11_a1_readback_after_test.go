@@ -43,8 +43,10 @@ type p2r11SuspendedReactivatorWithResultRepo interface {
 // 对前 N 次调用返回「回读失败」，模拟「写已提交、随后回读报错」。
 type p2r11ReactivateReadbackFailRepo struct {
 	interfaces.TenantMemberRepository
-	reactivator   p2r11SuspendedReactivatorWithResultRepo
-	failRemaining int
+	reactivator        p2r11SuspendedReactivatorWithResultRepo
+	conditionalRestore p2ExtConditionalRestoreRepo
+	conditionalPurge   p2ExtConditionalPurger
+	failRemaining      int
 }
 
 func (r *p2r11ReactivateReadbackFailRepo) ReactivateSuspendedWithResult(
@@ -66,6 +68,27 @@ func (r *p2r11ReactivateReadbackFailRepo) ReactivateSuspendedWithResult(
 		return result, errors.New("reactivate suspended membership read-back failed (injected)")
 	}
 	return result, nil
+}
+
+// RestoreInvitationMembershipIfUnchanged 转发真实仓储的条件恢复（A1-10 的补偿
+// 前提，PITFALLS D-7：替身不得因缺可选能力让生产退回旧路径或跳过补偿）。
+func (r *p2r11ReactivateReadbackFailRepo) RestoreInvitationMembershipIfUnchanged(
+	ctx context.Context,
+	previous *types.TenantMember,
+	written *types.TenantMember,
+) error {
+	return r.conditionalRestore.RestoreInvitationMembershipIfUnchanged(ctx, previous, written)
+}
+
+// PurgeInvitationMembershipIfUnchanged 转发真实仓储的条件清理，保持同一份
+// 仓储替身契约完整（本批用例走恢复路径，清理路径仅供未来复用）。
+func (r *p2r11ReactivateReadbackFailRepo) PurgeInvitationMembershipIfUnchanged(
+	ctx context.Context,
+	userID string,
+	tenantID uint64,
+	written *types.TenantMember,
+) error {
+	return r.conditionalPurge.PurgeInvitationMembershipIfUnchanged(ctx, userID, tenantID, written)
 }
 
 // A1-9（预期红）：激活 UPDATE 成功；回读前另一位管理员把角色改为 owner。
@@ -129,9 +152,15 @@ func TestP2R11A1SuspendedReadbackFailureCompensates(t *testing.T) {
 	realRepo := apprepo.NewTenantMemberRepository(env.db)
 	reactivator, ok := realRepo.(p2r11SuspendedReactivatorWithResultRepo)
 	require.True(t, ok, "真实仓储必须实现 ReactivateSuspendedWithResult")
+	conditionalRestore, ok := realRepo.(p2ExtConditionalRestoreRepo)
+	require.True(t, ok, "真实仓储必须实现 RestoreInvitationMembershipIfUnchanged")
+	conditionalPurge, ok := realRepo.(p2ExtConditionalPurger)
+	require.True(t, ok, "真实仓储必须实现 PurgeInvitationMembershipIfUnchanged")
 	wrapped := &p2r11ReactivateReadbackFailRepo{
 		TenantMemberRepository: realRepo,
 		reactivator:            reactivator,
+		conditionalRestore:     conditionalRestore,
+		conditionalPurge:       conditionalPurge,
 		failRemaining:          1,
 	}
 	members := NewTenantMemberService(
