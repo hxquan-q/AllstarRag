@@ -81,6 +81,16 @@ function loadIndexGuard(options: GuardOptions = {}): GuardHarness {
           return { defineComponent: (options: unknown) => options }
         case '@/stores/auth':
           return { useAuthStore: () => auth }
+        // R10 F-M2：router 可能为窄路径解析未知外壳状态；这里保持本文件的
+        // 原语义（auth.singleTenant 为权威）。
+        case '@/stores/capabilities':
+          return {
+            useCapabilitiesStore: () => ({
+              loaded: true,
+              singleTenant: (auth.singleTenant as boolean) === true,
+              refresh: async () => {},
+            }),
+          }
         case '@/stores/deploymentCapabilities':
           return {
             useDeploymentCapabilitiesStore: () => ({

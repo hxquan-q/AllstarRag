@@ -200,6 +200,16 @@ function loadIndexGuard(options: GuardOptions = {}) {
           return { defineComponent: (opts: unknown) => opts }
         case '@/stores/auth':
           return { useAuthStore: () => auth }
+        // R10 F-M2：router 可能为窄路径解析未知外壳状态；默认给「已确认关闭」，
+        // 保持本文件原有的 multi-tenant 期望。
+        case '@/stores/capabilities':
+          return {
+            useCapabilitiesStore: () => ({
+              loaded: true,
+              singleTenant: false,
+              refresh: async () => {},
+            }),
+          }
         case '@/stores/deploymentCapabilities':
           return {
             useDeploymentCapabilitiesStore: () => ({
