@@ -1,0 +1,334 @@
+package service
+
+// P2 fix_round 11（A1）：成员写入的结果化方法。
+//
+// 旧方法（UpdateRole / activateInvited / reactivateSuspendedLocked /
+// reviveInvitationMembership）保留原签名并转调这里，忽略 Changed，减少既有
+// 调用方改动。邀请接受路径通过下方窄接口优先使用结果化方法，只在 Changed=true
+// 时登记「本请求写入」，补偿据此决定是否回退。
+//
+// 按操作分条件（设计 v4 §2.2）：改角色额外排除 role<>目标（RowsAffected 语义），
+// 激活/恢复/复活只看自己的状态条件，绝不套 role<>目标。
+
+import (
+	"context"
+	"errors"
+
+	apprepo "github.com/Tencent/WeKnora/internal/application/repository"
+	"github.com/Tencent/WeKnora/internal/types"
+	"gorm.io/gorm"
+)
+
+// membershipRoleUpdaterWithResult 是会员服务「改角色并报告是否写入」的窄接口。
+type membershipRoleUpdaterWithResult interface {
+	UpdateRoleWithResult(
+		ctx context.Context,
+		userID string,
+		tenantID uint64,
+		newRole types.TenantRole,
+	) (types.MembershipWriteResult, error)
+}
+
+// invitedMemberActivatorWithResult 是「激活 invited 行并报告是否写入」的窄接口。
+type invitedMemberActivatorWithResult interface {
+	activateInvitedWithResult(
+		ctx context.Context,
+		memberID uint64,
+		userID string,
+		tenantID uint64,
+		role types.TenantRole,
+		invitedBy *string,
+	) (types.MembershipWriteResult, error)
+}
+
+// invitationMembershipReviverWithResult 是「复活软删行并报告是否写入」的窄接口。
+type invitationMembershipReviverWithResult interface {
+	reviveInvitationMembershipWithResult(
+		ctx context.Context,
+		previous *types.TenantMember,
+		role types.TenantRole,
+		invitedBy *string,
+	) (types.MembershipWriteResult, error)
+}
+
+// 仓储层结果化写入的可选窄接口（真实仓储实现；测试替身没有时走旧路径）。
+type membershipRoleConditionalUpdater interface {
+	UpdateRoleWithResult(
+		ctx context.Context,
+		memberID uint64,
+		userID string,
+		tenantID uint64,
+		expectedRole, newRole types.TenantRole,
+	) (types.MembershipWriteResult, error)
+}
+
+type invitedMemberActivatorWithResultRepo interface {
+	ActivateInvitedWithResult(
+		ctx context.Context,
+		memberID uint64,
+		userID string,
+		tenantID uint64,
+		role types.TenantRole,
+		invitedBy *string,
+	) (types.MembershipWriteResult, error)
+}
+
+type suspendedMemberReactivatorWithResult interface {
+	ReactivateSuspendedWithResult(
+		ctx context.Context,
+		memberID uint64,
+		userID string,
+		tenantID uint64,
+		role types.TenantRole,
+		invitedBy *string,
+	) (types.MembershipWriteResult, error)
+}
+
+type invitationMembershipReviverWithResultRepo interface {
+	ReviveInvitationMembershipWithResult(
+		ctx context.Context,
+		previous *types.TenantMember,
+		role types.TenantRole,
+		invitedBy *string,
+	) (types.MembershipWriteResult, error)
+}
+
+// UpdateRoleWithResult 是 UpdateRole 的结果化实现：保留既有权限保护（角色
+// 合法性、API key 不得授 owner、owner 提升目标守卫、最后 owner 原子降级），
+// 并且只在真的写库时发 rbac.member_role_changed 审计。
+func (s *tenantMemberService) UpdateRoleWithResult(
+	ctx context.Context,
+	userID string,
+	tenantID uint64,
+	newRole types.TenantRole,
+) (types.MembershipWriteResult, error) {
+	var result types.MembershipWriteResult
+	if !newRole.IsValid() {
+		return result, ErrInvalidTenantRole
+	}
+	if err := rejectAPIKeyOwnerAssignment(ctx, newRole); err != nil {
+		return result, err
+	}
+	current, err := s.repo.Get(ctx, userID, tenantID)
+	if err != nil {
+		return result, err
+	}
+	if current == nil {
+		return result, ErrMembershipNotFound
+	}
+	result.Before = current
+	if current.Role == newRole {
+		// 已经是目标角色：本次没有写库，Changed 保持 false，不发审计。
+		return result, nil
+	}
+	if err := s.guardOwnerPromotionTarget(ctx, userID, tenantID, newRole); err != nil {
+		return result, err
+	}
+	oldRole := current.Role
+	if current.Role == types.TenantRoleOwner && newRole != types.TenantRoleOwner {
+		err := s.repo.DemoteOwnerAtomically(ctx, userID, tenantID, newRole)
+		switch {
+		case errors.Is(err, apprepo.ErrLastOwner):
+			return result, ErrLastOwner
+		case err != nil:
+			return result, err
+		}
+		result.Changed = true
+		result.After = membershipAfterWrite(current, newRole)
+		s.emitRoleChangeAudit(ctx, tenantID, userID, oldRole, newRole)
+		return result, nil
+	}
+	changed, err := s.updateRoleConditional(ctx, current, newRole)
+	if err != nil {
+		return result, err
+	}
+	if !changed {
+		return result, nil
+	}
+	result.Changed = true
+	result.After = membershipAfterWrite(current, newRole)
+	s.emitRoleChangeAudit(ctx, tenantID, userID, oldRole, newRole)
+	return result, nil
+}
+
+// updateRoleConditional 按「写前角色 + 目标不同 + active + 未软删」条件改角色。
+// 仓储没有条件更新能力（测试替身）时沿用旧写法，并视为已写入。
+func (s *tenantMemberService) updateRoleConditional(
+	ctx context.Context,
+	current *types.TenantMember,
+	newRole types.TenantRole,
+) (bool, error) {
+	if updater, ok := s.repo.(membershipRoleConditionalUpdater); ok {
+		result, err := updater.UpdateRoleWithResult(
+			ctx, current.ID, current.UserID, current.TenantID, current.Role, newRole)
+		return result.Changed, err
+	}
+	if err := s.repo.UpdateRole(ctx, current.UserID, current.TenantID, newRole); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// activateInvitedWithResult 激活 invited 行；0 行按「已是成员」返回，
+// 与旧 activateInvited 的并发语义一致。
+func (s *tenantMemberService) activateInvitedWithResult(
+	ctx context.Context,
+	memberID uint64,
+	userID string,
+	tenantID uint64,
+	role types.TenantRole,
+	invitedBy *string,
+) (types.MembershipWriteResult, error) {
+	result, err := s.activateInvitedRawWithResult(ctx, memberID, userID, tenantID, role, invitedBy)
+	if err != nil {
+		return result, err
+	}
+	if !result.Changed {
+		return result, ErrMembershipAlreadyExists
+	}
+	s.emitMemberAddedAudit(ctx, tenantID, userID)
+	s.adoptHomeTenantIfEmpty(ctx, userID, tenantID)
+	return result, nil
+}
+
+func (s *tenantMemberService) activateInvitedRawWithResult(
+	ctx context.Context,
+	memberID uint64,
+	userID string,
+	tenantID uint64,
+	role types.TenantRole,
+	invitedBy *string,
+) (types.MembershipWriteResult, error) {
+	if activator, ok := s.repo.(invitedMemberActivatorWithResultRepo); ok {
+		return activator.ActivateInvitedWithResult(
+			ctx, memberID, userID, tenantID, role, invitedBy)
+	}
+	activator, ok := s.repo.(invitedMemberActivatorRepo)
+	if !ok {
+		return types.MembershipWriteResult{}, ErrMembershipAlreadyExists
+	}
+	member, err := activator.ActivateInvited(ctx, userID, tenantID, role, invitedBy)
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return types.MembershipWriteResult{}, ErrMembershipAlreadyExists
+		}
+		return types.MembershipWriteResult{}, err
+	}
+	return types.MembershipWriteResult{Changed: true, After: member}, nil
+}
+
+// reactivateSuspendedWithResult 恢复 suspended 行；0 行按并发已恢复处理。
+func (s *tenantMemberService) reactivateSuspendedWithResult(
+	ctx context.Context,
+	memberID uint64,
+	userID string,
+	tenantID uint64,
+	role types.TenantRole,
+	invitedBy *string,
+) (types.MembershipWriteResult, error) {
+	result, err := s.reactivateSuspendedRawWithResult(ctx, memberID, userID, tenantID, role, invitedBy)
+	if err != nil {
+		return result, err
+	}
+	if !result.Changed {
+		return result, ErrMembershipAlreadyExists
+	}
+	s.emitMemberAddedAudit(ctx, tenantID, userID)
+	s.adoptHomeTenantIfEmpty(ctx, userID, tenantID)
+	return result, nil
+}
+
+func (s *tenantMemberService) reactivateSuspendedRawWithResult(
+	ctx context.Context,
+	memberID uint64,
+	userID string,
+	tenantID uint64,
+	role types.TenantRole,
+	invitedBy *string,
+) (types.MembershipWriteResult, error) {
+	if reactivator, ok := s.repo.(suspendedMemberReactivatorWithResult); ok {
+		return reactivator.ReactivateSuspendedWithResult(
+			ctx, memberID, userID, tenantID, role, invitedBy)
+	}
+	reactivator, ok := s.repo.(suspendedMemberReactivator)
+	if !ok {
+		return types.MembershipWriteResult{}, ErrMembershipAlreadyExists
+	}
+	member, err := reactivator.ReactivateSuspended(ctx, userID, tenantID, role, invitedBy)
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return types.MembershipWriteResult{}, ErrMembershipAlreadyExists
+		}
+		return types.MembershipWriteResult{}, err
+	}
+	return types.MembershipWriteResult{Changed: true, After: member}, nil
+}
+
+// reviveInvitationMembershipWithResult 复活接受前的软删行。Changed=false 表示
+// 已被并发复活/改动，调用方不得按旧快照补偿。
+func (s *tenantMemberService) reviveInvitationMembershipWithResult(
+	ctx context.Context,
+	previous *types.TenantMember,
+	role types.TenantRole,
+	invitedBy *string,
+) (types.MembershipWriteResult, error) {
+	result := types.MembershipWriteResult{Before: previous}
+	if reviver, ok := s.repo.(invitationMembershipReviverWithResultRepo); ok {
+		written, err := reviver.ReviveInvitationMembershipWithResult(ctx, previous, role, invitedBy)
+		if err != nil {
+			return written, err
+		}
+		if !written.Changed {
+			return written, nil
+		}
+		s.emitMemberAddedAudit(ctx, previous.TenantID, previous.UserID)
+		s.adoptHomeTenantIfEmpty(ctx, previous.UserID, previous.TenantID)
+		return written, nil
+	}
+	reviver, ok := s.repo.(invitationMembershipReviverRepo)
+	if !ok {
+		return result, errors.New("membership repository cannot revive invitation row")
+	}
+	member, err := reviver.ReviveInvitationMembership(ctx, previous, role, invitedBy)
+	if err != nil {
+		return result, err
+	}
+	result.Changed = true
+	result.After = member
+	s.emitMemberAddedAudit(ctx, previous.TenantID, previous.UserID)
+	s.adoptHomeTenantIfEmpty(ctx, previous.UserID, previous.TenantID)
+	return result, nil
+}
+
+// emitMemberAddedAudit 是新建/激活/恢复/复活共用的 member_added 审计。
+func (s *tenantMemberService) emitMemberAddedAudit(
+	ctx context.Context,
+	tenantID uint64,
+	userID string,
+) {
+	s.emitAudit(ctx, &types.AuditLog{
+		TenantID:     tenantID,
+		ActorUserID:  auditActor(ctx),
+		ActorRole:    auditActorRole(ctx),
+		Action:       types.AuditActionMemberAdded,
+		TargetType:   "tenant_member",
+		TargetUserID: userID,
+		Outcome:      types.AuditOutcomeSuccess,
+	})
+}
+
+// membershipAfterWrite 构造改角色成功后的成员行镜像（active、未软删）。
+func membershipAfterWrite(current *types.TenantMember, newRole types.TenantRole) *types.TenantMember {
+	after := *current
+	after.Role = newRole
+	after.Status = types.TenantMemberStatusActive
+	after.DeletedAt = gorm.DeletedAt{}
+	return &after
+}
+
+// 编译期确认真实会员服务实现结果化窄接口。
+var (
+	_ membershipRoleUpdaterWithResult       = (*tenantMemberService)(nil)
+	_ invitedMemberActivatorWithResult      = (*tenantMemberService)(nil)
+	_ invitationMembershipReviverWithResult = (*tenantMemberService)(nil)
+)

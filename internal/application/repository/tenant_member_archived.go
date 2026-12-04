@@ -10,7 +10,6 @@ package repository
 import (
 	"context"
 	"errors"
-	"time"
 
 	"github.com/Tencent/WeKnora/internal/types"
 	"gorm.io/gorm"
@@ -50,9 +49,8 @@ func (r *tenantMemberRepository) GetIncludingDeleted(
 	return &member, nil
 }
 
-// ActivateInvited 把 invited 行激活为 active，角色取本次邀请角色。
-// 只更新 status=invited 的行；行不存在或已不是 invited 时返回
-// gorm.ErrRecordNotFound，由调用方映射为既有成员语义。
+// ActivateInvited 保留旧签名：条件 UPDATE 与结果判断在
+// ActivateInvitedWithResult；0 行仍映射为 gorm.ErrRecordNotFound。
 func (r *tenantMemberRepository) ActivateInvited(
 	ctx context.Context,
 	userID string,
@@ -60,29 +58,12 @@ func (r *tenantMemberRepository) ActivateInvited(
 	role types.TenantRole,
 	invitedBy *string,
 ) (*types.TenantMember, error) {
-	now := time.Now()
-	res := r.db.WithContext(ctx).
-		Model(&types.TenantMember{}).
-		Where("user_id = ? AND tenant_id = ? AND status = ?",
-			userID, tenantID, types.TenantMemberStatusInvited).
-		Updates(map[string]any{
-			"status":     types.TenantMemberStatusActive,
-			"role":       role,
-			"joined_at":  now,
-			"invited_by": invitedBy,
-			"updated_at": now,
-		})
-	if res.Error != nil {
-		return nil, res.Error
-	}
-	if res.RowsAffected == 0 {
-		return nil, gorm.ErrRecordNotFound
-	}
-	var member types.TenantMember
-	if err := r.db.WithContext(ctx).
-		Where("user_id = ? AND tenant_id = ?", userID, tenantID).
-		First(&member).Error; err != nil {
+	result, err := r.ActivateInvitedWithResult(ctx, 0, userID, tenantID, role, invitedBy)
+	if err != nil {
 		return nil, err
 	}
-	return &member, nil
+	if !result.Changed {
+		return nil, gorm.ErrRecordNotFound
+	}
+	return result.After, nil
 }

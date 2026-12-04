@@ -8,10 +8,8 @@ package service
 
 import (
 	"context"
-	"errors"
 
 	"github.com/Tencent/WeKnora/internal/types"
-	"gorm.io/gorm"
 )
 
 // archivedMembershipReader 是仓储「含软删行」读取能力的可选窄接口。
@@ -59,9 +57,9 @@ type invitedMemberActivatorRepo interface {
 	) (*types.TenantMember, error)
 }
 
-// activateInvited 把邀请行激活为 active，角色取邀请角色。收尾与
-// reactivateSuspendedLocked 一致（member_added 审计 + home 回填）。
-// 仓储不支持该能力时退回「已是成员」语义，由调用方幂等处理。
+// activateInvited 保留旧签名：条件更新与结果判断在
+// activateInvitedWithResult（A1）。仓储不支持该能力时退回「已是成员」语义，
+// 由调用方幂等处理。
 func (s *tenantMemberService) activateInvited(
 	ctx context.Context,
 	userID string,
@@ -69,26 +67,9 @@ func (s *tenantMemberService) activateInvited(
 	role types.TenantRole,
 	invitedBy *string,
 ) (*types.TenantMember, error) {
-	activator, ok := s.repo.(invitedMemberActivatorRepo)
-	if !ok {
-		return nil, ErrMembershipAlreadyExists
-	}
-	member, err := activator.ActivateInvited(ctx, userID, tenantID, role, invitedBy)
+	result, err := s.activateInvitedWithResult(ctx, 0, userID, tenantID, role, invitedBy)
 	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, ErrMembershipAlreadyExists
-		}
 		return nil, err
 	}
-	s.emitAudit(ctx, &types.AuditLog{
-		TenantID:     tenantID,
-		ActorUserID:  auditActor(ctx),
-		ActorRole:    auditActorRole(ctx),
-		Action:       types.AuditActionMemberAdded,
-		TargetType:   "tenant_member",
-		TargetUserID: userID,
-		Outcome:      types.AuditOutcomeSuccess,
-	})
-	s.adoptHomeTenantIfEmpty(ctx, userID, tenantID)
-	return member, nil
+	return result.After, nil
 }

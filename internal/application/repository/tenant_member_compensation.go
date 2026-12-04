@@ -16,7 +16,6 @@ package repository
 
 import (
 	"context"
-	"time"
 
 	"github.com/Tencent/WeKnora/internal/types"
 	"gorm.io/gorm"
@@ -134,38 +133,20 @@ func (r *tenantMemberRepository) PurgeInvitationMembershipIfUnchanged(
 		Delete(&types.TenantMember{}).Error
 }
 
-// ReviveInvitationMembership 复活接受前的软删行：清空 deleted_at，写入本次
-// 邀请的 active 状态/角色/joined_at/invited_by。按快照行 ID 定位，只动目标
-// 行；行已不是软删状态时返回 gorm.ErrRecordNotFound，由调用方按错误处理。
+// ReviveInvitationMembership 保留旧签名：条件 UPDATE 与结果判断在
+// ReviveInvitationMembershipWithResult；0 行仍映射为 gorm.ErrRecordNotFound。
 func (r *tenantMemberRepository) ReviveInvitationMembership(
 	ctx context.Context,
 	previous *types.TenantMember,
 	role types.TenantRole,
 	invitedBy *string,
 ) (*types.TenantMember, error) {
-	now := time.Now()
-	res := r.db.WithContext(ctx).Unscoped().
-		Model(&types.TenantMember{}).
-		Where("id = ? AND deleted_at IS NOT NULL", previous.ID).
-		Updates(map[string]any{
-			"deleted_at": nil,
-			"status":     types.TenantMemberStatusActive,
-			"role":       role,
-			"joined_at":  now,
-			"invited_by": invitedBy,
-			"updated_at": now,
-		})
-	if res.Error != nil {
-		return nil, res.Error
-	}
-	if res.RowsAffected == 0 {
-		return nil, gorm.ErrRecordNotFound
-	}
-	var member types.TenantMember
-	if err := r.db.WithContext(ctx).
-		Where("user_id = ? AND tenant_id = ?", previous.UserID, previous.TenantID).
-		First(&member).Error; err != nil {
+	result, err := r.ReviveInvitationMembershipWithResult(ctx, previous, role, invitedBy)
+	if err != nil {
 		return nil, err
 	}
-	return &member, nil
+	if !result.Changed {
+		return nil, gorm.ErrRecordNotFound
+	}
+	return result.After, nil
 }
