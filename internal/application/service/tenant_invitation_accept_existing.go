@@ -128,26 +128,21 @@ func (s *tenantInvitationService) activateInvitedForInvitation(
 	userID string,
 	existing *types.TenantMember,
 ) (*types.TenantMember, error) {
-	if activator, ok := s.memberSvc.(invitedMemberActivatorWithResult); ok {
-		result, err := activator.activateInvitedWithResult(
-			ctx, existing.ID, userID, inv.TenantID, inv.Role, inv.InvitedBy)
-		if err != nil {
-			return writtenAfterResult(result), err
-		}
-		if !result.Changed {
-			return nil, ErrMembershipAlreadyExists
-		}
-		// 这里返回补偿指纹，必须是本次 UPDATE 写出的状态；回读结果只用于
-		// 展示（resultMember），不能把并发改动当成自己的写入。
-		return result.After, nil
+	activator, ok := s.memberSvc.(invitedMemberActivatorWithResult)
+	if !ok {
+		return nil, errMembershipWriteResultUnsupported
 	}
-	if err := s.activateInvitedMembership(ctx, inv, userID); err != nil {
-		if errors.Is(err, ErrMembershipAlreadyExists) {
-			return nil, err
-		}
-		return writtenMembershipState(existing, inv.Role), err
+	result, err := activator.activateInvitedWithResult(
+		ctx, existing.ID, userID, inv.TenantID, inv.Role, inv.InvitedBy)
+	if err != nil {
+		return writtenAfterResult(result), err
 	}
-	return writtenMembershipState(existing, inv.Role), nil
+	if !result.Changed {
+		return nil, ErrMembershipAlreadyExists
+	}
+	// 这里返回补偿指纹，必须是本次 UPDATE 写出的状态；回读结果只用于
+	// 展示（resultMember），不能把并发改动当成自己的写入。
+	return result.After, nil
 }
 
 // writtenMembershipState 构造「本请求写入成功后的成员行」快照：角色取邀请
@@ -177,21 +172,4 @@ func (s *tenantInvitationService) shouldUpgradeExistingRole(
 	existing *types.TenantMember,
 ) bool {
 	return s.roleUpgradeEnabled() && inv.Role.Level() > existing.Role.Level()
-}
-
-// activateInvitedMembership 委托会员服务的可选能力把 invited 行激活。
-// 真实会员服务实现该接口；测试替身没有时返回「已是成员」，由调用方按
-// 幂等结局处理。
-func (s *tenantInvitationService) activateInvitedMembership(
-	ctx context.Context,
-	inv *types.TenantInvitation,
-	userID string,
-) error {
-	activator, ok := s.memberSvc.(invitedMemberActivator)
-	if !ok {
-		return ErrMembershipAlreadyExists
-	}
-	_, err := activator.activateInvited(
-		ctx, userID, inv.TenantID, inv.Role, inv.InvitedBy)
-	return err
 }

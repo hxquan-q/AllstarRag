@@ -444,31 +444,20 @@ func (s *tenantMemberService) reviveInvitationMembershipWithResult(
 	invitedBy *string,
 ) (types.MembershipWriteResult, error) {
 	result := types.MembershipWriteResult{Before: previous}
-	if reviver, ok := s.repo.(invitationMembershipReviverWithResultRepo); ok {
-		written, err := reviver.ReviveInvitationMembershipWithResult(ctx, previous, role, invitedBy)
-		if err != nil {
-			return written, err
-		}
-		if !written.Changed {
-			return written, nil
-		}
-		s.emitMemberAddedAudit(ctx, previous.TenantID, previous.UserID)
-		s.adoptHomeTenantIfEmpty(ctx, previous.UserID, previous.TenantID)
+	reviver, ok := s.repo.(invitationMembershipReviverWithResultRepo)
+	if !ok {
+		return result, errMembershipWriteResultUnsupported
+	}
+	written, err := reviver.ReviveInvitationMembershipWithResult(ctx, previous, role, invitedBy)
+	if err != nil {
+		return written, err
+	}
+	if !written.Changed {
 		return written, nil
 	}
-	reviver, ok := s.repo.(invitationMembershipReviverRepo)
-	if !ok {
-		return result, errors.New("membership repository cannot revive invitation row")
-	}
-	member, err := reviver.ReviveInvitationMembership(ctx, previous, role, invitedBy)
-	if err != nil {
-		return result, err
-	}
-	result.Changed = true
-	result.After = member
 	s.emitMemberAddedAudit(ctx, previous.TenantID, previous.UserID)
 	s.adoptHomeTenantIfEmpty(ctx, previous.UserID, previous.TenantID)
-	return result, nil
+	return written, nil
 }
 
 // emitMemberAddedAudit 是新建/激活/恢复/复活共用的 member_added 审计。

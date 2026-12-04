@@ -83,18 +83,9 @@ type archivedMembershipServiceReader interface {
 }
 
 // invitationMembershipReviver 是会员服务「复活软删成员行」的可选窄接口。
+// 生产补偿已改用结果化复活（A1）；这里保留类型供既有测试替身做编译期断言。
 type invitationMembershipReviver interface {
 	reviveInvitationMembership(
-		ctx context.Context,
-		previous *types.TenantMember,
-		role types.TenantRole,
-		invitedBy *string,
-	) (*types.TenantMember, error)
-}
-
-// invitationMembershipReviverRepo 是仓储「复活软删成员行」的可选窄接口。
-type invitationMembershipReviverRepo interface {
-	ReviveInvitationMembership(
 		ctx context.Context,
 		previous *types.TenantMember,
 		role types.TenantRole,
