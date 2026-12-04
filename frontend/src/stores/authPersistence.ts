@@ -20,7 +20,9 @@ export function persistLoginResponseToStore(authStore: AuthStore, response: Logi
   }
   if (activeTenant) {
     authStore.setTenant({
-      id: String(activeTenant.id) || '',
+      // 保留登录响应里的原始数值 id：归一只在 selected 上用数字，不能把
+      // 服务端快照的 id 形态改写成字符串（M9-5）。
+      id: activeTenant.id as unknown as string,
       name: activeTenant.name || '',
       owner_id: response.user.id || '',
       created_at: activeTenant.created_at || new Date().toISOString(),
