@@ -157,11 +157,13 @@ func TestP2ExtH3ReviveReadbackFailureCompensates(t *testing.T) {
 	require.Equal(t, types.TenantInvitationStatusAccepted, env.invitationStatus(t, invID))
 }
 
-// p2ExtReadbackFailMemberService 包住真实会员服务：UpdateRole 真实写入后，
-// 让前 N 次 GetMembership（回读）返回错误。补偿能力转发真实服务。
+// p2ExtReadbackFailMemberService 包住真实会员服务：只在第一次 UpdateRole
+// 真实写入后，让随后的 GetMembership（回读）返回一次错误；后续调用（含
+// 补偿后的重试）正常成功。补偿能力转发真实服务。
 type p2ExtReadbackFailMemberService struct {
 	interfaces.TenantMemberService
 	real              interfaces.TenantMemberService
+	injected          bool
 	readbackRemaining int
 }
 
@@ -174,7 +176,11 @@ func (s *p2ExtReadbackFailMemberService) UpdateRole(
 	if err := s.real.UpdateRole(ctx, userID, tenantID, role); err != nil {
 		return err
 	}
-	s.readbackRemaining++
+	// 一次性注入：只有第一次成功写入后的回读失败；补偿后的重试正常成功。
+	if !s.injected {
+		s.injected = true
+		s.readbackRemaining++
+	}
 	return nil
 }
 
