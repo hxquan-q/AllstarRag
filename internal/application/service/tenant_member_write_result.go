@@ -476,10 +476,10 @@ func membershipAfterWrite(current *types.TenantMember, newRole types.TenantRole)
 
 // 编译期确认真实会员服务实现结果化窄接口。
 var (
-	_ membershipRoleUpdaterWithResult           = (*tenantMemberService)(nil)
-	_ invitedMemberActivatorWithResult          = (*tenantMemberService)(nil)
-	_ invitationMembershipReviverWithResult     = (*tenantMemberService)(nil)
-	_ lockedMemberWriterWithResult              = (*tenantMemberService)(nil)
-	_ defaultSpaceInviteMemberWriterWithResult  = (*tenantMemberService)(nil)
-	_ membershipWriteResultAdder                = (*tenantMemberService)(nil)
+	_ membershipRoleUpdaterWithResult          = (*tenantMemberService)(nil)
+	_ invitedMemberActivatorWithResult         = (*tenantMemberService)(nil)
+	_ invitationMembershipReviverWithResult    = (*tenantMemberService)(nil)
+	_ lockedMemberWriterWithResult             = (*tenantMemberService)(nil)
+	_ defaultSpaceInviteMemberWriterWithResult = (*tenantMemberService)(nil)
+	_ membershipWriteResultAdder               = (*tenantMemberService)(nil)
 )
