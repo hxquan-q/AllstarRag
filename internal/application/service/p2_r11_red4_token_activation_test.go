@@ -128,7 +128,7 @@ func (s *p2r11R4TokenReadbackFailMemberService) compensateInvitationMembershipFo
 }
 
 var (
-	_ invitedMemberActivatorWithResult      = (*p2r11R4TokenReadbackFailMemberService)(nil)
+	_ invitedMemberActivatorWithResult       = (*p2r11R4TokenReadbackFailMemberService)(nil)
 	_ invitationWriteCompensationPreflighter = (*p2r11R4TokenReadbackFailMemberService)(nil)
 	_ invitationMembershipScopedCompensator  = (*p2r11R4TokenReadbackFailMemberService)(nil)
 )
