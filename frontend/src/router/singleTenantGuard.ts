@@ -7,10 +7,10 @@ import { defaultLandingPath } from '@/config/customerAccess'
  * 单租户外壳开启时的路由兜底（AC-2）。
  *
  * 入口已在组件层隐藏；这里只处理书签/深链：直接访问共享空间、空间设置、
- * 空间成员等路由一律回首页，避免空白页或死链。外壳关闭时这段 guard
- * 不产生任何行为变化。
+ * 空间成员等路由一律回首页，避免空白页或死链。外壳关闭时仍会先确认一次
+ * 能力投影再原样放行（结果不重定向）。
  */
-const HIDDEN_PATHS = new Set(['/platform/organizations', '/join'])
+const HIDDEN_PATHS = new Set(['/platform/organizations', '/join', '/platform/tenant'])
 const HIDDEN_SETTINGS_SECTIONS = new Set(['tenant', 'members'])
 
 /**
@@ -18,39 +18,44 @@ const HIDDEN_SETTINGS_SECTIONS = new Set(['tenant', 'members'])
  * 重复斜杠和大小写变体会命中同一路由。守卫必须按同一口径比较，否则
  * 深链变体会放行成死链（A8）。
  */
-function normalizePath(path: string | undefined): string {
+export function normalizeSingleTenantPath(path: string | undefined): string {
   if (!path) return ''
   const lowered = path.trim().toLowerCase().replace(/\/{2,}/g, '/')
   const trimmed = lowered.length > 1 ? lowered.replace(/\/+$/, '') : lowered
   return trimmed.startsWith('/') ? trimmed : `/${trimmed}`
 }
 
-function normalizeSection(value: unknown): string {
+export function normalizeSingleTenantSection(value: unknown): string {
   return typeof value === 'string' ? value.trim().toLowerCase() : ''
+}
+
+/** 单租户守卫会拦截的路径（纯函数，供守卫与链接过滤共用，不做权限判定）。 */
+export function isHiddenSingleTenantPath(path: string | undefined, section?: unknown): boolean {
+  const normalized = normalizeSingleTenantPath(path)
+  if (HIDDEN_PATHS.has(normalized)) return true
+  return normalized === '/platform/settings'
+    && HIDDEN_SETTINGS_SECTIONS.has(normalizeSingleTenantSection(section))
 }
 
 export function installSingleTenantRouteGuard(router: Router): void {
   router.beforeEach(async (to, _from, next) => {
-    const section = normalizeSection(to.query.section)
     // C10-1：/platform/tenant 兼容重定向会落到 /platform/settings。只有
     // 落地页仍是设置页时才按「隐藏候选」继续回首页；如果重定向最终落在
     // 正常页面（如知识库列表），必须放行终止一次跳转，避免循环重定向。
     const redirectedFromTenant =
-      normalizePath(to.redirectedFrom?.path) === '/platform/tenant' &&
-      normalizePath(to.path) === '/platform/settings'
+      normalizeSingleTenantPath(to.redirectedFrom?.path) === '/platform/tenant' &&
+      normalizeSingleTenantPath(to.path) === '/platform/settings'
     const hiddenCandidate =
-      HIDDEN_PATHS.has(normalizePath(to.path)) ||
-      (to.name === 'settings' && HIDDEN_SETTINGS_SECTIONS.has(section)) ||
+      isHiddenSingleTenantPath(to.path, to.query.section) ||
       redirectedFromTenant
     if (!hiddenCandidate) {
       next()
       return
     }
-    // C9-3：未登录的深链先交给正常鉴权守卫（送 /login），不能由单租户
-    // 守卫直接甩到落地页。isLoggedIn 为 undefined（旧测试/未水合）时保持
-    // 原来的「先确认能力再决定」流程。
+    // C9-3 / M9：未水合（isLoggedIn 仍为 undefined）或未登录的深链一律交给
+    // 正常鉴权守卫（送 /login），不在这里先刷新能力再重定向。
     const authStore = useAuthStore()
-    if (authStore.isLoggedIn === false) {
+    if (!authStore.isLoggedIn) {
       next()
       return
     }

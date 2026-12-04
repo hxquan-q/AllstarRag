@@ -101,14 +101,11 @@ const syncOIDCUserContext = async () => {
   if (typeof capabilities?.can_create_tenant === 'boolean') {
     authStore.setCanCreateTenant(capabilities.can_create_tenant)
   }
-  // C9：/auth/me 顶层 single_tenant 是本次响应的权威值（A16 后端已投影）；
-  // 旧后端缺失时才回落到 capabilities。先读顶层，避免迟到/缓存的能力覆盖。
+  // C9：/auth/me 顶层 single_tenant 是本次响应的权威值（A16 后端已投影）。
+  // capabilities 里没有该字段，不读不存在的回落；能力镜像由上方 watch 负责。
   const projectedSingleTenant = currentUserResponse.data.single_tenant
-  const capabilitySingleTenant = capabilities?.single_tenant
-  const effectiveSingleTenant =
-    typeof projectedSingleTenant === 'boolean' ? projectedSingleTenant : capabilitySingleTenant
-  if (typeof effectiveSingleTenant === 'boolean') {
-    authStore.setSingleTenant(effectiveSingleTenant)
+  if (typeof projectedSingleTenant === 'boolean') {
+    authStore.setSingleTenant(projectedSingleTenant)
   }
   authStore.setAccessRevoked(capabilities?.access_revoked === true)
   // Same active-vs-home reconciliation as Login.vue: if the OIDC login

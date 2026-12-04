@@ -369,8 +369,8 @@ export interface MembershipInfo {
 export interface AuthCapabilities {
   can_create_tenant: boolean
   auto_accept_invitation: boolean
-  // 单租户外壳开关。GET /auth/capabilities 一定返回；旧后端/登录响应
-  // 可能缺失，此时按 false 处理（保持多空间现状）。
+  // 单租户外壳开关。权威值在 /auth/me 顶层（这里的 capabilities 实际
+  // 不带该字段）；登录响应兼容读取，缺失按 false 处理（保持多空间现状）。
   single_tenant?: boolean
   // 用户被移出所有曾加入的空间时为 true。引导页据此隐藏创建/邀请入口
   // 并展示「已被移除空间」提示;后端会独立拒绝创建空间。
