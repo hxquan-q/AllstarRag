@@ -6755,6 +6755,7 @@ export default {
       singleTenantLoading: '正在確認存取權限…',
       policyLoadFailed: '暫時無法獲取空間權限，請檢查網路後重試。',
       retry: '重新載入',
+      openSystemSettings: '進入系統設定',
       inviteOnlyTitle: '等待加入工作空間',
       inviteOnlyDescription: '當前系統不開放個人建立空間。你可以查看並接受管理員發來的空間邀請。',
       inviteOnlyNotice: '此帳戶只能透過邀請加入已有空間',
@@ -9742,11 +9743,11 @@ export default {
   singleTenant: {
     listScopeMine: '本系統',
     invitationInbox: {
-      description: '其他成員寄給您的加入邀請。接受後您將以對應角色加入本系統。',
+      description: '其他成員寄給您的加入邀請。接受後即可存取本系統。',
       tenantLabel: '系統',
     },
     mention: {
-      belongsToOrg: '所屬系統：',
+      belongsToOrg: '來源：',
     },
     workspaceOnboarding: {
       policyLoadFailed: '暫時無法取得系統權限，請檢查網路後重試。',
@@ -9760,6 +9761,7 @@ export default {
     },
     userManagement: {
       noPermission: '你沒有權限管理本系統的使用者。',
+      transferSuccess: '已交接',
       addUserCreateDesc: '建立一個新帳號並加入本系統。',
       addUserInviteDesc: '向已註冊帳號發送邀請，接受後加入本系統。',
       addUserCreated: '帳號已建立並加入本系統',
@@ -9770,7 +9772,7 @@ export default {
       transferBody: '選擇新的擁有者。目前擁有者將變為一般管理員。',
       transferTarget: '新的擁有者',
       transferTargetRequired: '請選擇新的擁有者',
-      platformUserDesc: '建立一個平台帳號；在單系統模式下該帳號會以遊客身分加入本系統。密碼留空時由系統產生並只顯示一次。',
+      platformUserDesc: '建立一個平台帳號；建立後是否立即擁有本系統存取權限取決於預設空間設定，密碼留空時由系統產生並只顯示一次。',
       transferNoCandidates: '本系統暫無可交接的一般管理員，請先將目標提升為一般管理員',
     },
     tenantMember: {

@@ -55,6 +55,17 @@
           <t-button size="small" variant="text" @click="loadPolicy">
             {{ $t('auth.workspaceOnboarding.retry') }}
           </t-button>
+          <!-- F-M9-4：/auth/me 失败时也要保留「查看邀请」入口，否则受限用户
+               看到提示却没有任何可点的恢复路径。用原生 button 以便同一节点
+               同时暴露文案与点击行为。 -->
+          <button
+            v-if="authStore.singleTenant"
+            type="button"
+            class="policy-error-action"
+            @click="invitationsVisible = true"
+          >
+            {{ $t('auth.workspaceOnboarding.invitations') }}
+          </button>
         </div>
 
         <template v-else>
@@ -90,6 +101,17 @@
         <p v-else-if="!policyLoading && !policyLoadFailed && !authStore.singleTenant" class="workspace-help">
           {{ $t('auth.workspaceOnboarding.inviteOnlyHelp') }}
         </p>
+
+        <!-- F-M9-3：自动跳转用掉后（同一会话只跳一次），仍保留手动进入系统设置
+             的入口，避免管理员被锁在引导页。 -->
+        <button
+          v-if="manualSettingsPath"
+          type="button"
+          class="workspace-help settings-entry"
+          @click="openSystemSettings"
+        >
+          {{ $t('auth.workspaceOnboarding.openSystemSettings') }}
+        </button>
       </template>
 
       <button class="logout-link" type="button" @click="handleLogout">
@@ -144,29 +166,47 @@ function systemAdminSettingsPath(): string | null {
   return '/platform/settings?section=system-global'
 }
 
+// F-M9-3：自动跳转是否已用掉不影响手动入口；只要当前管理员仍然符合
+// 「单租户 + 无有效空间成员」的落点条件，就允许手动进入系统设置。
+const manualSettingsPath = computed(() => {
+  if (!authStore.singleTenant) return null
+  if (!authStore.isSystemAdmin && !authStore.canAccessAllTenants) return null
+  if (authStore.hasValidTenant) return null
+  if ((authStore.memberships ?? []).length > 0) return null
+  return '/platform/settings?section=system-global'
+})
+
+async function openSystemSettings() {
+  const path = manualSettingsPath.value
+  if (!path) return
+  await router.replace(path)
+}
+
 function autoSettingsRedirectedThisSession(): boolean {
   return sessionStorage.getItem(AUTO_SETTINGS_REDIRECT_KEY) === 'true'
 }
 
-async function loadPolicy() {
+// 返回本次邀请计数是否成功：false 表示请求/解析失败，此时不能把管理员
+// 自动跳走（会把待处理邀请藏起来）。
+async function loadPolicy(): Promise<boolean> {
   policyLoading.value = true
   policyLoadFailed.value = false
   try {
     const refreshed = await authStore.refreshFromAuthMe()
     if (!refreshed) {
       policyLoadFailed.value = true
-      return
+      return false
     }
-    await authStore.fetchPendingInvitationCount()
+    return await authStore.fetchPendingInvitationCount()
   } finally {
     policyLoading.value = false
   }
 }
 
 onMounted(async () => {
-  await loadPolicy()
+  const countOk = await loadPolicy()
   const adminPath = systemAdminSettingsPath()
-  if (adminPath && !autoSettingsRedirectedThisSession()) {
+  if (countOk !== false && adminPath && !autoSettingsRedirectedThisSession()) {
     sessionStorage.setItem(AUTO_SETTINGS_REDIRECT_KEY, 'true')
     await router.replace(adminPath)
   }
@@ -272,6 +312,26 @@ h1 {
   border-radius: var(--app-radius-lg);
   color: var(--td-error-color);
   background: var(--td-error-color-light);
+}
+
+.policy-error-action,
+.settings-entry {
+  border: 0;
+  padding: 4px 8px;
+  color: var(--td-brand-color);
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+}
+
+.policy-error-action:hover,
+.settings-entry:hover {
+  text-decoration: underline;
+}
+
+.settings-entry {
+  margin: 8px auto 0;
+  display: block;
 }
 
 .invite-only-notice {

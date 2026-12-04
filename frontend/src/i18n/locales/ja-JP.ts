@@ -3084,6 +3084,7 @@ export default {
       singleTenantLoading: 'アクセス権を確認しています…',
       policyLoadFailed: 'ワークスペースの権限を読み込めませんでした。接続を確認して再試行してください。',
       retry: '再読み込み',
+      openSystemSettings: 'システム設定を開く',
       inviteOnlyTitle: 'ワークスペースへの招待待ち',
       inviteOnlyDescription: '個人ワークスペースの作成は無効になっています。ワークスペース管理者からの招待を確認して承諾してください。',
       inviteOnlyNotice: 'このアカウントは招待によってのみ既存のワークスペースに参加できます',
@@ -9746,11 +9747,11 @@ export default {
   singleTenant: {
     listScopeMine: '本システム',
     invitationInbox: {
-      description: '他のメンバーから届いた参加招待です。承認すると、対応するロールでこのシステムに参加します。',
+      description: '他のメンバーから届いた参加招待です。承認するとこのシステムにアクセスできるようになります。',
       tenantLabel: 'システム',
     },
     mention: {
-      belongsToOrg: '所属システム: ',
+      belongsToOrg: '提供元: ',
     },
     workspaceOnboarding: {
       policyLoadFailed: '現在システムのアクセス権を取得できません。ネットワークを確認して再試行してください。',
@@ -9764,6 +9765,7 @@ export default {
     },
     userManagement: {
       noPermission: '本システムのユーザーを管理する権限がありません。',
+      transferSuccess: '引き継ぎました',
       addUserCreateDesc: '新しいアカウントを作成し、本システムに追加します。',
       addUserInviteDesc: '登録済みアカウントに招待を送信し、承認後に本システムへ参加します。',
       addUserCreated: 'アカウントを作成し、本システムに追加しました',
@@ -9774,7 +9776,7 @@ export default {
       transferBody: '新しい所有者を選択します。現在の所有者は一般管理者になります。',
       transferTarget: '新しい所有者',
       transferTargetRequired: '新しい所有者を選択してください',
-      platformUserDesc: 'プラットフォームアカウントを作成します。シングルシステムモードではゲストとしてこのシステムに参加します。パスワードを空欄にすると自動生成され、一度だけ表示されます。',
+      platformUserDesc: 'プラットフォームアカウントを作成します。すぐにこのシステムへアクセスできるかは既定のスペース設定によって異なります。パスワードを空欄にすると自動生成され、一度だけ表示されます。',
       transferNoCandidates: 'このシステムには引き継ぎ可能な管理者がいません。対象を管理者に昇格してからお試しください',
     },
     tenantMember: {

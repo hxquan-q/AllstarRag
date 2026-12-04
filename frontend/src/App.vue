@@ -32,10 +32,13 @@ const capabilitiesStore = useCapabilitiesStore()
 // /auth/capabilities 是 single_tenant 的权威投影；镜像到 auth store，
 // 组件与路由统一消费 authStore.singleTenant（缺失 = false，兼容旧后端）。
 // C9：能力尚未 loaded 时不能镜像默认 false，否则会覆盖已确认的 true。
+// F-M7：/auth/me 或登录响应已显式投影 single_tenant 后，迟到的能力镜像
+// （部署开关切换前发出的旧请求）不得覆盖更权威的投影。
 watch(
   () => capabilitiesStore.singleTenant,
   (enabled) => {
     if (!capabilitiesStore.loaded) return
+    if (authStore.singleTenantProjected) return
     authStore.setSingleTenant(enabled === true)
   },
   { immediate: true })
@@ -105,7 +108,7 @@ const syncOIDCUserContext = async () => {
   // capabilities 里没有该字段，不读不存在的回落；能力镜像由上方 watch 负责。
   const projectedSingleTenant = currentUserResponse.data.single_tenant
   if (typeof projectedSingleTenant === 'boolean') {
-    authStore.setSingleTenant(projectedSingleTenant)
+    authStore.setSingleTenant(projectedSingleTenant, true)
   }
   authStore.setAccessRevoked(capabilities?.access_revoked === true)
   // Same active-vs-home reconciliation as Login.vue: if the OIDC login

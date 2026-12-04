@@ -6754,6 +6754,7 @@ export default {
       singleTenantLoading: '액세스 권한을 확인하는 중…',
       policyLoadFailed: '공간 권한을 불러올 수 없습니다. 네트워크를 확인한 후 다시 시도하세요.',
       retry: '다시 불러오기',
+      openSystemSettings: '시스템 설정 열기',
       inviteOnlyTitle: '작업 공간 초대 대기',
       inviteOnlyDescription: '개인 공간 만들기가 비활성화되어 있습니다. 관리자가 보낸 초대를 확인하고 수락하세요.',
       inviteOnlyNotice: '이 계정은 초대를 통해서만 기존 공간에 참여할 수 있습니다',
@@ -9746,11 +9747,11 @@ export default {
   singleTenant: {
     listScopeMine: '이 시스템',
     invitationInbox: {
-      description: '다른 구성원이 보낸 참여 초대입니다. 수락하면 해당 역할로 이 시스템에 참여합니다.',
+      description: '다른 구성원이 보낸 참여 초대입니다. 수락하면 이 시스템에 접근할 수 있습니다.',
       tenantLabel: '시스템',
     },
     mention: {
-      belongsToOrg: '소속 시스템: ',
+      belongsToOrg: '출처: ',
     },
     workspaceOnboarding: {
       policyLoadFailed: '지금 시스템 접근 권한을 가져올 수 없습니다. 네트워크를 확인한 후 다시 시도하세요.',
@@ -9764,6 +9765,7 @@ export default {
     },
     userManagement: {
       noPermission: '이 시스템의 사용자를 관리할 권한이 없습니다.',
+      transferSuccess: '이전되었습니다',
       addUserCreateDesc: '새 계정을 만들어 이 시스템에 추가합니다.',
       addUserInviteDesc: '등록된 계정에 초대를 보내고, 수락하면 이 시스템에 참여합니다.',
       addUserCreated: '계정이 생성되어 이 시스템에 추가되었습니다',
@@ -9774,7 +9776,7 @@ export default {
       transferBody: '새 소유자를 선택하세요. 현재 소유자는 일반 관리자가 됩니다.',
       transferTarget: '새 소유자',
       transferTargetRequired: '새 소유자를 선택하세요',
-      platformUserDesc: '플랫폼 계정을 만듭니다. 단일 시스템 모드에서는 게스트로 이 시스템에 참여합니다. 비밀번호를 비워 두면 자동 생성되며 한 번만 표시됩니다.',
+      platformUserDesc: '플랫폼 계정을 만듭니다. 이 시스템에 바로 접근할 수 있는지는 기본 공간 설정에 따라 달라집니다. 비밀번호를 비워 두면 자동 생성되며 한 번만 표시됩니다.',
       transferNoCandidates: '이 시스템에는 이전할 수 있는 일반 관리자가 없습니다. 대상 구성원을 일반 관리자로 승격한 후 다시 시도하세요',
     },
     tenantMember: {

@@ -3084,6 +3084,7 @@ export default {
       singleTenantLoading: 'Checking your access…',
       policyLoadFailed: 'Workspace permissions could not be loaded. Check your connection and try again.',
       retry: 'Reload',
+      openSystemSettings: 'Open system settings',
       inviteOnlyTitle: 'Waiting for a workspace invitation',
       inviteOnlyDescription: 'Personal workspace creation is disabled. View and accept an invitation from a workspace administrator.',
       inviteOnlyNotice: 'This account can only join an existing workspace by invitation',
@@ -9752,11 +9753,11 @@ export default {
   singleTenant: {
     listScopeMine: 'This system',
     invitationInbox: {
-      description: 'Invitations to join sent by other members. Accepting one adds you to this system with the matching role.',
+      description: 'Invitations to join sent by other members. Accepting one gives you access to this system.',
       tenantLabel: 'System',
     },
     mention: {
-      belongsToOrg: 'System: ',
+      belongsToOrg: 'From: ',
     },
     workspaceOnboarding: {
       policyLoadFailed: 'Unable to load system access right now. Check your connection and try again.',
@@ -9770,6 +9771,7 @@ export default {
     },
     userManagement: {
       noPermission: 'You do not have permission to manage users in this system.',
+      transferSuccess: 'Transferred',
       addUserCreateDesc: 'Create a new account and add it to this system.',
       addUserInviteDesc: 'Invite a registered account; it joins this system after accepting.',
       addUserCreated: 'Account created and added to this system',
@@ -9780,7 +9782,7 @@ export default {
       transferBody: 'Choose the new owner. The current owner becomes a regular administrator.',
       transferTarget: 'New owner',
       transferTargetRequired: 'Select the new owner',
-      platformUserDesc: 'Create a platform account; in single-system mode it joins this system as a guest. Leave the password empty to generate one, shown only once.',
+      platformUserDesc: 'Create a platform account. Whether it immediately gains access to this system depends on the default-space configuration; leave the password empty to generate one, shown only once.',
       transferNoCandidates: 'No administrator is available to take over in this system. Promote the target to administrator first.',
     },
     tenantMember: {

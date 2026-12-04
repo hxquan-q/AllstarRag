@@ -41,8 +41,9 @@ export interface ListUrlStateOptions {
   singleTenant?: boolean | Ref<boolean>
 }
 
-/** 列表自身的 scope 值；其余（如组织 ID、created/joined）都属于旧组织筛选。 */
-const LIST_SCOPE_VALUES = new Set(['all', 'mine', 'shared', 'favorites', 'recents'])
+/** 列表自身的 scope 值；其余（如组织 ID、created/joined）都属于旧组织筛选。
+ *  F-M8：单租户下共享空间入口已退役，`shared` 不再算合法 scope，归一到默认值。 */
+const LIST_SCOPE_VALUES = new Set(['all', 'mine', 'favorites', 'recents'])
 
 function singleTenantEnabled(opts: ListUrlStateOptions): boolean {
   const value = opts.singleTenant

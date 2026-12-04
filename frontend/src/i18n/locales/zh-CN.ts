@@ -6755,6 +6755,7 @@ export default {
       singleTenantLoading: '正在确认访问权限…',
       policyLoadFailed: '暂时无法获取空间权限，请检查网络后重试。',
       retry: '重新加载',
+      openSystemSettings: '进入系统设置',
       inviteOnlyTitle: '等待加入工作空间',
       inviteOnlyDescription: '当前系统不开放个人创建空间。你可以查看并接受管理员发来的空间邀请。',
       inviteOnlyNotice: '此账户只能通过邀请加入已有空间',
@@ -9745,11 +9746,11 @@ export default {
   singleTenant: {
     listScopeMine: '本系统',
     invitationInbox: {
-      description: '其他成员发给您的加入邀请。接受后您将以对应角色加入本系统。',
+      description: '其他成员发给您的加入邀请。接受后即可访问本系统。',
       tenantLabel: '系统',
     },
     mention: {
-      belongsToOrg: '所属系统：',
+      belongsToOrg: '来源：',
     },
     workspaceOnboarding: {
       policyLoadFailed: '暂时无法获取系统权限，请检查网络后重试。',
@@ -9763,6 +9764,7 @@ export default {
     },
     userManagement: {
       noPermission: '你没有权限管理本系统的用户。',
+      transferSuccess: '已交接',
       addUserCreateDesc: '创建一个新账号并加入本系统。',
       addUserInviteDesc: '向已注册账号发送邀请，接受后加入本系统。',
       addUserCreated: '账号已创建并加入本系统',
@@ -9773,7 +9775,7 @@ export default {
       transferBody: '选择新的拥有者。当前拥有者将变为普通管理员。',
       transferTarget: '新的拥有者',
       transferTargetRequired: '请选择新的拥有者',
-      platformUserDesc: '创建一个平台账号；在单系统模式下该账号会作为游客加入本系统。密码留空时由系统生成并只显示一次。',
+      platformUserDesc: '创建一个平台账号；创建后是否立即拥有本系统访问权限取决于默认空间配置，密码留空时由系统生成并只显示一次。',
       transferNoCandidates: '本系统暂无可交接的普通管理员，请先把目标提升为普通管理员',
     },
     tenantMember: {
