@@ -31,7 +31,15 @@
         <div class="invitation-card-main">
           <div class="invitation-card-header">
             <span class="tenant-name">
-              {{ row.tenant_name || $t(invitationTenantLabelKey) + ' #' + row.tenant_id }}
+              <!-- L-R10-5：单租户收件箱忽略后端存储的空间名（常见「默认空间」），
+                   统一显示本地化「系统」标签；关闭外壳时保留存储名/ID 回退。
+                   用已解析的 label key 区分两种口径，与描述 key 同源。 -->
+              <template v-if="invitationTenantLabelKey.startsWith('singleTenant.')">
+                {{ $t(invitationTenantLabelKey) }}
+              </template>
+              <template v-else>
+                {{ row.tenant_name || $t(invitationTenantLabelKey) + ' #' + row.tenant_id }}
+              </template>
             </span>
             <t-tag :theme="roleTagTheme(row.role)" size="small">
               {{ $t('tenantMember.role.' + row.role) }}

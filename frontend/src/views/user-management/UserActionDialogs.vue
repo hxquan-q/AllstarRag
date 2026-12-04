@@ -268,7 +268,10 @@ async function submitTransfer(): Promise<boolean> {
     to_user_id: transferForm.toUserId,
   })
   if (!response.success) throw new Error(response.message || 'transfer failed')
-  toastSuccess('userManagement.toasts.transferSuccess')
+  // L-R10-1：单租户下不再说「空间已交接」，用系统口径的中性文案。
+  toastSuccess(props.singleTenant
+    ? 'singleTenant.userManagement.transferSuccess'
+    : 'userManagement.toasts.transferSuccess')
   return true
 }
 

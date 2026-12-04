@@ -4,12 +4,6 @@ import { useCapabilitiesStore } from '@/stores/capabilities'
 import { defaultLandingPath } from '@/config/customerAccess'
 import { isHiddenSingleTenantPath, normalizeSingleTenantPath } from './singleTenantHiddenRoutes'
 
-export {
-  isHiddenSingleTenantPath,
-  normalizeSingleTenantPath,
-  normalizeSingleTenantSection,
-} from './singleTenantHiddenRoutes'
-
 /**
  * 单租户外壳开启时的路由兜底（AC-2）。
  *
