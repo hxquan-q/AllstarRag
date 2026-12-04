@@ -6,6 +6,10 @@
  * axios interceptor; both planes call {@link refreshAccessTokenShared}.
  */
 
+// F-M9：引导页自动跳转标记实际写在 sessionStorage（WorkspaceOnboarding.vue），
+// 与本地持久化键分开清理，避免只扫 localStorage 而遗漏。
+const ONBOARDING_AUTO_REDIRECT_KEY = 'weknora_onboarding_auto_settings_redirected'
+
 const AUTH_STORAGE_KEYS = [
   'weknora_token',
   'weknora_refresh_token',
@@ -18,8 +22,8 @@ const AUTH_STORAGE_KEYS = [
   'weknora_memberships',
   // M3：归一锁存属于当前会话，清会话时必须一起清掉，重新登录后才会重归一。
   'weknora_single_tenant_normalized',
-  // F-M9：自动跳转标记也属于当前会话；清掉后下一次登录重新获得一次跳转机会。
-  'weknora_onboarding_auto_settings_redirected',
+  // 兼容旧版本曾写到 localStorage 的同名标记；新版本只写 sessionStorage。
+  ONBOARDING_AUTO_REDIRECT_KEY,
 ] as const
 
 let isRefreshing = false
@@ -80,6 +84,15 @@ export function clearAuthStorage() {
       // Storage may be unavailable. Still attempt the remaining keys and
       // allow callers to reject waiting requests and redirect to login.
     }
+  }
+  // F-M9：自动跳转标记按实际存储清 sessionStorage，同一标签页重登才能重新获得
+  // 一次跳转机会。SSR/纯 Node 单测没有 sessionStorage 时跳过。
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      sessionStorage.removeItem(ONBOARDING_AUTO_REDIRECT_KEY)
+    }
+  } catch {
+    // Storage may be unavailable; the remaining cleanup still matters.
   }
   // F-M5：只清持久化键不够，Pinia 里的内存归一锁存仍是 true，同一 tab 原地
   // 重新登录会跳过归一。动态 import 避免 utils <-> store 的静态循环依赖；

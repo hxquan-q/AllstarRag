@@ -112,13 +112,17 @@ const syncOIDCUserContext = async () => {
     authStore.setSingleTenant(projectedSingleTenant)
   }
   authStore.setAccessRevoked(capabilities?.access_revoked === true)
-  // Same active-vs-home reconciliation as Login.vue: if the OIDC login
-  // landed us in a non-home tenant (because the backend honoured a
-  // remembered last-active-tenant preference) make sure X-Tenant-ID
-  // override is set; otherwise drop any stale override.
+  // F-M1 / P2-R10-OIDC-7D2A：复用密码登录（authPersistence）的投影守卫。
+  // 只有「已确认投影且外壳关闭」（多空间）时才写 X-Tenant-ID 覆盖；单租户
+  // 已确认或尚未确认投影时不写。OIDC 与密码登录同样不能在成员被移出后
+  // 仍带旧默认空间 header 提前 403。旧 selected 可能被上面的成员归一写入，
+  // 这里统一按守卫收口，保证最终不残留覆盖。
+  const keepActiveTenantOverride =
+    authStore.singleTenantProjected && !authStore.singleTenant
   const activeIdNum = tenant?.id != null ? Number(tenant.id) : NaN
   const homeIdNum = user.tenant_id != null ? Number(user.tenant_id) : NaN
-  if (Number.isFinite(activeIdNum) && Number.isFinite(homeIdNum) && activeIdNum !== homeIdNum) {
+  if (keepActiveTenantOverride
+    && Number.isFinite(activeIdNum) && Number.isFinite(homeIdNum) && activeIdNum !== homeIdNum) {
     authStore.setSelectedTenant(activeIdNum, tenant?.name || null)
   } else {
     authStore.setSelectedTenant(null, null)
