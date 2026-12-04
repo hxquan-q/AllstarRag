@@ -103,6 +103,7 @@ type lockedMemberWriterWithResult interface {
 		tenantID uint64,
 		role types.TenantRole,
 		invitedBy *string,
+		enforceSingleSpace bool,
 	) (types.MembershipWriteResult, error)
 }
 

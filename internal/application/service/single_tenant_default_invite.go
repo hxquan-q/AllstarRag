@@ -113,7 +113,7 @@ func (s *tenantInvitationService) addInviteeMembershipWithResult(
 	}
 	if addable, ok := writer.(lockedMemberWriterWithResult); ok {
 		return addable.addMemberLockedWithWriteResult(
-			ctx, userID, inv.TenantID, inv.Role, inv.InvitedBy)
+			ctx, userID, inv.TenantID, inv.Role, inv.InvitedBy, true)
 	}
 	member, err := s.addInviteeMembership(ctx, writer, inv, userID)
 	if err != nil {
