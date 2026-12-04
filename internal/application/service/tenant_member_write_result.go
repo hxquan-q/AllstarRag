@@ -13,6 +13,7 @@ package service
 import (
 	"context"
 	"errors"
+	"time"
 
 	apprepo "github.com/Tencent/WeKnora/internal/application/repository"
 	"github.com/Tencent/WeKnora/internal/types"
@@ -91,6 +92,152 @@ type invitationMembershipReviverWithResultRepo interface {
 		role types.TenantRole,
 		invitedBy *string,
 	) (types.MembershipWriteResult, error)
+}
+
+// lockedMemberWriterWithResult 是「已持有用户锁的会员服务」写入成员并报告
+// 写入结果的窄接口。邀请接受路径在锁内直接使用，不再重复加锁。
+type lockedMemberWriterWithResult interface {
+	addMemberLockedWithWriteResult(
+		ctx context.Context,
+		userID string,
+		tenantID uint64,
+		role types.TenantRole,
+		invitedBy *string,
+	) (types.MembershipWriteResult, error)
+}
+
+// defaultSpaceInviteMemberWriterWithResult 是默认空间邀请接受的结果化窄接口
+// （不执行一号一空间守卫，与 addMemberToDefaultSpaceLocked 同口径）。
+type defaultSpaceInviteMemberWriterWithResult interface {
+	addMemberToDefaultSpaceLockedWithWriteResult(
+		ctx context.Context,
+		userID string,
+		tenantID uint64,
+		role types.TenantRole,
+		invitedBy *string,
+	) (types.MembershipWriteResult, error)
+}
+
+// membershipWriteResultAdder 是会员服务「自行加锁写入并报告结果」的窄接口。
+type membershipWriteResultAdder interface {
+	addMemberWithWriteResult(
+		ctx context.Context,
+		userID string,
+		tenantID uint64,
+		role types.TenantRole,
+		invitedBy *string,
+	) (types.MembershipWriteResult, error)
+}
+
+// addMemberLockedWithWriteResult 是 addMemberLockedWithGuard 的实现体，额外
+// 返回本请求确认的写入结果。回读失败时仍返回 Changed=true 与写入终态镜像，
+// 供邀请接受路径补偿。调用方必须已持有该用户的用户级锁。
+func (s *tenantMemberService) addMemberLockedWithWriteResult(
+	ctx context.Context,
+	userID string,
+	tenantID uint64,
+	role types.TenantRole,
+	invitedBy *string,
+	enforceSingleSpace bool,
+) (types.MembershipWriteResult, error) {
+	if !role.IsValid() {
+		return types.MembershipWriteResult{}, ErrInvalidTenantRole
+	}
+	if err := rejectAPIKeyOwnerAssignment(ctx, role); err != nil {
+		return types.MembershipWriteResult{}, err
+	}
+	existing, err := s.repo.Get(ctx, userID, tenantID)
+	if err != nil {
+		return types.MembershipWriteResult{}, err
+	}
+	if existing != nil {
+		// 挂起的旧关系按「恢复」处理，并把确认写入的结果一并返回；回读失败
+		// 时 result.Changed/After 仍可交给补偿使用（A1-10）。
+		if existing.Status == types.TenantMemberStatusSuspended {
+			if err := s.enforceSingleSpaceIfNeeded(
+				ctx, userID, tenantID, enforceSingleSpace); err != nil {
+				return types.MembershipWriteResult{}, err
+			}
+			return s.reactivateSuspendedWithResult(
+				ctx, existing.ID, userID, tenantID, role, invitedBy)
+		}
+		return types.MembershipWriteResult{}, ErrMembershipAlreadyExists
+	}
+	// 同租户已有成员关系不触发跨空间拒绝（幂等/重复错误交给上面）；这里
+	// 只拦「已属于其他空间」。
+	if err := s.enforceSingleSpaceIfNeeded(ctx, userID, tenantID, enforceSingleSpace); err != nil {
+		return types.MembershipWriteResult{}, err
+	}
+	member := &types.TenantMember{
+		UserID:    userID,
+		TenantID:  tenantID,
+		Role:      role,
+		Status:    types.TenantMemberStatusActive,
+		InvitedBy: invitedBy,
+		JoinedAt:  time.Now(),
+	}
+	if err := s.repo.Create(ctx, member); err != nil {
+		// TOCTOU race: a concurrent AddMember / EnsureOwner slipped past
+		// the Get above. The DB's partial unique index on
+		// (user_id, tenant_id) WHERE deleted_at IS NULL caught it; map
+		// to the same sentinel the in-service check would have returned
+		// so callers get a clean 409 instead of an opaque 500.
+		if isDuplicateMembership(err) {
+			return types.MembershipWriteResult{}, ErrMembershipAlreadyExists
+		}
+		return types.MembershipWriteResult{}, err
+	}
+	s.emitAudit(ctx, &types.AuditLog{
+		TenantID:     tenantID,
+		ActorUserID:  auditActor(ctx),
+		ActorRole:    auditActorRole(ctx),
+		Action:       types.AuditActionMemberAdded,
+		TargetType:   "tenant_member",
+		TargetUserID: userID,
+		Outcome:      types.AuditOutcomeSuccess,
+	})
+	s.adoptHomeTenantIfEmpty(ctx, userID, tenantID)
+	return types.MembershipWriteResult{Changed: true, After: member}, nil
+}
+
+// addMemberToDefaultSpaceLockedWithWriteResult 与 addMemberToDefaultSpaceLocked
+// 同口径，但不执行一号一空间守卫，并返回写入结果。
+func (s *tenantMemberService) addMemberToDefaultSpaceLockedWithWriteResult(
+	ctx context.Context,
+	userID string,
+	tenantID uint64,
+	role types.TenantRole,
+	invitedBy *string,
+) (types.MembershipWriteResult, error) {
+	return s.addMemberLockedWithWriteResult(
+		ctx, userID, tenantID, role, invitedBy, false)
+}
+
+// addMemberWithWriteResult 自行加锁写入并报告结果，供没有锁内写能力的调用
+// 路径使用；外部调用语义与 AddMember 一致。
+func (s *tenantMemberService) addMemberWithWriteResult(
+	ctx context.Context,
+	userID string,
+	tenantID uint64,
+	role types.TenantRole,
+	invitedBy *string,
+) (types.MembershipWriteResult, error) {
+	release, err := s.lockUser(ctx, userID)
+	if err != nil {
+		return types.MembershipWriteResult{}, err
+	}
+	defer release()
+	return s.addMemberLockedWithWriteResult(
+		ctx, userID, tenantID, role, invitedBy, true)
+}
+
+// resultMember 返回调用方展示用的成员行：优先回读结果，没有回读时用写入
+// 终态。补偿路径只认 result.After，不经过这里。
+func resultMember(result types.MembershipWriteResult) *types.TenantMember {
+	if result.Readback != nil {
+		return result.Readback
+	}
+	return result.After
 }
 
 // UpdateRoleWithResult 是 UpdateRole 的结果化实现：保留既有权限保护（角色
@@ -328,7 +475,10 @@ func membershipAfterWrite(current *types.TenantMember, newRole types.TenantRole)
 
 // 编译期确认真实会员服务实现结果化窄接口。
 var (
-	_ membershipRoleUpdaterWithResult       = (*tenantMemberService)(nil)
-	_ invitedMemberActivatorWithResult      = (*tenantMemberService)(nil)
-	_ invitationMembershipReviverWithResult = (*tenantMemberService)(nil)
+	_ membershipRoleUpdaterWithResult           = (*tenantMemberService)(nil)
+	_ invitedMemberActivatorWithResult          = (*tenantMemberService)(nil)
+	_ invitationMembershipReviverWithResult     = (*tenantMemberService)(nil)
+	_ lockedMemberWriterWithResult              = (*tenantMemberService)(nil)
+	_ defaultSpaceInviteMemberWriterWithResult  = (*tenantMemberService)(nil)
+	_ membershipWriteResultAdder                = (*tenantMemberService)(nil)
 )

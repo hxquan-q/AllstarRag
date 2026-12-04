@@ -203,7 +203,8 @@ func (s *tenantMemberService) addMemberLocked(
 // addMemberLockedWithGuard 是 addMemberLocked 的实现体。只有单租户默认空间
 // 的邀请接受路径会传 enforceSingleSpace=false（A14）：过渡期保留旧空间成员
 // 关系、由 P4 统一收敛，与 JoinDefaultSpace 同口径（D15/D23）。其余路径
-// 必须保持一号一空间守卫（AC-15/16）。
+// 必须保持一号一空间守卫（AC-15/16）。写入结果由
+// addMemberLockedWithWriteResult 提供，这里只返回成员对象。
 func (s *tenantMemberService) addMemberLockedWithGuard(
 	ctx context.Context,
 	userID string,
@@ -212,65 +213,12 @@ func (s *tenantMemberService) addMemberLockedWithGuard(
 	invitedBy *string,
 	enforceSingleSpace bool,
 ) (*types.TenantMember, error) {
-	if !role.IsValid() {
-		return nil, ErrInvalidTenantRole
-	}
-	if err := rejectAPIKeyOwnerAssignment(ctx, role); err != nil {
-		return nil, err
-	}
-	existing, err := s.repo.Get(ctx, userID, tenantID)
+	result, err := s.addMemberLockedWithWriteResult(
+		ctx, userID, tenantID, role, invitedBy, enforceSingleSpace)
 	if err != nil {
 		return nil, err
 	}
-	if existing != nil {
-		// 挂起的旧关系不等于「已是成员」：重新邀请/重新加入要恢复该行，
-		// 否则邀请侧会把邀请标成 accepted 后拿到已挂起的旧成员（假成功）。
-		// 恢复同样受一号一空间约束：用户若已 active/invited 在别的空间，
-		// 不能借恢复挂起行变成两个空间。
-		if existing.Status == types.TenantMemberStatusSuspended {
-			if err := s.enforceSingleSpaceIfNeeded(ctx, userID, tenantID, enforceSingleSpace); err != nil {
-				return nil, err
-			}
-			return s.reactivateSuspendedLocked(
-				ctx, existing.ID, userID, tenantID, role, invitedBy)
-		}
-		return nil, ErrMembershipAlreadyExists
-	}
-	// 同租户已有成员关系不触发跨空间拒绝（幂等/重复错误交给上面）；这里
-	// 只拦「已属于其他空间」。
-	if err := s.enforceSingleSpaceIfNeeded(ctx, userID, tenantID, enforceSingleSpace); err != nil {
-		return nil, err
-	}
-	member := &types.TenantMember{
-		UserID:    userID,
-		TenantID:  tenantID,
-		Role:      role,
-		Status:    types.TenantMemberStatusActive,
-		InvitedBy: invitedBy,
-		JoinedAt:  time.Now(),
-	}
-	if err := s.repo.Create(ctx, member); err != nil {
-		// TOCTOU race: a concurrent AddMember / EnsureOwner slipped past
-		// the Get above. The DB's partial unique index on
-		// (user_id, tenant_id) WHERE deleted_at IS NULL caught it; map
-		// to the same sentinel the in-service check would have returned
-		// so callers get a clean 409 instead of an opaque 500.
-		if isDuplicateMembership(err) {
-			return nil, ErrMembershipAlreadyExists
-		}
-		return nil, err
-	}
-	s.emitAudit(ctx, &types.AuditLog{
-		TenantID:     tenantID,
-		ActorUserID:  auditActor(ctx),
-		ActorRole:    auditActorRole(ctx),
-		Action:       types.AuditActionMemberAdded,
-		TargetType:   "tenant_member",
-		TargetUserID: userID,
-		Outcome:      types.AuditOutcomeSuccess,
-	})
-	s.adoptHomeTenantIfEmpty(ctx, userID, tenantID)
-	return member, nil
+	return resultMember(result), nil
 }
 
 // suspendedMemberReactivator 是「挂起后重新加入」依赖的可选仓储能力。
@@ -284,24 +232,6 @@ type suspendedMemberReactivator interface {
 		role types.TenantRole,
 		invitedBy *string,
 	) (*types.TenantMember, error)
-}
-
-// reactivateSuspendedLocked 恢复被挂起的旧成员行；条件更新与结果判断在
-// reactivateSuspendedWithResult（A1），这里保留旧签名。调用方必须已持有该
-// 用户的用户级锁。
-func (s *tenantMemberService) reactivateSuspendedLocked(
-	ctx context.Context,
-	memberID uint64,
-	userID string,
-	tenantID uint64,
-	role types.TenantRole,
-	invitedBy *string,
-) (*types.TenantMember, error) {
-	result, err := s.reactivateSuspendedWithResult(ctx, memberID, userID, tenantID, role, invitedBy)
-	if err != nil {
-		return nil, err
-	}
-	return result.After, nil
 }
 
 // EnsureOwner is idempotent: if the user already has an active membership

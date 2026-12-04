@@ -90,12 +90,13 @@ func (r *tenantMemberRepository) ActivateInvitedWithResult(
 		return types.MembershipWriteResult{}, nil
 	}
 	result := types.MembershipWriteResult{Changed: true}
+	written := intendedActiveMembership(memberID, userID, tenantID, role, invitedBy, now)
+	result.After = written
 	member, err := r.readMembershipAfterWrite(ctx, userID, tenantID)
 	if err != nil {
-		result.After = intendedActiveMembership(memberID, userID, tenantID, role, invitedBy, now)
 		return result, err
 	}
-	result.After = member
+	result.Readback = member
 	return result, nil
 }
 
@@ -133,12 +134,13 @@ func (r *tenantMemberRepository) ReactivateSuspendedWithResult(
 		return types.MembershipWriteResult{}, nil
 	}
 	result := types.MembershipWriteResult{Changed: true}
+	written := intendedActiveMembership(memberID, userID, tenantID, role, invitedBy, now)
+	result.After = written
 	member, err := r.readMembershipAfterWrite(ctx, userID, tenantID)
 	if err != nil {
-		result.After = intendedActiveMembership(memberID, userID, tenantID, role, invitedBy, now)
 		return result, err
 	}
-	result.After = member
+	result.Readback = member
 	return result, nil
 }
 
@@ -170,13 +172,14 @@ func (r *tenantMemberRepository) ReviveInvitationMembershipWithResult(
 		return result, nil
 	}
 	result.Changed = true
+	written := intendedActiveMembership(
+		previous.ID, previous.UserID, previous.TenantID, role, invitedBy, now)
+	result.After = written
 	member, err := r.readMembershipAfterWrite(ctx, previous.UserID, previous.TenantID)
 	if err != nil {
-		result.After = intendedActiveMembership(
-			previous.ID, previous.UserID, previous.TenantID, role, invitedBy, now)
 		return result, err
 	}
-	result.After = member
+	result.Readback = member
 	return result, nil
 }
 

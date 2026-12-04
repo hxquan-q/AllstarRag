@@ -148,5 +148,5 @@ func (r *tenantMemberRepository) ReviveInvitationMembership(
 	if !result.Changed {
 		return nil, gorm.ErrRecordNotFound
 	}
-	return result.After, nil
+	return result.Readback, nil
 }

@@ -231,40 +231,38 @@ func (s *tenantInvitationService) membershipSnapshotIncludingDeleted(
 // 新建（SQLite 普通唯一索引不接受软删行占键，且用户已裁决保留旧行 ID）。
 // 返回 (成员, 本请求确认写入的状态, 错误)：written 为 nil 表示没有本请求的
 // 写入（含并发复活/激活），失败时补偿必须 no-op。
+//
+// add 是结果化写入：暂停行恢复/新建都会返回 Changed 与写后镜像，写入成功但
+// 回读失败时仍能把 written 交给补偿（A1-10）。复活必须走结果化能力，不再
+// 保留「替身没有结果能力 → 旧推断」回落（A1-11）。
 func (s *tenantInvitationService) addMembershipFromSnapshot(
 	ctx context.Context,
 	inv *types.TenantInvitation,
 	previous *types.TenantMember,
-	add func() (*types.TenantMember, error),
+	add func() (types.MembershipWriteResult, error),
 ) (*types.TenantMember, *types.TenantMember, error) {
 	if previous != nil && previous.DeletedAt.Valid {
-		if reviver, ok := s.memberSvc.(invitationMembershipReviverWithResult); ok {
-			result, err := reviver.reviveInvitationMembershipWithResult(
-				ctx, previous, inv.Role, inv.InvitedBy)
-			if err != nil {
-				return nil, writtenAfterResult(result), err
-			}
-			if !result.Changed {
-				// 并发已复活：按「已是成员」交给既有幂等分支回读。
-				return nil, nil, ErrMembershipAlreadyExists
-			}
-			return result.After, result.After, nil
+		reviver, ok := s.memberSvc.(invitationMembershipReviverWithResult)
+		if !ok {
+			return nil, nil, errors.New(
+				"membership service cannot revive invitation membership with result")
 		}
-		if reviver, ok := s.memberSvc.(invitationMembershipReviver); ok {
-			member, err := reviver.reviveInvitationMembership(
-				ctx, previous, inv.Role, inv.InvitedBy)
-			if err != nil {
-				// 测试替身没有结果能力：保留旧推断，由条件补偿侧核对当前行。
-				return nil, writtenMembershipState(previous, inv.Role), err
-			}
-			return member, member, nil
+		result, err := reviver.reviveInvitationMembershipWithResult(
+			ctx, previous, inv.Role, inv.InvitedBy)
+		if err != nil {
+			return nil, writtenAfterResult(result), err
 		}
+		if !result.Changed {
+			// 并发已复活：按「已是成员」交给既有幂等分支回读。
+			return nil, nil, ErrMembershipAlreadyExists
+		}
+		return resultMember(result), result.After, nil
 	}
-	member, err := add()
+	result, err := add()
 	if err != nil {
-		return nil, nil, err
+		return nil, writtenAfterResult(result), err
 	}
-	return member, member, nil
+	return resultMember(result), result.After, nil
 }
 
 // writtenAfterResult 把写入结果转换成补偿用的写后镜像：只有确认写入时返回。
@@ -290,5 +288,5 @@ func (s *tenantMemberService) reviveInvitationMembership(
 	if !result.Changed {
 		return nil, gorm.ErrRecordNotFound
 	}
-	return result.After, nil
+	return resultMember(result), nil
 }

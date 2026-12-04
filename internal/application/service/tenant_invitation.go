@@ -335,9 +335,10 @@ func (s *tenantInvitationService) acceptUnderUserLock(
 	if err != nil {
 		return nil, err
 	}
-	member, written, addErr := s.addMembershipFromSnapshot(ctx, inv, previous, func() (*types.TenantMember, error) {
-		return s.addInviteeMembership(ctx, writer, inv, inv.InviteeUserID)
-	})
+	member, written, addErr := s.addMembershipFromSnapshot(
+		ctx, inv, previous, func() (types.MembershipWriteResult, error) {
+			return s.addInviteeMembershipWithResult(ctx, writer, inv, inv.InviteeUserID)
+		})
 	return s.acceptNewInvitationMembership(
 		ctx, inv, inv.InviteeUserID, previous, member, written, addErr)
 }
@@ -368,9 +369,10 @@ func (s *tenantInvitationService) acceptWithoutUserLock(
 	if err != nil {
 		return nil, err
 	}
-	member, written, addErr := s.addMembershipFromSnapshot(ctx, inv, previous, func() (*types.TenantMember, error) {
-		return s.memberSvc.AddMember(ctx, inv.InviteeUserID, inv.TenantID, inv.Role, inv.InvitedBy)
-	})
+	member, written, addErr := s.addMembershipFromSnapshot(
+		ctx, inv, previous, func() (types.MembershipWriteResult, error) {
+			return s.addMemberForInvitation(ctx, inv, inv.InviteeUserID)
+		})
 	return s.acceptNewInvitationMembership(
 		ctx, inv, inv.InviteeUserID, previous, member, written, addErr)
 }

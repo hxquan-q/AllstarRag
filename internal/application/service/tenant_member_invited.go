@@ -71,5 +71,5 @@ func (s *tenantMemberService) activateInvited(
 	if err != nil {
 		return nil, err
 	}
-	return result.After, nil
+	return resultMember(result), nil
 }

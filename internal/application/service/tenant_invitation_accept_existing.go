@@ -132,7 +132,7 @@ func (s *tenantInvitationService) activateInvitedForInvitation(
 		if !result.Changed {
 			return nil, ErrMembershipAlreadyExists
 		}
-		return result.After, nil
+		return resultMember(result), nil
 	}
 	if err := s.activateInvitedMembership(ctx, inv, userID); err != nil {
 		if errors.Is(err, ErrMembershipAlreadyExists) {

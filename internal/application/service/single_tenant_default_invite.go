@@ -95,3 +95,46 @@ func (s *tenantInvitationService) addInviteeMembership(
 	}
 	return writer.addMemberLocked(ctx, userID, inv.TenantID, inv.Role, inv.InvitedBy)
 }
+
+// addInviteeMembershipWithResult 是 addInviteeMembership 的结果化版本：优先
+// 走会员服务的结果化写入（含默认空间例外），让暂停解挂/新建的写入结果传到
+// 邀请接受补偿（A1-10）；不支持结果化能力的替身回落旧写入。
+func (s *tenantInvitationService) addInviteeMembershipWithResult(
+	ctx context.Context,
+	writer singleSpaceMemberWriter,
+	inv *types.TenantInvitation,
+	userID string,
+) (types.MembershipWriteResult, error) {
+	if s.acceptingDefaultSpaceInvite(inv) {
+		if joiner, ok := writer.(defaultSpaceInviteMemberWriterWithResult); ok {
+			return joiner.addMemberToDefaultSpaceLockedWithWriteResult(
+				ctx, userID, inv.TenantID, inv.Role, inv.InvitedBy)
+		}
+	}
+	if addable, ok := writer.(lockedMemberWriterWithResult); ok {
+		return addable.addMemberLockedWithWriteResult(
+			ctx, userID, inv.TenantID, inv.Role, inv.InvitedBy)
+	}
+	member, err := s.addInviteeMembership(ctx, writer, inv, userID)
+	if err != nil {
+		return types.MembershipWriteResult{}, err
+	}
+	return types.MembershipWriteResult{Changed: true, After: member}, nil
+}
+
+// addMemberForInvitation 用于没有任何锁内写能力的路径：会员服务支持结果化
+// AddMember 时使用它，否则回落公开 AddMember（仅测试替身路径）。
+func (s *tenantInvitationService) addMemberForInvitation(
+	ctx context.Context,
+	inv *types.TenantInvitation,
+	userID string,
+) (types.MembershipWriteResult, error) {
+	if adder, ok := s.memberSvc.(membershipWriteResultAdder); ok {
+		return adder.addMemberWithWriteResult(ctx, userID, inv.TenantID, inv.Role, inv.InvitedBy)
+	}
+	member, err := s.memberSvc.AddMember(ctx, userID, inv.TenantID, inv.Role, inv.InvitedBy)
+	if err != nil {
+		return types.MembershipWriteResult{}, err
+	}
+	return types.MembershipWriteResult{Changed: true, After: member}, nil
+}

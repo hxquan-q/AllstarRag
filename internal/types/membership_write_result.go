@@ -8,9 +8,15 @@ package types
 // 避免回退并发管理员写入的角色或复活已移除的行。
 //
 // Before / After 是写前/写后的行镜像：After 只在 Changed=true 时给出，用于补偿
-// 时的条件更新（行 ID + 角色 + 状态 + deleted_at 是否有效）。
+// 时的条件更新（行 ID + 角色 + 状态 + deleted_at 是否有效）。After 必须表示
+// 本次 UPDATE 写出的状态，不能用写入后单独回读的结果填充——并发管理员可能
+// 在 UPDATE 与回读之间改行，回读结果不是本请求的写入指纹。
+//
+// Readback 是写入后回读到的成员行，只用于向调用方返回成员对象（展示）；补偿
+// 不得使用它。
 type MembershipWriteResult struct {
-	Changed bool
-	Before  *TenantMember
-	After   *TenantMember
+	Changed  bool
+	Before   *TenantMember
+	After    *TenantMember
+	Readback *TenantMember
 }
