@@ -33,12 +33,19 @@ export function persistLoginResponseToStore(authStore: AuthStore, response: Logi
   } else {
     authStore.setTenant(null)
   }
-  // 单租户能力必须先写入 store：下面的成员关系归一要据此判断是否收敛到
-  // 默认空间，不能等归一之后才补能力（/auth/me 失败时修复不了）。
+  // 单租户外壳必须先写入 store：下面的成员关系归一与 active/home 对账都要
+  // 据此判断。真实登录响应当前不投影单租户（LoginCapabilities 无该字段），
+  // 因此先读登录响应的兼容字段，再让顶层 single_tenant（与 /auth/me 同源）
+  // 覆盖；两者都缺失时沿用 store 现有权威投影（App.vue 从 /auth/capabilities
+  // 镜像），不清空、不造默认。
   const capabilities = response.capabilities
   if (typeof capabilities?.single_tenant === 'boolean') {
     authStore.markSingleTenantProjected()
     authStore.setSingleTenant(capabilities.single_tenant)
+  }
+  if (typeof response.single_tenant === 'boolean') {
+    authStore.markSingleTenantProjected()
+    authStore.setSingleTenant(response.single_tenant)
   }
   if (Array.isArray(response.memberships)) {
     // E4：active_tenant 是本次登录服务端确认的默认空间，归一优先选它。

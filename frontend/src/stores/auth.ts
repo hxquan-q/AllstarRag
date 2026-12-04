@@ -503,9 +503,9 @@ export const useAuthStore = defineStore('auth', () => {
     // 该字段，只有顶层）。缺失时保持 store 原值，不读不存在的回落。
     const projectedSingleTenant = response.data?.single_tenant
     if (typeof projectedSingleTenant === 'boolean') {
+      setSingleTenant(projectedSingleTenant)
       // F-M7：本次响应是显式投影，留下标记供能力镜像判断先后。
       singleTenantProjected.value = true
-      setSingleTenant(projectedSingleTenant)
     }
     // A12 双保险：单租户受限会话（memberships 为空）即使 /auth/me 带回了
     // home tenant，也不能当作有效空间；否则 onboarding 会立即跳平台页，

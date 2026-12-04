@@ -52,6 +52,9 @@ export interface LoginResponse {
   memberships?: MembershipInfo[]
   token?: string
   refresh_token?: string
+  // 单租户外壳投影：与 /auth/me 顶层 single_tenant 同源（后端登录响应若投影
+  // 则优先读取；当前登录响应由 /auth/capabilities 镜像兜底）。
+  single_tenant?: boolean
   // 登录成功时一并返回的能力投影,让引导页在首次 /auth/me 之前
   // 就能决定是否展示创建/邀请入口。
   capabilities?: AuthCapabilities
