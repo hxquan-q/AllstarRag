@@ -63,12 +63,13 @@ export function isAssistantPageLink(value: unknown): value is AssistantPageLink 
 /** Where the link goes, using the deep links the pages already read. */
 export function pageLinkLocation(
   link: AssistantPageLink,
-  options: PageLinkLocationOptions = {},
+  options?: PageLinkLocationOptions,
 ): PageLinkLocation | null {
-  const location = resolvePageLinkLocation(link, options)
+  const opts = options ?? {}
+  const location = resolvePageLinkLocation(link, opts)
   if (!location) return null
   // F-M4：与单租户路由守卫共用同一隐藏判定，隐藏分区不产出会被重定向的死链。
-  if (options.singleTenant === true
+  if (opts.singleTenant === true
     && isHiddenSingleTenantPath(location.path, location.query.section)) {
     return null
   }
