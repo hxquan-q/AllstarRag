@@ -9,8 +9,10 @@ package service
 
 import (
 	"context"
+	"errors"
 
 	"github.com/Tencent/WeKnora/internal/types"
+	"gorm.io/gorm"
 )
 
 // defaultSpaceInviteMemberWriter 是会员服务「默认空间邀请接受」的可选窄
@@ -110,15 +112,31 @@ func (s *tenantInvitationService) addInviteeMembershipWithResult(
 		if !ok {
 			return types.MembershipWriteResult{}, errMembershipWriteResultUnsupported
 		}
-		return joiner.addMemberToDefaultSpaceLockedWithWriteResult(
+		result, err := joiner.addMemberToDefaultSpaceLockedWithWriteResult(
 			ctx, userID, inv.TenantID, inv.Role, inv.InvitedBy)
+		return mapInvitationReadbackNotFound(result, err)
 	}
 	addable, ok := writer.(lockedMemberWriterWithResult)
 	if !ok {
 		return types.MembershipWriteResult{}, errMembershipWriteResultUnsupported
 	}
-	return addable.addMemberLockedWithWriteResult(
+	result, err := addable.addMemberLockedWithWriteResult(
 		ctx, userID, inv.TenantID, inv.Role, inv.InvitedBy, true)
+	return mapInvitationReadbackNotFound(result, err)
+}
+
+// mapInvitationReadbackNotFound 保留锁内/默认空间写入路径的 409 语义（R5）：
+// 解挂写入已提交、随后回读 ErrRecordNotFound 时映射为
+// ErrMembershipAlreadyExists，不把裸 gorm 错误漏成 500；同时保留写入结果，
+// 让邀请接受流程仍能决定是否补偿。其它错误原样返回。
+func mapInvitationReadbackNotFound(
+	result types.MembershipWriteResult,
+	err error,
+) (types.MembershipWriteResult, error) {
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return result, ErrMembershipAlreadyExists
+	}
+	return result, err
 }
 
 // addMemberForInvitation 用于没有任何锁内写能力的路径：结果化 AddMember 是

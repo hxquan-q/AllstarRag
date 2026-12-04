@@ -24,6 +24,7 @@ import (
 
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
+	"github.com/Tencent/WeKnora/internal/types/interfaces"
 	"gorm.io/gorm"
 )
 
@@ -70,6 +71,68 @@ type invitationMembershipConditionalPurger interface {
 		tenantID uint64,
 		written *types.TenantMember,
 	) error
+}
+
+// invitationWriteCompensationPreflighter 是邀请接受路径的「写前补偿能力预检」
+// 契约：按本次写入将使用的写前镜像判断补偿能力是否齐备，缺失时在写库前
+// 返回 errMembershipWriteResultUnsupported。
+type invitationWriteCompensationPreflighter interface {
+	ensureInvitationWriteCompensation(previous *types.TenantMember) error
+}
+
+// ensureInvitationWriteCompensation 是邀请服务侧的预检入口。会员服务未参与
+// 结果化写入 / 条件补偿协议时保持既有行为（旧装配/局部替身）；参与协议但
+// 缺少本次操作所需能力时必须在写前报错。
+func (s *tenantInvitationService) ensureInvitationWriteCompensation(
+	previous *types.TenantMember,
+) error {
+	preflighter, ok := s.memberSvc.(invitationWriteCompensationPreflighter)
+	if !ok {
+		return nil
+	}
+	return preflighter.ensureInvitationWriteCompensation(previous)
+}
+
+// ensureInvitationWriteCompensation 校验本次邀请写入所需的补偿能力：
+//   - 新建成员（previous=nil）补偿会物理清理新行，需要条件清理能力；
+//   - 既有行升级/激活/解挂/复活补偿会恢复快照，需要条件恢复能力。
+//
+// 生产仓储实现全部能力；只对「已参与结果化协议」的仓储强制校验，未实现任何
+// 结果化/条件补偿能力的旧仓储（历史装配）保持既有尽力而为的补偿日志，避免
+// 把兼容替身误判为生产缺陷。
+func (s *tenantMemberService) ensureInvitationWriteCompensation(
+	previous *types.TenantMember,
+) error {
+	if !participatesInMembershipWriteResultProtocol(s.repo) {
+		return nil
+	}
+	if previous == nil {
+		if _, ok := s.repo.(invitationMembershipConditionalPurger); !ok {
+			return errMembershipWriteResultUnsupported
+		}
+		return nil
+	}
+	if _, ok := s.repo.(invitationMembershipConditionalRestorer); !ok {
+		return errMembershipWriteResultUnsupported
+	}
+	return nil
+}
+
+// participatesInMembershipWriteResultProtocol 判断仓储是否参与 P2 fix_round 11
+// 的结果化写入 / 条件补偿协议。参与方必须为每条路径提供完整补偿能力。
+func participatesInMembershipWriteResultProtocol(
+	repo interfaces.TenantMemberRepository,
+) bool {
+	switch repo.(type) {
+	case invitationMembershipConditionalPurger,
+		invitationMembershipConditionalRestorer,
+		membershipRoleConditionalUpdater,
+		invitedMemberActivatorWithResultRepo,
+		suspendedMemberReactivatorWithResult,
+		invitationMembershipReviverWithResultRepo:
+		return true
+	}
+	return false
 }
 
 // archivedMembershipServiceReader 是会员服务「含软删行读取」的可选窄接口。
@@ -236,6 +299,11 @@ func (s *tenantInvitationService) addMembershipFromSnapshot(
 	previous *types.TenantMember,
 	add func() (types.MembershipWriteResult, error),
 ) (*types.TenantMember, *types.TenantMember, *types.TenantMember, error) {
+	// Cap：写库前确认本次写入可补偿。新建（previous=nil）需要条件清理，
+	// 软删复活需要条件恢复；缺失时不得先写入再发现无法回滚。
+	if err := s.ensureInvitationWriteCompensation(previous); err != nil {
+		return nil, nil, previous, err
+	}
 	if previous != nil && previous.DeletedAt.Valid {
 		reviver, ok := s.memberSvc.(invitationMembershipReviverWithResult)
 		if !ok {

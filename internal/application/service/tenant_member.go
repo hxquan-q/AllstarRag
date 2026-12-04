@@ -221,6 +221,12 @@ func (s *tenantMemberService) addMemberLockedWithGuard(
 ) (*types.TenantMember, error) {
 	result, err := s.addMemberLockedWithWriteResult(
 		ctx, userID, tenantID, role, invitedBy, enforceSingleSpace)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		// R5：解挂写入已提交、随后回读 ErrRecordNotFound 时，锁内包装/默认
+		// 空间路径保留旧的 409 语义，不把裸 gorm 错误漏成 500。结果化调用
+		// （addMemberLockedWithWriteResult）仍原样返回 Changed/After。
+		return nil, ErrMembershipAlreadyExists
+	}
 	if err != nil {
 		return nil, err
 	}

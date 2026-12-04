@@ -91,8 +91,10 @@ func (r *tenantMemberRepository) UpdateRoleByExpectedRole(
 }
 
 // ActivateInvitedWithResult 把 invited 行激活为 active；0 行表示已被并发激活/
-// 移除，Changed=false。回读失败时仍返回 Changed=true 与本请求写入的终态，
-// 让调用方按写后镜像补偿。
+// 移除，Changed=false。Before 是写入时刻被替换的原行（H4）：补偿必须用它，
+// 不能用接受流程更早读取的快照，否则会冲掉激活前管理员的独立角色编辑。
+// 回读失败时仍返回 Changed=true、Before 与本请求写入的终态，让调用方按写后
+// 镜像补偿。
 func (r *tenantMemberRepository) ActivateInvitedWithResult(
 	ctx context.Context,
 	memberID uint64,
@@ -101,9 +103,7 @@ func (r *tenantMemberRepository) ActivateInvitedWithResult(
 	role types.TenantRole,
 	invitedBy *string,
 ) (types.MembershipWriteResult, error) {
-	now := time.Now()
 	query := r.db.WithContext(ctx).
-		Model(&types.TenantMember{}).
 		Where(
 			"user_id = ? AND tenant_id = ? AND status = ? AND deleted_at IS NULL",
 			userID, tenantID, types.TenantMemberStatusInvited,
@@ -111,22 +111,42 @@ func (r *tenantMemberRepository) ActivateInvitedWithResult(
 	if memberID != 0 {
 		query = query.Where("id = ?", memberID)
 	}
-	res := query.Updates(map[string]any{
-		"status":     types.TenantMemberStatusActive,
-		"role":       role,
-		"joined_at":  now,
-		"invited_by": invitedBy,
-		"updated_at": now,
-	})
+	var before types.TenantMember
+	if err := query.First(&before).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return types.MembershipWriteResult{}, nil
+		}
+		return types.MembershipWriteResult{}, err
+	}
+	now := time.Now()
+	// 写入条件再带上写前角色：SELECT 与 UPDATE 之间角色被并发改动的行不再
+	// 匹配，Changed=false 交给调用方按并发已达成处理；Before 因此始终表示
+	// 本次 UPDATE 真正替换掉的那一行。
+	res := r.db.WithContext(ctx).
+		Model(&types.TenantMember{}).
+		Where(
+			"id = ? AND status = ? AND role = ? AND deleted_at IS NULL",
+			before.ID, types.TenantMemberStatusInvited, before.Role,
+		).
+		Updates(map[string]any{
+			"status":     types.TenantMemberStatusActive,
+			"role":       role,
+			"joined_at":  now,
+			"invited_by": invitedBy,
+			"updated_at": now,
+		})
 	if res.Error != nil {
 		return types.MembershipWriteResult{}, res.Error
 	}
 	if res.RowsAffected == 0 {
 		return types.MembershipWriteResult{}, nil
 	}
-	result := types.MembershipWriteResult{Changed: true}
-	written := intendedActiveMembership(memberID, userID, tenantID, role, invitedBy, now)
-	result.After = written
+	beforeCopy := before
+	result := types.MembershipWriteResult{
+		Changed: true,
+		Before:  &beforeCopy,
+		After:   intendedActiveMembership(memberID, userID, tenantID, role, invitedBy, now),
+	}
 	member, err := r.readMembershipAfterWrite(ctx, userID, tenantID)
 	if err != nil {
 		return result, err

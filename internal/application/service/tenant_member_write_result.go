@@ -80,6 +80,11 @@ type membershipRoleExpectedUpdater interface {
 var errMembershipWriteResultUnsupported = errors.New(
 	"membership write result capability is required")
 
+// errSuspendedReactivationIncomplete 表示解挂写入自称 Changed=true，但写后镜像
+// 仍是 suspended：仓储返回值自相矛盾，调用方不得当作加入成功（medium）。
+var errSuspendedReactivationIncomplete = errors.New(
+	"suspended membership was not reactivated")
+
 type invitedMemberActivatorWithResultRepo interface {
 	ActivateInvitedWithResult(
 		ctx context.Context,
@@ -300,11 +305,38 @@ func (s *tenantMemberService) UpdateRoleWithResult(
 		return result, err
 	}
 	if !changed {
-		return result, nil
+		// H3 / medium：CAS 影响 0 行不等于「角色已满足」。必须重读确认并发
+		// 写入确实让行处于 active 且达到邀请级别；否则按冲突报错，避免接受
+		// 流程静默消费邀请。
+		return s.confirmRoleUpgradeApplied(ctx, userID, tenantID, newRole, result)
 	}
 	result.Changed = true
 	result.After = membershipAfterWrite(current, newRole)
 	s.emitRoleChangeAudit(ctx, tenantID, userID, oldRole, newRole)
+	return result, nil
+}
+
+// confirmRoleUpgradeApplied 在条件改角色影响 0 行时重读确认：只有当前行仍是
+// active 且角色不低于目标，才视为并发写入已达成；其它情况返回
+// ErrMembershipChanged，由调用方保持邀请 pending（H3 / medium）。
+func (s *tenantMemberService) confirmRoleUpgradeApplied(
+	ctx context.Context,
+	userID string,
+	tenantID uint64,
+	newRole types.TenantRole,
+	result types.MembershipWriteResult,
+) (types.MembershipWriteResult, error) {
+	current, err := s.repo.Get(ctx, userID, tenantID)
+	if err != nil {
+		return result, err
+	}
+	if current == nil {
+		return result, ErrMembershipNotFound
+	}
+	if current.Status != types.TenantMemberStatusActive ||
+		current.Role.Level() < newRole.Level() {
+		return result, ErrMembershipChanged
+	}
 	return result, nil
 }
 
@@ -370,22 +402,14 @@ func (s *tenantMemberService) activateInvitedRawWithResult(
 	role types.TenantRole,
 	invitedBy *string,
 ) (types.MembershipWriteResult, error) {
-	if activator, ok := s.repo.(invitedMemberActivatorWithResultRepo); ok {
-		return activator.ActivateInvitedWithResult(
-			ctx, memberID, userID, tenantID, role, invitedBy)
-	}
-	activator, ok := s.repo.(invitedMemberActivatorRepo)
+	// 结果化能力是必需契约：缺失即报错，不再回落旧 ActivateInvited 并伪造
+	// Changed=true（R2 / H2 / Cap-1 / PITFALLS D-7）。
+	activator, ok := s.repo.(invitedMemberActivatorWithResultRepo)
 	if !ok {
-		return types.MembershipWriteResult{}, ErrMembershipAlreadyExists
+		return types.MembershipWriteResult{}, errMembershipWriteResultUnsupported
 	}
-	member, err := activator.ActivateInvited(ctx, userID, tenantID, role, invitedBy)
-	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return types.MembershipWriteResult{}, ErrMembershipAlreadyExists
-		}
-		return types.MembershipWriteResult{}, err
-	}
-	return types.MembershipWriteResult{Changed: true, After: member}, nil
+	return activator.ActivateInvitedWithResult(
+		ctx, memberID, userID, tenantID, role, invitedBy)
 }
 
 // reactivateSuspendedWithResult 恢复 suspended 行；0 行按并发已恢复处理。
@@ -404,6 +428,11 @@ func (s *tenantMemberService) reactivateSuspendedWithResult(
 	if !result.Changed {
 		return result, ErrMembershipAlreadyExists
 	}
+	// medium：仓储自称写入成功却仍返回 suspended 写后镜像时，不得当作加入
+	// 成功——接受流程会据此把权限当成已生效。
+	if result.After == nil || result.After.Status != types.TenantMemberStatusActive {
+		return result, errSuspendedReactivationIncomplete
+	}
 	s.emitMemberAddedAudit(ctx, tenantID, userID)
 	s.adoptHomeTenantIfEmpty(ctx, userID, tenantID)
 	return result, nil
@@ -417,22 +446,14 @@ func (s *tenantMemberService) reactivateSuspendedRawWithResult(
 	role types.TenantRole,
 	invitedBy *string,
 ) (types.MembershipWriteResult, error) {
-	if reactivator, ok := s.repo.(suspendedMemberReactivatorWithResult); ok {
-		return reactivator.ReactivateSuspendedWithResult(
-			ctx, memberID, userID, tenantID, role, invitedBy)
-	}
-	reactivator, ok := s.repo.(suspendedMemberReactivator)
+	// 结果化能力是必需契约：缺失即报错，不再回落旧 ReactivateSuspended 并
+	// 伪造 Changed=true / Before=nil（H1 / Cap-1 / PITFALLS D-7）。
+	reactivator, ok := s.repo.(suspendedMemberReactivatorWithResult)
 	if !ok {
-		return types.MembershipWriteResult{}, ErrMembershipAlreadyExists
+		return types.MembershipWriteResult{}, errMembershipWriteResultUnsupported
 	}
-	member, err := reactivator.ReactivateSuspended(ctx, userID, tenantID, role, invitedBy)
-	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return types.MembershipWriteResult{}, ErrMembershipAlreadyExists
-		}
-		return types.MembershipWriteResult{}, err
-	}
-	return types.MembershipWriteResult{Changed: true, After: member}, nil
+	return reactivator.ReactivateSuspendedWithResult(
+		ctx, memberID, userID, tenantID, role, invitedBy)
 }
 
 // reviveInvitationMembershipWithResult 复活接受前的软删行。Changed=false 表示
