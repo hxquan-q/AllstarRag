@@ -59,6 +59,7 @@ func TestP2R11R7AcceptMembershipChangedKeepsInvitationPending(t *testing.T) {
 	invRepo.rows = append(invRepo.rows, &types.TenantInvitation{
 		ID: 1, TenantID: r8DefaultTenant, InviteeUserID: userID,
 		Role: types.TenantRoleAdmin, Status: types.TenantInvitationStatusPending,
+		ExpiresAt: time.Now().Add(time.Hour),
 	})
 
 	members := NewTenantMemberService(repo, nil, nil, nil)
