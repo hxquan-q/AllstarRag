@@ -9,8 +9,9 @@
  *
  * 本文件断言修复后的行为：
  *   1. singleTenant + 无有效租户的引导页渲染「查看邀请」入口并挂载收件箱；
- *   2. 收件箱在 effectiveTenantId 为空时仍展示后端返回的默认空间（10024）
- *      邀请；后端已按默认空间收窄，跨空间不出现由后端 handler 用例
+ *   2. 收件箱在 effectiveTenantId 为空时仍保留后端返回的默认空间（10024）
+ *      邀请；单租户下按 L-R10-5 显示本地化系统标签、不显示后端存储空间名。
+ *      后端已按默认空间收窄，跨空间不出现由后端 handler 用例
  *      TestP2R2A11InvitationScopeOnlyDefaultSpace 覆盖。
  *
  * 当前实现两项都失败（入口隐藏 / 列表被滤空）→ 红。
@@ -120,7 +121,7 @@ test('A11 单租户受限会话：引导页渲染邀请入口并挂载收件箱'
   assert.equal(dialog.props!.visible, true)
 })
 
-test('A11 受限会话收件箱：effectiveTenantId 为空时仍展示默认空间邀请', async t => {
+test('A11 受限会话收件箱：effectiveTenantId 为空时仍保留默认空间邀请', async t => {
   const f = fixture(t)
   const DIALOG_SOURCE = readFileSync(DIALOG, 'utf8')
   const renderDialog = compileTemplate(DIALOG, DIALOG_SOURCE)
@@ -155,6 +156,15 @@ test('A11 受限会话收件箱：effectiveTenantId 为空时仍展示默认空�
   await flush()
 
   const rendered = texts(renderWith(vm, renderDialog))
-  assert.equal(rendered.includes('默认空间'), true,
-    '受限会话（effectiveTenantId=null）仍必须显示后端返回的 10024 邀请（当前被过滤为空）')
+  // L-R10-5：单租户收件箱不显示后端存储的空间名；用本地化系统标签 +
+  // 可接受按钮证明 10024 邀请仍在（未被本地过滤清空）。
+  assert.equal(vm.invitations.length, 1,
+    '受限会话（effectiveTenantId=null）仍必须保留后端返回的 10024 邀请（不得被过滤为空）')
+  assert.equal(vm.invitations[0].tenant_id, 10024, '默认空间 10024 邀请必须保留')
+  assert.equal(rendered.includes('singleTenant.invitationInbox.tenantLabel'), true,
+    '10024 邀请必须以本地化系统标签可见')
+  assert.equal(rendered.includes('tenantInvitation.myInbox.acceptButton'), true,
+    '10024 邀请必须可接受')
+  assert.equal(rendered.includes('默认空间'), false,
+    '单租户收件箱不得显示后端存储的空间名「默认空间」')
 })

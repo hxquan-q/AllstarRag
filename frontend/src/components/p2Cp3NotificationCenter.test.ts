@@ -62,9 +62,18 @@ test('A5 邀请收件箱：单租户直用后端收窄结果，保留 10024', as
   // 后端在单租户下已按默认空间收窄，前端直用 API 行。mock 只回默认空间行，
   // 模拟「后端已收窄」；不再断言前端本地过滤跨空间行——该责任已由后端
   // handler 用例 TestP2R2A11InvitationScopeOnlyDefaultSpace 覆盖。
+  // L-R10-5：单租户收件箱不显示后端存储的空间名（「默认空间」），
+  // 统一用本地化系统标签；「10024 邀请可见可接受」的意图保持不变。
   const vm = await mountDialog(fixture(t), true, 10024, [invitation(1, 10024, '默认空间')])
   const rendered = texts(renderWith(vm, renderDialog))
-  assert.equal(rendered.includes('默认空间'), true, '10024 邀请必须可见可接受')
+  assert.equal(rendered.includes('默认空间'), false,
+    '单租户收件箱不得显示后端存储的空间名「默认空间」')
+  assert.equal(rendered.includes('singleTenant.invitationInbox.tenantLabel'), true,
+    '10024 邀请必须以本地化系统标签可见')
+  assert.equal(rendered.includes('tenantInvitation.myInbox.acceptButton'), true,
+    '10024 邀请必须可接受')
+  assert.equal(vm.invitations.length, 1, '后端收窄结果必须直用（不得前端再滤）')
+  assert.equal(vm.invitations[0].tenant_id, 10024, '默认空间 10024 邀请必须保留')
 })
 
 test('A5 邀请收件箱：关闭外壳时两个空间的邀请都显示（守卫）', async t => {

@@ -7,7 +7,8 @@
  *   拉取失败保留旧值）；
  * - auth store 有 singleTenant 状态与 setSingleTenant，登出归零、/auth/me
  *   若带字段则同步；
- * - App.vue 有 watch 镜像（行为接线），authPersistence 登录响应同步；
+ * - App.vue 有 watch 镜像（行为接线），authPersistence 登录响应不投影单租户、
+ *   覆盖判定以已确认投影为前提；
  * - 前端只有 capabilities store 直接请求 /auth/capabilities，组件不得自行请求。
  */
 import assert from 'node:assert/strict'
@@ -137,11 +138,15 @@ test('App.vue 把 capabilities.singleTenant 镜像到 auth store（A6）', () =>
   )
 })
 
-test('登录响应若带 single_tenant 同步到 auth store', () => {
-  assert.match(
-    PERSISTENCE_SOURCE,
-    /typeof capabilities\?\.single_tenant === 'boolean'[\s\S]{0,80}?authStore\.setSingleTenant\(capabilities\.single_tenant\)/,
-  )
+test('登录响应不投影 single_tenant，覆盖判定以已确认投影为前提', () => {
+  // 监管者/Codex FOLLOW-4F80：后端 LoginCapabilities 实际没有 single_tenant，
+  // 登录响应不投影单租户；覆盖头只有在前端权威投影已确认后才判定。
+  assert.ok(!/capabilities\?\.\s*single_tenant/.test(PERSISTENCE_SOURCE),
+    '登录响应 LoginCapabilities 无 single_tenant，persistLoginResponseToStore 不得读取')
+  assert.match(PERSISTENCE_SOURCE, /authStore\.singleTenantProjected/,
+    'selected 覆盖判定必须以已确认的投影标记为前提')
+  assert.match(PERSISTENCE_SOURCE, /authStore\.setSelectedTenant\(null, null\)/,
+    '未确认投影/单租户下必须清掉覆盖，不写冗余 X-Tenant-ID')
 })
 
 test('只有 capabilities store 直接请求 /auth/capabilities（A6，组件不得自行请求）', () => {

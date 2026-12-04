@@ -236,9 +236,13 @@ test('E4-2 /auth/me：保持服务端确认的默认空间', async t => {
 // 预置的旧 selectedTenantId 会残留；紧随的 /auth/me 一旦失败就无法纠正。
 // 期望 setSingleTenant 提前到 setMemberships 之前，登录响应自带
 // capabilities.single_tenant 即可完成归一。下列用例不调用 /auth/me。
+//
+// CP3-FIX-P2-R10-TESTFIX1：后端 LoginCapabilities 实际没有 single_tenant，
+// 单租户改由前端权威投影确认（markSingleTenantProjected）；下列用例改为
+// 先显式确认投影再断言，归一/落空间的行为意图不变。
 // ---------------------------------------------------------------------------
 
-function red4LoginResponse(singleTenant: boolean) {
+function red4LoginResponse() {
   return {
     success: true,
     token: 'red4-login-token',
@@ -255,7 +259,8 @@ function red4LoginResponse(singleTenant: boolean) {
     memberships: [
       { tenant_id: 10024, tenant_name: '主系统', role: 'viewer', status: 'active' },
     ],
-    capabilities: { single_tenant: singleTenant },
+    // CP3-FIX-P2-R10-TESTFIX1：后端 LoginCapabilities 没有 single_tenant，
+    // 单租户由前端权威投影（/auth/me 或 capabilities）确认，这里不再伪造。
   }
 }
 
@@ -268,14 +273,15 @@ function loadPersistLogin(t: TestContext) {
   return { store, persistLoginResponseToStore }
 }
 
-// RED4-1（派单场景实测守卫）：登录响应带 active_tenant=10024 时，即使
-// setMemberships 在 setSingleTenant 之前，末尾的 active/home 比较也会把
-// selectedTenantId 设为 10024，所以本场景当前已通过。保留为回归守卫。
-test('RED4-1 登录响应 single_tenant=true 且带 active_tenant：落默认空间', t => {
+// RED4-1（回归守卫）：单租户已由前端权威投影确认，登录响应带 active_tenant=10024
+// 时落默认空间；本场景不依赖登录响应的不存在的 single_tenant 字段。
+test('RED4-1 已确认单租户且带 active_tenant：落默认空间', t => {
   const { store, persistLoginResponseToStore } = loadPersistLogin(t)
+  store.setSingleTenant(true)
+  store.markSingleTenantProjected()
   store.setSelectedTenant(20000, '旧空间')
 
-  persistLoginResponseToStore(store, red4LoginResponse(true))
+  persistLoginResponseToStore(store, red4LoginResponse())
 
   assert.equal(store.effectiveTenantId, 10024,
     '登录后必须落到本次响应确认的默认空间')
@@ -285,33 +291,36 @@ test('RED4-1 登录响应 single_tenant=true 且带 active_tenant：落默认空
     'tenant 必须是本次登录确认的默认空间')
 })
 
-// RED4-1b（预期红）：真正的顺序敏感场景——登录响应没有 active_tenant，
-// 但 memberships 已给出默认空间 active 成员。归一必须在 setMemberships 时
-// 用本次 capabilities.single_tenant 完成；现状先 setMemberships（此时
-// singleTenant=false，跳过归一）再 setSingleTenant，/auth/me 一旦失败就
-// 没有任何归一，登录被清空空间/送去 onboarding。
+// RED4-1b（回归守卫）：登录响应没有 active_tenant，但成员投影已给出默认空间
+// active 成员。单租户由前端权威投影确认（markSingleTenantProjected）后，
+// setMemberships 必须完成归一选 10024；不依赖登录响应里的 capabilities。
 test('RED4-1b 登录无 active_tenant：memberships 归一默认空间', t => {
   const { store, persistLoginResponseToStore } = loadPersistLogin(t)
+  // 监管者口径：先用 singleTenantProjected 标记确认单租户，再断言归一。
+  store.setSingleTenant(true)
+  store.markSingleTenantProjected()
   store.setSelectedTenant(20000, '旧空间')
 
-  const response = red4LoginResponse(true)
+  const response = red4LoginResponse()
   delete (response as { active_tenant?: unknown }).active_tenant
 
   persistLoginResponseToStore(store, response)
 
   assert.equal(store.effectiveTenantId, 10024,
-    '没有 active_tenant 时也必须用 capabilities.single_tenant + memberships 归一')
+    '没有 active_tenant 时也必须用已确认的单租户投影 + memberships 归一')
   assert.equal(store.hasValidTenant, true,
     'memberships 中的唯一 active 成员必须被视为有效空间')
 })
 
-// RED4-2（守卫）：single_tenant=false 时保持原多空间行为：沿用登录响应的
-// active_tenant（多空间下 active 优先于旧 selected）。
+// RED4-2 守卫：已确认关闭外壳（single_tenant=false）时保持原多空间行为：
+// 沿用登录响应的 active_tenant（多空间下 active 优先于旧 selected）。
 test('RED4-2 守卫：single_tenant=false 保持旧多空间行为', t => {
   const { store, persistLoginResponseToStore } = loadPersistLogin(t)
+  store.setSingleTenant(false)
+  store.markSingleTenantProjected()
   store.setSelectedTenant(20000, '旧空间')
 
-  persistLoginResponseToStore(store, red4LoginResponse(false))
+  persistLoginResponseToStore(store, red4LoginResponse())
 
   assert.equal(store.singleTenant, false, '关闭单租户时能力投影必须为 false')
   assert.equal(store.effectiveTenantId, 10024,
