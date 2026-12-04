@@ -326,8 +326,253 @@ func (r *fakeTenantMemberRepo) TransferOwnershipTx(
 	return nil
 }
 
+// findMembershipRow 返回第一行满足 user/tenant/memberID（非 0 时）与
+// 额外谓词的行；找不到返回 nil。包含软删行，由谓词自行过滤。
+func (r *fakeTenantMemberRepo) findMembershipRow(
+	userID string, tenantID uint64, memberID uint64,
+	match func(*types.TenantMember) bool,
+) *types.TenantMember {
+	for _, e := range r.rows {
+		if e.UserID != userID || e.TenantID != tenantID {
+			continue
+		}
+		if memberID != 0 && e.ID != memberID {
+			continue
+		}
+		if match != nil && !match(e) {
+			continue
+		}
+		return e
+	}
+	return nil
+}
+
+// withReadback 模拟真实仓储写入成功后的回读：回读失败时仍保留
+// Changed/Before/After，只把错误交给调用方（A1-10 的补偿依据）。
+func (r *fakeTenantMemberRepo) withReadback(
+	result types.MembershipWriteResult,
+) (types.MembershipWriteResult, error) {
+	if r.failGet != nil {
+		return result, r.failGet
+	}
+	member, err := r.Get(context.Background(), result.After.UserID, result.After.TenantID)
+	if err != nil {
+		return result, err
+	}
+	if member == nil {
+		return result, gorm.ErrRecordNotFound
+	}
+	result.Readback = member
+	return result, nil
+}
+
+// UpdateRoleWithResult 模拟生产仓储 active-only 的条件改角色（R11 A1）：
+// 只在未软删、status=active、写前角色匹配且目标角色不同时写库；未命中返回
+// Changed=false 且不报错。与真实仓储一致，结果不携带 Before/After。
+func (r *fakeTenantMemberRepo) UpdateRoleWithResult(
+	_ context.Context,
+	memberID uint64,
+	userID string,
+	tenantID uint64,
+	expectedRole, newRole types.TenantRole,
+) (types.MembershipWriteResult, error) {
+	if r.failUpdateRole != nil {
+		return types.MembershipWriteResult{}, r.failUpdateRole
+	}
+	if expectedRole == newRole {
+		return types.MembershipWriteResult{}, nil
+	}
+	target := r.findMembershipRow(userID, tenantID, memberID,
+		func(e *types.TenantMember) bool {
+			return !e.DeletedAt.Valid && e.Status == types.TenantMemberStatusActive &&
+				e.Role == expectedRole
+		})
+	if target == nil {
+		return types.MembershipWriteResult{}, nil
+	}
+	target.Role = newRole
+	target.UpdatedAt = time.Now()
+	return types.MembershipWriteResult{Changed: true}, nil
+}
+
+// ActivateInvitedWithResult 模拟生产仓储激活 invited 行；0 行表示并发已
+// 激活/移除，Changed=false。Before 是写入时刻被替换的原行。
+func (r *fakeTenantMemberRepo) ActivateInvitedWithResult(
+	_ context.Context,
+	memberID uint64,
+	userID string,
+	tenantID uint64,
+	role types.TenantRole,
+	invitedBy *string,
+) (types.MembershipWriteResult, error) {
+	target := r.findMembershipRow(userID, tenantID, memberID,
+		func(e *types.TenantMember) bool {
+			return !e.DeletedAt.Valid && e.Status == types.TenantMemberStatusInvited
+		})
+	if target == nil {
+		return types.MembershipWriteResult{}, nil
+	}
+	before := *target
+	now := time.Now()
+	target.Status = types.TenantMemberStatusActive
+	target.Role = role
+	target.JoinedAt = now
+	target.InvitedBy = invitedBy
+	target.UpdatedAt = now
+	return r.withReadback(types.MembershipWriteResult{
+		Changed: true,
+		Before:  &before,
+		After: &types.TenantMember{
+			ID: memberID, UserID: userID, TenantID: tenantID,
+			Role: role, Status: types.TenantMemberStatusActive,
+			InvitedBy: invitedBy, JoinedAt: now,
+		},
+	})
+}
+
+// ReactivateSuspendedWithResult 模拟生产仓储恢复 suspended 行；0 行表示
+// 并发已恢复/移除，Changed=false。
+func (r *fakeTenantMemberRepo) ReactivateSuspendedWithResult(
+	_ context.Context,
+	memberID uint64,
+	userID string,
+	tenantID uint64,
+	role types.TenantRole,
+	invitedBy *string,
+) (types.MembershipWriteResult, error) {
+	target := r.findMembershipRow(userID, tenantID, memberID,
+		func(e *types.TenantMember) bool {
+			return !e.DeletedAt.Valid && e.Status == types.TenantMemberStatusSuspended
+		})
+	if target == nil {
+		return types.MembershipWriteResult{}, nil
+	}
+	before := *target
+	now := time.Now()
+	target.Status = types.TenantMemberStatusActive
+	target.Role = role
+	target.JoinedAt = now
+	target.InvitedBy = invitedBy
+	target.UpdatedAt = now
+	return r.withReadback(types.MembershipWriteResult{
+		Changed: true,
+		Before:  &before,
+		After: &types.TenantMember{
+			ID: memberID, UserID: userID, TenantID: tenantID,
+			Role: role, Status: types.TenantMemberStatusActive,
+			InvitedBy: invitedBy, JoinedAt: now,
+		},
+	})
+}
+
+// ReviveInvitationMembershipWithResult 模拟生产仓储复活接受前的软删行；
+// 只在行仍软删时命中，0 行表示已被并发复活，Changed=false。
+func (r *fakeTenantMemberRepo) ReviveInvitationMembershipWithResult(
+	_ context.Context,
+	previous *types.TenantMember,
+	role types.TenantRole,
+	invitedBy *string,
+) (types.MembershipWriteResult, error) {
+	result := types.MembershipWriteResult{Before: previous}
+	if previous == nil {
+		return result, nil
+	}
+	target := r.findMembershipRow(previous.UserID, previous.TenantID, previous.ID,
+		func(e *types.TenantMember) bool { return e.DeletedAt.Valid })
+	if target == nil {
+		return result, nil
+	}
+	now := time.Now()
+	target.DeletedAt = gorm.DeletedAt{}
+	target.Status = types.TenantMemberStatusActive
+	target.Role = role
+	target.JoinedAt = now
+	target.InvitedBy = invitedBy
+	target.UpdatedAt = now
+	result.Changed = true
+	result.After = &types.TenantMember{
+		ID: previous.ID, UserID: previous.UserID, TenantID: previous.TenantID,
+		Role: role, Status: types.TenantMemberStatusActive,
+		InvitedBy: invitedBy, JoinedAt: now,
+	}
+	return r.withReadback(result)
+}
+
+// PurgeInvitationMembershipIfUnchanged 模拟生产仓储的条件物理清理：只在
+// 当前行仍是本请求新建的那一行（行 ID/角色/状态一致且未软删）时删除；
+// written 为 nil 或条件不满足时 no-op。
+func (r *fakeTenantMemberRepo) PurgeInvitationMembershipIfUnchanged(
+	_ context.Context, userID string, tenantID uint64, written *types.TenantMember,
+) error {
+	if written == nil {
+		return nil
+	}
+	kept := r.rows[:0]
+	for _, e := range r.rows {
+		matches := e.UserID == userID && e.TenantID == tenantID &&
+			!e.DeletedAt.Valid && e.Role == written.Role && e.Status == written.Status
+		if written.ID != 0 {
+			matches = matches && e.ID == written.ID
+		}
+		if matches {
+			continue
+		}
+		kept = append(kept, e)
+	}
+	r.rows = kept
+	return nil
+}
+
+// RestoreInvitationMembershipIfUnchanged 模拟生产仓储的条件恢复：只在当前
+// 行仍等于写后状态（行 ID/角色/状态/deleted 一致性）时写回快照；未命中
+// no-op，不把并发改角色或软删回退掉。
+func (r *fakeTenantMemberRepo) RestoreInvitationMembershipIfUnchanged(
+	_ context.Context, previous, written *types.TenantMember,
+) error {
+	if written == nil || previous == nil {
+		return nil
+	}
+	for _, e := range r.rows {
+		switch {
+		case written.ID != 0:
+			if e.ID != written.ID || e.Role != written.Role ||
+				e.Status != written.Status ||
+				e.DeletedAt.Valid != written.DeletedAt.Valid {
+				continue
+			}
+		case previous.ID != 0:
+			if e.ID != previous.ID {
+				continue
+			}
+		default:
+			if e.UserID != previous.UserID || e.TenantID != previous.TenantID {
+				continue
+			}
+		}
+		e.Role = previous.Role
+		e.Status = previous.Status
+		e.JoinedAt = previous.JoinedAt
+		e.InvitedBy = previous.InvitedBy
+		e.DeletedAt = previous.DeletedAt
+		e.UpdatedAt = time.Now()
+		return nil
+	}
+	return nil
+}
+
 // Compile-time guard so the test stays in sync with the interface.
 var _ interfaces.TenantMemberRepository = (*fakeTenantMemberRepo)(nil)
+
+// 结果化写入与条件补偿是邀请接受路径的必需契约；测试替身必须与真实仓储
+// 提供同一组能力，避免「替身零能力走旧行为、生产走新行为」的偏差（PITFALLS D-7）。
+var (
+	_ invitationMembershipConditionalPurger     = (*fakeTenantMemberRepo)(nil)
+	_ invitationMembershipConditionalRestorer   = (*fakeTenantMemberRepo)(nil)
+	_ membershipRoleConditionalUpdater          = (*fakeTenantMemberRepo)(nil)
+	_ invitedMemberActivatorWithResultRepo      = (*fakeTenantMemberRepo)(nil)
+	_ suspendedMemberReactivatorWithResult      = (*fakeTenantMemberRepo)(nil)
+	_ invitationMembershipReviverWithResultRepo = (*fakeTenantMemberRepo)(nil)
+)
 
 func newServiceWithRepo() (interfaces.TenantMemberService, *fakeTenantMemberRepo) {
 	r := newFakeRepo()
