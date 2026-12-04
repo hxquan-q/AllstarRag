@@ -33,20 +33,10 @@ export function persistLoginResponseToStore(authStore: AuthStore, response: Logi
   } else {
     authStore.setTenant(null)
   }
-  // 单租户外壳必须先写入 store：下面的成员关系归一与 active/home 对账都要
-  // 据此判断。真实登录响应当前不投影单租户（LoginCapabilities 无该字段），
-  // 因此先读登录响应的兼容字段，再让顶层 single_tenant（与 /auth/me 同源）
-  // 覆盖；两者都缺失时沿用 store 现有权威投影（App.vue 从 /auth/capabilities
-  // 镜像），不清空、不造默认。
+  // 登录响应不投影单租户（LoginCapabilities 无该字段）：这里不猜、不按
+  // 登录响应造默认。store 里的 singleTenant 由 /auth/me 或 /auth/capabilities
+  // 的权威投影写入，`markSingleTenantProjected` 记录「已被确认」。
   const capabilities = response.capabilities
-  if (typeof capabilities?.single_tenant === 'boolean') {
-    authStore.markSingleTenantProjected()
-    authStore.setSingleTenant(capabilities.single_tenant)
-  }
-  if (typeof response.single_tenant === 'boolean') {
-    authStore.markSingleTenantProjected()
-    authStore.setSingleTenant(response.single_tenant)
-  }
   if (Array.isArray(response.memberships)) {
     // E4：active_tenant 是本次登录服务端确认的默认空间，归一优先选它。
     authStore.setMemberships(response.memberships, activeTenant?.id)
@@ -59,12 +49,13 @@ export function persistLoginResponseToStore(authStore: AuthStore, response: Logi
     authStore.setAccessRevoked(capabilities.access_revoked)
   }
   // 后端若按上次活跃空间登录，设置覆盖；否则清掉上一个账号残留。
-  // F-M1-b：单租户下 JWT 已指向确认的默认空间，不再持久化冗余的
-  // X-Tenant-ID 覆盖；否则用户被移出默认空间后请求会先 403，到不了受限会话。
-  // 关闭外壳时保留原多空间对账。
+  // F-M1：只有 singleTenant 已被权威投影确认（markSingleTenantProjected）时
+  // 才判定/写 selected 覆盖。未确认时（真实登录响应不带该字段）不写覆盖：
+  // 单租户下 JWT 已指向默认空间，写冗余 X-Tenant-ID 会在成员被移出后先 403；
+  // 多空间口径等后续 /auth/me 确认后再由对应路径处理。
   const activeIdNum = Number(activeTenant?.id)
   const homeIdNum = Number(homeTenantIdRaw)
-  if (!authStore.singleTenant
+  if (authStore.singleTenantProjected && !authStore.singleTenant
     && Number.isFinite(activeIdNum) && Number.isFinite(homeIdNum) && activeIdNum !== homeIdNum) {
     authStore.setSelectedTenant(activeIdNum, activeTenant?.name || null)
   } else {
