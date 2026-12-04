@@ -93,6 +93,10 @@ export const useAuthStore = defineStore('auth', () => {
   // App.vue 再把 /auth/capabilities 的镜像值写回这里。缺省 false =
   // 旧后端/测试保持多空间现状。
   const singleTenant = ref(false)
+  // F-M7：singleTenant 是否已被「显式投影」（/auth/me 顶层或登录响应能力）确认。
+  // capabilities 镜像只在尚未显式投影时写回，避免迟到的旧能力值覆盖更权威的
+  // /auth/me 投影；登出/清会话时复位。
+  const singleTenantProjected = ref(false)
   // 单租户旧会话归一是否已完成（本浏览器配置只迁移一次，登出后重置）。
   // 用 localStorage 标记跨刷新记忆：否则归一写入的 selectedTenantId 会在
   // 下次刷新被当成「遗留选择」再次排除，导致正常用户被清空空间。
@@ -349,6 +353,10 @@ export const useAuthStore = defineStore('auth', () => {
     }
     singleTenantMembershipNormalized = true
     localStorage.setItem(SINGLE_TENANT_NORMALIZED_KEY, 'true')
+    // F-M1-a：比较必须用「替换快照前」的生效空间；下面重建 tenant 后
+    // effectiveTenantId 已经指向候选空间，再用它比较会把真实变化误判为未变。
+    const previousEffectiveId =
+      selectedTenantId.value ?? (tenant.value?.id != null ? Number(tenant.value.id) : null)
     const candidate = selectSingleTenantMembership(
       memberships.value,
       selectedTenantId.value,
@@ -377,8 +385,7 @@ export const useAuthStore = defineStore('auth', () => {
     // M2：只在生效空间真的变化时写 selected。当前空间已经等于候选空间且
     // selected 为 null 时不写，避免 null→默认空间被当成切换而清掉本地偏好；
     // 不写 X-Tenant-ID 时 JWT 仍指向默认空间，成员被移出后也走得到受限引导。
-    const effectiveId = selectedTenantId.value ?? (effectiveTenant?.id != null ? Number(effectiveTenant.id) : null)
-    if (effectiveId !== candidateId) {
+    if (previousEffectiveId !== candidateId) {
       setSelectedTenant(candidateId, candidate.tenant_name ?? null)
     }
   }
@@ -410,10 +417,11 @@ export const useAuthStore = defineStore('auth', () => {
     accessRevoked.value = revoked === true
   }
 
-  const setSingleTenant = (enabled: boolean) => {
+  const setSingleTenant = (enabled: boolean, explicit = false) => {
     const next = enabled === true
     // M3：外壳关闭时清归一锁存；再次开启后必须能重新归一到默认空间。
     if (!next) resetSingleTenantNormalization()
+    if (explicit) singleTenantProjected.value = true
     singleTenant.value = next
   }
 
@@ -426,7 +434,9 @@ export const useAuthStore = defineStore('auth', () => {
   // swallowed — the badge degrades to its last-known value instead
   // of nagging the user with a toast. The caller can choose to fire
   // and forget (login flow) or await (manual refresh button).
-  const fetchPendingInvitationCount = async () => {
+  // 返回值表示本次计数是否成功（F-M9）：引导页只有在「成功且为 0」时才
+  // 自动跳转，失败不能把待处理邀请藏起来。
+  const fetchPendingInvitationCount = async (): Promise<boolean> => {
     // Import lazily to avoid circular module ordering between auth
     // store, axios interceptor, and i18n bootstrapping. The store is
     // imported by very early modules in main.ts; a top-level api
@@ -436,9 +446,12 @@ export const useAuthStore = defineStore('auth', () => {
       const resp = await getMyPendingInvitationCount()
       if (resp.success && resp.data) {
         setPendingInvitationCount(resp.data.pending_count)
+        return true
       }
+      return false
     } catch {
       // best-effort; keep last known value
+      return false
     }
   }
 
@@ -487,7 +500,7 @@ export const useAuthStore = defineStore('auth', () => {
     // 该字段，只有顶层）。缺失时保持 store 原值，不读不存在的回落。
     const projectedSingleTenant = response.data?.single_tenant
     if (typeof projectedSingleTenant === 'boolean') {
-      setSingleTenant(projectedSingleTenant)
+      setSingleTenant(projectedSingleTenant, true)
     }
     // A12 双保险：单租户受限会话（memberships 为空）即使 /auth/me 带回了
     // home tenant，也不能当作有效空间；否则 onboarding 会立即跳平台页，
@@ -548,13 +561,15 @@ export const useAuthStore = defineStore('auth', () => {
       }
       const tenantId = resp.data.membership.tenant_id
       const tenantName = resp.data.tenant_name
+      // H-F1：单租户下先复位归一锁存，让随后的 /auth/me 用它带回的 preferred
+      // 默认空间重新归一；接受前 selected 已是默认空间时，旧的「排除 selected」
+      // 归一会把唯一成员关系也排除掉并 setTenant(null)，把成功会话清空。
+      if (singleTenant.value) resetSingleTenantNormalization()
       // 刷新成员关系，并切到刚加入的空间。
       await refreshFromAuthMe()
       if (singleTenant.value) {
-        // M3：单租户下不得把生效空间切到非默认空间；复位归一锁存后按最新
-        // 成员关系重新归一（接受旧空间链接不会卡在旧 selected）。
-        resetSingleTenantNormalization()
-        normalizeSingleTenantMemberships()
+        // H-F1-2：/auth/me 失败时接受仍算成功，但归一保持 pending（不写 latch，
+        // 也不按接受前的旧成员缓存归一）；成功时 applyAuthMe 已按 preferred 收敛。
         return { ok: true, tenantId, tenantName }
       }
       setSelectedTenant(tenantId, tenantName ?? null)
@@ -593,6 +608,7 @@ export const useAuthStore = defineStore('auth', () => {
     canCreateTenant.value = false
     accessRevoked.value = false
     singleTenant.value = false
+    singleTenantProjected.value = false
     singleTenantMembershipNormalized = false
     autoAcceptInvitation.value = false
     authMeSynced = false
@@ -728,6 +744,7 @@ export const useAuthStore = defineStore('auth', () => {
     canCreateTenant,
     accessRevoked,
     singleTenant,
+    singleTenantProjected,
     autoAcceptInvitation,
 
     // 计算属性
@@ -757,6 +774,7 @@ export const useAuthStore = defineStore('auth', () => {
     setCanCreateTenant,
     setAccessRevoked,
     setSingleTenant,
+    resetSingleTenantNormalization,
     setAutoAcceptInvitation,
     fetchPendingInvitationCount,
     refreshFromAuthMe,

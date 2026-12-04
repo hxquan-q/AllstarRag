@@ -20,9 +20,9 @@ export function persistLoginResponseToStore(authStore: AuthStore, response: Logi
   }
   if (activeTenant) {
     authStore.setTenant({
-      // 保留登录响应里的原始数值 id：归一只在 selected 上用数字，不能把
-      // 服务端快照的 id 形态改写成字符串（M9-5）。
-      id: activeTenant.id as unknown as string,
+      // F-M6：TenantInfo.id 声明为 string，登录边界必须保持该格式；
+      // 服务端 wire shape 常为 number，不能把 number 直接写进 store/持久化。
+      id: String(activeTenant.id ?? ''),
       name: activeTenant.name || '',
       owner_id: response.user.id || '',
       created_at: activeTenant.created_at || new Date().toISOString(),
@@ -35,7 +35,8 @@ export function persistLoginResponseToStore(authStore: AuthStore, response: Logi
   // 默认空间，不能等归一之后才补能力（/auth/me 失败时修复不了）。
   const capabilities = response.capabilities
   if (typeof capabilities?.single_tenant === 'boolean') {
-    authStore.setSingleTenant(capabilities.single_tenant)
+    // 登录响应是显式投影（F-M7）：后续迟到/过期的能力镜像不得覆盖。
+    authStore.setSingleTenant(capabilities.single_tenant, true)
   }
   if (Array.isArray(response.memberships)) {
     // E4：active_tenant 是本次登录服务端确认的默认空间，归一优先选它。
@@ -49,9 +50,13 @@ export function persistLoginResponseToStore(authStore: AuthStore, response: Logi
     authStore.setAccessRevoked(capabilities.access_revoked)
   }
   // 后端若按上次活跃空间登录，设置覆盖；否则清掉上一个账号残留。
+  // F-M1-b：单租户下 JWT 已指向确认的默认空间，不再持久化冗余的
+  // X-Tenant-ID 覆盖；否则用户被移出默认空间后请求会先 403，到不了受限会话。
+  // 关闭外壳时保留原多空间对账。
   const activeIdNum = Number(activeTenant?.id)
   const homeIdNum = Number(homeTenantIdRaw)
-  if (Number.isFinite(activeIdNum) && Number.isFinite(homeIdNum) && activeIdNum !== homeIdNum) {
+  if (!authStore.singleTenant
+    && Number.isFinite(activeIdNum) && Number.isFinite(homeIdNum) && activeIdNum !== homeIdNum) {
     authStore.setSelectedTenant(activeIdNum, activeTenant?.name || null)
   } else {
     authStore.setSelectedTenant(null, null)
