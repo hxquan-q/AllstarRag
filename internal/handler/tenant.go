@@ -1324,7 +1324,7 @@ func (h *TenantHandler) SearchTenants(c *gin.Context) {
 		// handler 端「先统计后过滤再猜 total」的回退。
 		excluder, ok := h.service.(tenantSearchExcluder)
 		if !ok {
-			c.Error(errors.NewInternalServerError("workspaces search requires query-level exclusion"))
+			_ = c.Error(errors.NewInternalServerError("workspaces search requires query-level exclusion"))
 			return
 		}
 		tenants, total, err = excluder.SearchTenantsExcluding(
