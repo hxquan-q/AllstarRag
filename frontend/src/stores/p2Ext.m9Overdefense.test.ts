@@ -21,6 +21,7 @@ import { runInNewContext } from 'node:vm'
 import * as vue from 'vue'
 import * as pinia from 'pinia'
 import ts from 'typescript'
+import * as hiddenRoutes from '../router/singleTenantHiddenRoutes.ts'
 import { fixture } from '../test-utils/vueFixture.ts'
 
 const AUTH_STORE = new URL('./auth.ts', import.meta.url)
@@ -155,6 +156,7 @@ test('M9-4 守卫未水合时按未登录放行', async () => {
           },
         }
       }
+      if (name === './singleTenantHiddenRoutes') return hiddenRoutes
       throw new Error(`Unexpected dependency: ${name}`)
     },
   })

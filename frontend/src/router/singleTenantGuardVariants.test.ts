@@ -11,6 +11,7 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { runInNewContext } from 'node:vm'
 import ts from 'typescript'
+import * as hiddenRoutes from './singleTenantHiddenRoutes.ts'
 
 const SOURCE = readFileSync(new URL('./singleTenantGuard.ts', import.meta.url), 'utf8')
 
@@ -47,6 +48,7 @@ function loadGuard(singleTenant: boolean) {
           },
         }
       }
+      if (name === './singleTenantHiddenRoutes') return hiddenRoutes
       throw new Error(`Unexpected dependency: ${name}`)
     },
   })
