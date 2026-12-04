@@ -34,28 +34,24 @@ function reloadUserPreferences() {
   reloadThemeFromStorage()
 }
 
-// C3：升级后旧会话的空间选择不可信；只认服务端 memberships 里非遗留的
-// active 行（旧投影缺 status 时按 active 兼容）。返回 null 表示没有可用空间。
+// C3：升级后旧会话的空间选择不可信；只认服务端 memberships（后端只返回
+// active 行，投影没有 status 字段）。返回 null 表示没有可用空间。
 // E4：preferredTenantId 是本次服务端响应确认的默认空间（登录/C3 归一），
 // 命中时优先选它，避免把唯一有效成员当成遗留选择排除；未命中再走旧逻辑。
 function selectSingleTenantMembership(
-  list: Array<{ tenant_id: number; tenant_name?: string; status?: string }>,
+  list: Array<{ tenant_id: number; tenant_name?: string }>,
   legacyTenantId: number | null | undefined,
   preferredTenantId?: number | null,
-): { tenant_id: number; tenant_name?: string; status?: string } | null {
-  const isActive = (entry: { status?: string }) =>
-    entry.status === undefined || entry.status === 'active'
+): { tenant_id: number; tenant_name?: string } | null {
   if (preferredTenantId !== null && preferredTenantId !== undefined) {
     const preferred = String(preferredTenantId)
     const preferredMatch = list.find(
-      (entry) => isActive(entry) && String(entry.tenant_id) === preferred,
+      (entry) => String(entry.tenant_id) === preferred,
     )
     if (preferredMatch) return preferredMatch
   }
   const legacy = legacyTenantId === null || legacyTenantId === undefined ? '' : String(legacyTenantId)
-  const match = list.find(
-    (entry) => isActive(entry) && String(entry.tenant_id) !== legacy,
-  )
+  const match = list.find((entry) => String(entry.tenant_id) !== legacy)
   return match ?? null
 }
 
@@ -93,8 +89,9 @@ export const useAuthStore = defineStore('auth', () => {
   // 为 true 表示用户已被移出所有空间:引导页隐藏创建/邀请入口,后端拒绝
   // POST /tenants。仅用于 UI;真实权限以服务端为准(与 canCreateTenant 同)。
   const accessRevoked = ref(false)
-  // 单租户外壳开关。由 /auth/capabilities 的 single_tenant 投影写入
-  // （capabilities store 统一落库）；缺省 false = 旧后端/测试保持多空间现状。
+  // 单租户外壳开关。权威值来自 /auth/me 顶层 single_tenant（A16 后端已投影）；
+  // App.vue 再把 /auth/capabilities 的镜像值写回这里。缺省 false =
+  // 旧后端/测试保持多空间现状。
   const singleTenant = ref(false)
   // 单租户旧会话归一是否已完成（本浏览器配置只迁移一次，登出后重置）。
   // 用 localStorage 标记跨刷新记忆：否则归一写入的 selectedTenantId 会在
@@ -336,6 +333,12 @@ export const useAuthStore = defineStore('auth', () => {
     allTenants.value = tenants
   }
 
+  // M3：开关关闭、清会话、接受旧空间邀请时都要复位归一锁存，允许重新归一。
+  const resetSingleTenantNormalization = () => {
+    singleTenantMembershipNormalized = false
+    localStorage.removeItem(SINGLE_TENANT_NORMALIZED_KEY)
+  }
+
   const normalizeSingleTenantMemberships = (preferredTenantId?: number | null) => {
     if (singleTenantMembershipNormalized) return
     if (memberships.value.length === 0) {
@@ -358,22 +361,26 @@ export const useAuthStore = defineStore('auth', () => {
     }
     const candidateId = Number(candidate.tenant_id)
     const currentTenant = tenant.value
+    let effectiveTenant = currentTenant
     if (!currentTenant || Number(currentTenant.id) !== candidateId) {
       // 旧空间详情不可复用；用成员列表里的最小信息重建（其余字段留空，
-      // 后续 /auth/me 会带回完整快照）。id 保持成员投影的数值形态。
-      setTenant({
+      // 后续 /auth/me 会带回完整快照）。id 使用成员投影的数值形态。
+      effectiveTenant = {
         id: candidateId,
         name: candidate.tenant_name || '',
         owner_id: user.value?.id || '',
         created_at: '',
         updated_at: '',
-      } as unknown as TenantInfo)
-    } else if (typeof currentTenant.id !== 'number') {
-      // 同一份服务端快照刚写入的 id 可能是字符串形态；归一后统一成成员
-      // 投影的数值 id，其余字段原样保留，避免把完整快照降级成最小信息。
-      setTenant({ ...currentTenant, id: candidateId as unknown as string })
+      } as unknown as TenantInfo
+      setTenant(effectiveTenant)
     }
-    setSelectedTenant(candidateId, candidate.tenant_name ?? null)
+    // M2：只在生效空间真的变化时写 selected。当前空间已经等于候选空间且
+    // selected 为 null 时不写，避免 null→默认空间被当成切换而清掉本地偏好；
+    // 不写 X-Tenant-ID 时 JWT 仍指向默认空间，成员被移出后也走得到受限引导。
+    const effectiveId = selectedTenantId.value ?? (effectiveTenant?.id != null ? Number(effectiveTenant.id) : null)
+    if (effectiveId !== candidateId) {
+      setSelectedTenant(candidateId, candidate.tenant_name ?? null)
+    }
   }
 
   const setMemberships = (
@@ -404,7 +411,10 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   const setSingleTenant = (enabled: boolean) => {
-    singleTenant.value = enabled === true
+    const next = enabled === true
+    // M3：外壳关闭时清归一锁存；再次开启后必须能重新归一到默认空间。
+    if (!next) resetSingleTenantNormalization()
+    singleTenant.value = next
   }
 
   const setAutoAcceptInvitation = (enabled: boolean) => {
@@ -473,14 +483,11 @@ export const useAuthStore = defineStore('auth', () => {
 
     const tenantSnapshot = response.data?.tenant
     const list = response.data?.memberships
-    // A16：/auth/me 顶层 single_tenant 投影先写回 store（响应值覆盖旧值），
-    // 后面的 A12 双保险才能读到本次响应；旧后端无该字段时回落 capabilities。
+    // A16：/auth/me 顶层 single_tenant 是权威投影（后端 capabilities 里没有
+    // 该字段，只有顶层）。缺失时保持 store 原值，不读不存在的回落。
     const projectedSingleTenant = response.data?.single_tenant
-    const singleTenantCapability = response.data?.capabilities?.single_tenant
     if (typeof projectedSingleTenant === 'boolean') {
       setSingleTenant(projectedSingleTenant)
-    } else if (typeof singleTenantCapability === 'boolean') {
-      setSingleTenant(singleTenantCapability)
     }
     // A12 双保险：单租户受限会话（memberships 为空）即使 /auth/me 带回了
     // home tenant，也不能当作有效空间；否则 onboarding 会立即跳平台页，
@@ -543,6 +550,13 @@ export const useAuthStore = defineStore('auth', () => {
       const tenantName = resp.data.tenant_name
       // 刷新成员关系，并切到刚加入的空间。
       await refreshFromAuthMe()
+      if (singleTenant.value) {
+        // M3：单租户下不得把生效空间切到非默认空间；复位归一锁存后按最新
+        // 成员关系重新归一（接受旧空间链接不会卡在旧 selected）。
+        resetSingleTenantNormalization()
+        normalizeSingleTenantMemberships()
+        return { ok: true, tenantId, tenantName }
+      }
       setSelectedTenant(tenantId, tenantName ?? null)
       return { ok: true, tenantId, tenantName }
     } catch {

@@ -16,6 +16,8 @@ const AUTH_STORAGE_KEYS = [
   'weknora_selected_tenant_id',
   'weknora_selected_tenant_name',
   'weknora_memberships',
+  // M3：归一锁存属于当前会话，清会话时必须一起清掉，重新登录后才会重归一。
+  'weknora_single_tenant_normalized',
 ] as const
 
 let isRefreshing = false
