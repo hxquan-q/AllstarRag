@@ -7,7 +7,7 @@
        lives in UserMenu's avatar-row bell. -->
   <t-dialog v-model:visible="visibleModel" :header="$t('tenantInvitation.myInbox.title')" :footer="false" width="540px"
     :close-on-overlay-click="true">
-    <p class="my-invitations-desc">{{ $t('tenantInvitation.myInbox.description') }}</p>
+    <p class="my-invitations-desc">{{ $t(invitationInboxDescriptionKey) }}</p>
 
     <div v-if="loading" class="loading-inline">
       <t-loading size="small" />
@@ -31,7 +31,7 @@
         <div class="invitation-card-main">
           <div class="invitation-card-header">
             <span class="tenant-name">
-              {{ row.tenant_name || $t('tenantInvitation.myInbox.tenantLabel') + ' #' + row.tenant_id }}
+              {{ row.tenant_name || $t(invitationTenantLabelKey) + ' #' + row.tenant_id }}
             </span>
             <t-tag :theme="roleTagTheme(row.role)" size="small">
               {{ $t('tenantMember.role.' + row.role) }}
@@ -95,6 +95,18 @@ const visibleModel = computed({
 
 const { t, locale } = useI18n()
 const authStore = useAuthStore()
+
+// T09 口径：单租户主界面用「系统」；关闭外壳时仍用旧的多空间文案。
+const invitationInboxDescriptionKey = computed(() =>
+  authStore.singleTenant
+    ? 'singleTenant.invitationInbox.description'
+    : 'tenantInvitation.myInbox.description',
+)
+const invitationTenantLabelKey = computed(() =>
+  authStore.singleTenant
+    ? 'singleTenant.invitationInbox.tenantLabel'
+    : 'tenantInvitation.myInbox.tenantLabel',
+)
 
 const invitations = ref<TenantInvitation[]>([])
 const loading = ref(false)

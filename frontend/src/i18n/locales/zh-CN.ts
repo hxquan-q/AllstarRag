@@ -9742,6 +9742,16 @@ export default {
   // 关闭或能力缺失时回退到原 key，旧部署文案不变。
   singleTenant: {
     listScopeMine: '本系统',
+    invitationInbox: {
+      description: '其他成员发给您的加入邀请。接受后您将以对应角色加入本系统。',
+      tenantLabel: '系统',
+    },
+    mention: {
+      belongsToOrg: '所属系统：',
+    },
+    workspaceOnboarding: {
+      policyLoadFailed: '暂时无法获取系统权限，请检查网络后重试。',
+    },
     role: {
       owner: '拥有者',
     },
@@ -9761,6 +9771,8 @@ export default {
       transferBody: '选择新的拥有者。当前拥有者将变为普通管理员。',
       transferTarget: '新的拥有者',
       transferTargetRequired: '请选择新的拥有者',
+      platformUserDesc: '创建一个平台账号；在单系统模式下该账号会作为游客加入本系统。密码留空时由系统生成并只显示一次。',
+      transferNoCandidates: '本系统暂无可交接的普通管理员，请先把目标提升为普通管理员',
     },
     tenantMember: {
       sectionDescription: '邀请成员加入本系统并分配角色。只有 Owner 可以新增或移除成员。',

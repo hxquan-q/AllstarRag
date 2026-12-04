@@ -146,7 +146,7 @@
                         </span>
                         <span v-if="detailCache[item.id].data.org_name || item.orgName" class="detail-org">
                           <img src="@/assets/img/organization-green.svg" class="detail-icon-img" alt="" aria-hidden="true" />
-                          <span class="detail-label">{{ $t('mentionDetail.belongsToOrg') }}</span>
+                          <span class="detail-label">{{ $t(orgLabelKey) }}</span>
                           <span
                             v-if="!authStore.singleTenant"
                             class="detail-value clickable"
@@ -189,7 +189,7 @@
                         </span>
                         <span v-if="item.orgName" class="detail-org">
                           <img src="@/assets/img/organization-green.svg" class="detail-icon-img" alt="" aria-hidden="true" />
-                          <span class="detail-label">{{ $t('mentionDetail.belongsToOrg') }}</span>
+                          <span class="detail-label">{{ $t(orgLabelKey) }}</span>
                           <span
                             v-if="!authStore.singleTenant"
                             class="detail-value clickable"
@@ -270,6 +270,10 @@ import { SKILL_ICON, type MentionItem, type MentionItemType } from '@/types/ment
 
 type DetailState = { loading: boolean; error?: string; data?: any };
 const authStore = useAuthStore();
+// T09 口径：单租户主界面用「系统」；关闭外壳时仍用旧的多空间文案。
+const orgLabelKey = computed(() =>
+  authStore.singleTenant ? 'singleTenant.mention.belongsToOrg' : 'mentionDetail.belongsToOrg',
+);
 
 const props = defineProps<{
   visible: boolean;

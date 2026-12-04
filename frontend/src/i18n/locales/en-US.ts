@@ -9749,6 +9749,16 @@ export default {
   // 关闭或能力缺失时回退到原 key，旧部署文案不变。
   singleTenant: {
     listScopeMine: 'This system',
+    invitationInbox: {
+      description: 'Invitations to join sent by other members. Accepting one adds you to this system with the matching role.',
+      tenantLabel: 'System',
+    },
+    mention: {
+      belongsToOrg: 'System: ',
+    },
+    workspaceOnboarding: {
+      policyLoadFailed: 'Unable to load system access right now. Check your connection and try again.',
+    },
     role: {
       owner: 'Owner',
     },
@@ -9768,6 +9778,8 @@ export default {
       transferBody: 'Choose the new owner. The current owner becomes a regular administrator.',
       transferTarget: 'New owner',
       transferTargetRequired: 'Select the new owner',
+      platformUserDesc: 'Create a platform account; in single-system mode it joins this system as a guest. Leave the password empty to generate one, shown only once.',
+      transferNoCandidates: 'No administrator is available to take over in this system. Promote the target to administrator first.',
     },
     tenantMember: {
       sectionDescription: 'Invite members to this system and assign roles. Only the Owner can add or remove members.',

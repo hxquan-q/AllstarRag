@@ -62,7 +62,7 @@
         />
       </t-form-item>
       <p v-if="transferOptions.length === 0" class="user-action__empty">
-        {{ t('userManagement.dialogs.transferNoCandidates') }}
+        {{ t(singleTenant ? 'singleTenant.userManagement.transferNoCandidates' : 'userManagement.dialogs.transferNoCandidates') }}
       </p>
     </t-form>
   </t-dialog>

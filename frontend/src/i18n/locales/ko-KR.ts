@@ -9743,6 +9743,16 @@ export default {
   // 关闭或能力缺失时回退到原 key，旧部署文案不变。
   singleTenant: {
     listScopeMine: '이 시스템',
+    invitationInbox: {
+      description: '다른 구성원이 보낸 참여 초대입니다. 수락하면 해당 역할로 이 시스템에 참여합니다.',
+      tenantLabel: '시스템',
+    },
+    mention: {
+      belongsToOrg: '소속 시스템: ',
+    },
+    workspaceOnboarding: {
+      policyLoadFailed: '지금 시스템 접근 권한을 가져올 수 없습니다. 네트워크를 확인한 후 다시 시도하세요.',
+    },
     role: {
       owner: '소유자',
     },
@@ -9762,6 +9772,8 @@ export default {
       transferBody: '새 소유자를 선택하세요. 현재 소유자는 일반 관리자가 됩니다.',
       transferTarget: '새 소유자',
       transferTargetRequired: '새 소유자를 선택하세요',
+      platformUserDesc: '플랫폼 계정을 만듭니다. 단일 시스템 모드에서는 게스트로 이 시스템에 참여합니다. 비밀번호를 비워 두면 자동 생성되며 한 번만 표시됩니다.',
+      transferNoCandidates: '이 시스템에는 이전할 수 있는 일반 관리자가 없습니다. 대상 구성원을 일반 관리자로 승격한 후 다시 시도하세요',
     },
     tenantMember: {
       sectionDescription: '멤버를 이 시스템에 초대하고 역할을 할당합니다. 멤버 추가/제거는 Owner만 가능합니다.',

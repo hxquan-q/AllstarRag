@@ -84,7 +84,11 @@ const form = reactive({
 
 const description = computed(() => {
   if (mode.value === 'provision') return t('userManagement.dialogs.provisionBody')
-  return t('userManagement.accountTools.platformUserDesc')
+  // 单租户下新建的平台账号会作为游客加入本系统（单租户注册/建号口径），
+  // 不再是「不属于任何空间」的账号。
+  return authStore.singleTenant
+    ? t('singleTenant.userManagement.platformUserDesc')
+    : t('userManagement.accountTools.platformUserDesc')
 })
 
 function emailRules(required: boolean): FormRule[] {

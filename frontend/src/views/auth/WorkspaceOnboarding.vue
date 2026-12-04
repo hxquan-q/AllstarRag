@@ -46,7 +46,9 @@
         </div>
         <div v-else-if="policyLoadFailed" class="policy-error" role="alert">
           <t-icon name="error-circle" size="20px" aria-hidden="true" />
-          <span>{{ $t('auth.workspaceOnboarding.policyLoadFailed') }}</span>
+          <span>{{ authStore.singleTenant
+            ? $t('singleTenant.workspaceOnboarding.policyLoadFailed')
+            : $t('auth.workspaceOnboarding.policyLoadFailed') }}</span>
           <t-button size="small" variant="text" @click="loadPolicy">
             {{ $t('auth.workspaceOnboarding.retry') }}
           </t-button>

@@ -9743,6 +9743,16 @@ export default {
   // 关闭或能力缺失时回退到原 key，旧部署文案不变。
   singleTenant: {
     listScopeMine: '本システム',
+    invitationInbox: {
+      description: '他のメンバーから届いた参加招待です。承認すると、対応するロールでこのシステムに参加します。',
+      tenantLabel: 'システム',
+    },
+    mention: {
+      belongsToOrg: '所属システム: ',
+    },
+    workspaceOnboarding: {
+      policyLoadFailed: '現在システムのアクセス権を取得できません。ネットワークを確認して再試行してください。',
+    },
     role: {
       owner: '所有者',
     },
@@ -9762,6 +9772,8 @@ export default {
       transferBody: '新しい所有者を選択します。現在の所有者は一般管理者になります。',
       transferTarget: '新しい所有者',
       transferTargetRequired: '新しい所有者を選択してください',
+      platformUserDesc: 'プラットフォームアカウントを作成します。シングルシステムモードではゲストとしてこのシステムに参加します。パスワードを空欄にすると自動生成され、一度だけ表示されます。',
+      transferNoCandidates: 'このシステムには引き継ぎ可能な管理者がいません。対象を管理者に昇格してからお試しください',
     },
     tenantMember: {
       sectionDescription: 'メンバーを本システムに招待し、ロールを割り当てます。メンバーの追加・削除は Owner のみ可能です。',
