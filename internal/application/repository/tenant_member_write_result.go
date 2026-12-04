@@ -55,6 +55,39 @@ func (r *tenantMemberRepository) UpdateRoleWithResult(
 	return result, nil
 }
 
+// UpdateRoleByExpectedRole 按写前角色 + 目标不同 + 未软删做条件更新，但
+// 不限制 status：通用改角色入口必须能改 suspended/invited 行（旧语义，
+// R1）。返回 Changed=false 表示 0 行（并发改角色/已删除），由服务层映射为
+// ErrMembershipChanged，不再静默成功。
+func (r *tenantMemberRepository) UpdateRoleByExpectedRole(
+	ctx context.Context,
+	memberID uint64,
+	userID string,
+	tenantID uint64,
+	expectedRole, newRole types.TenantRole,
+) (bool, error) {
+	if expectedRole == newRole {
+		return false, nil
+	}
+	query := r.db.WithContext(ctx).
+		Model(&types.TenantMember{}).
+		Where(
+			"user_id = ? AND tenant_id = ? AND role = ? AND deleted_at IS NULL",
+			userID, tenantID, expectedRole,
+		)
+	if memberID != 0 {
+		query = query.Where("id = ?", memberID)
+	}
+	res := query.Updates(map[string]any{
+		"role":       newRole,
+		"updated_at": time.Now(),
+	})
+	if res.Error != nil {
+		return false, res.Error
+	}
+	return res.RowsAffected > 0, nil
+}
+
 // ActivateInvitedWithResult 把 invited 行激活为 active；0 行表示已被并发激活/
 // 移除，Changed=false。回读失败时仍返回 Changed=true 与本请求写入的终态，
 // 让调用方按写后镜像补偿。

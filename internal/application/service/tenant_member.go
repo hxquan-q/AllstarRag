@@ -445,20 +445,59 @@ func (s *tenantMemberService) HasRevokedAccess(ctx context.Context, userID strin
 	return deleted > 0, nil
 }
 
-// UpdateRole enforces the "cannot demote the last Owner" invariant before
-// delegating to the repository. Re-promoting an existing Owner is a no-op
-// from the invariant's perspective.
+// UpdateRole 是通用改角色入口（R1）：按写前角色做条件更新，不要求目标行
+// status=active，恢复 A1 之前的旧语义——suspended/invited 成员也能改角色。
+// 0 行（并发改角色/删除）必须返回 ErrMembershipChanged，不得 nil 静默成功。
 //
-// 结果化实现在 UpdateRoleWithResult（P2 fix_round 11 / A1）；这里保留旧
-// 签名并忽略 Changed，既有调用方不需要改动。
+// 邀请升级路径不使用本方法，继续走 active-only 的 UpdateRoleWithResult。
 func (s *tenantMemberService) UpdateRole(
 	ctx context.Context,
 	userID string,
 	tenantID uint64,
 	newRole types.TenantRole,
 ) error {
-	_, err := s.UpdateRoleWithResult(ctx, userID, tenantID, newRole)
-	return err
+	if !newRole.IsValid() {
+		return ErrInvalidTenantRole
+	}
+	if err := rejectAPIKeyOwnerAssignment(ctx, newRole); err != nil {
+		return err
+	}
+	current, err := s.repo.Get(ctx, userID, tenantID)
+	if err != nil {
+		return err
+	}
+	if current == nil {
+		return ErrMembershipNotFound
+	}
+	if current.Role == newRole {
+		return nil
+	}
+	if err := s.guardOwnerPromotionTarget(ctx, userID, tenantID, newRole); err != nil {
+		return err
+	}
+	oldRole := current.Role
+	if current.Role == types.TenantRoleOwner && newRole != types.TenantRoleOwner {
+		err := s.repo.DemoteOwnerAtomically(ctx, userID, tenantID, newRole)
+		switch {
+		case errors.Is(err, apprepo.ErrLastOwner):
+			return ErrLastOwner
+		case errors.Is(err, gorm.ErrRecordNotFound):
+			return ErrMembershipChanged
+		case err != nil:
+			return err
+		}
+		s.emitRoleChangeAudit(ctx, tenantID, userID, oldRole, newRole)
+		return nil
+	}
+	changed, err := s.updateRoleConditional(ctx, current, newRole)
+	if err != nil {
+		return err
+	}
+	if !changed {
+		return ErrMembershipChanged
+	}
+	s.emitRoleChangeAudit(ctx, tenantID, userID, oldRole, newRole)
+	return nil
 }
 
 // guardedRoleUpdater 是 UpdateRoleGuarded 依赖的可选仓储能力。单独定义

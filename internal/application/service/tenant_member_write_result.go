@@ -15,7 +15,6 @@ import (
 	"errors"
 	"time"
 
-	apprepo "github.com/Tencent/WeKnora/internal/application/repository"
 	"github.com/Tencent/WeKnora/internal/types"
 	"gorm.io/gorm"
 )
@@ -62,6 +61,24 @@ type membershipRoleConditionalUpdater interface {
 		expectedRole, newRole types.TenantRole,
 	) (types.MembershipWriteResult, error)
 }
+
+// membershipRoleExpectedUpdater 是通用改角色入口依赖的仓储能力：按写前角色
+// 条件更新，但不要求 status=active（R1）。结果化能力是必需契约，缺失即报错。
+type membershipRoleExpectedUpdater interface {
+	UpdateRoleByExpectedRole(
+		ctx context.Context,
+		memberID uint64,
+		userID string,
+		tenantID uint64,
+		expectedRole, newRole types.TenantRole,
+	) (bool, error)
+}
+
+// errMembershipWriteResultUnsupported 表示会员服务或仓储缺少本路径必需的
+// 结果化写入能力。生产实现必须提供；测试替身缺失时如实报错，不得回落旧
+// 写入并伪造 Changed（PITFALLS D-7 / R2）。
+var errMembershipWriteResultUnsupported = errors.New(
+	"membership write result capability is required")
 
 type invitedMemberActivatorWithResultRepo interface {
 	ActivateInvitedWithResult(
@@ -241,9 +258,13 @@ func resultMember(result types.MembershipWriteResult) *types.TenantMember {
 	return result.After
 }
 
-// UpdateRoleWithResult 是 UpdateRole 的结果化实现：保留既有权限保护（角色
-// 合法性、API key 不得授 owner、owner 提升目标守卫、最后 owner 原子降级），
-// 并且只在真的写库时发 rbac.member_role_changed 审计。
+// UpdateRoleWithResult 是邀请升级路径的专用结果化方法：只在核对后确实提升
+// 角色时写库。保留既有权限保护（角色合法性、API key 不得授 owner、owner
+// 提升目标守卫），并且只在真的写库时发 rbac.member_role_changed 审计。
+//
+// 只升不降（R4）：「已满足/高于邀请角色」的判断与随后的条件 UPDATE 使用
+// 同一次读取（current），避免两次读取之间发生所有权转移后误走降级分支。
+// 该方法不用于通用改角色入口（UpdateRole），仍保持 active-only。
 func (s *tenantMemberService) UpdateRoleWithResult(
 	ctx context.Context,
 	userID string,
@@ -265,28 +286,16 @@ func (s *tenantMemberService) UpdateRoleWithResult(
 		return result, ErrMembershipNotFound
 	}
 	result.Before = current
-	if current.Role == newRole {
-		// 已经是目标角色：本次没有写库，Changed 保持 false，不发审计。
+	// 只升不降：同一次读取既做判断又做 CAS 的写前镜像。已满足（含 owner
+	// 高于邀请角色）直接 no-op，不进入降级分支、不返回 ErrLastOwner。
+	if current.Role.Level() >= newRole.Level() {
 		return result, nil
 	}
 	if err := s.guardOwnerPromotionTarget(ctx, userID, tenantID, newRole); err != nil {
 		return result, err
 	}
 	oldRole := current.Role
-	if current.Role == types.TenantRoleOwner && newRole != types.TenantRoleOwner {
-		err := s.repo.DemoteOwnerAtomically(ctx, userID, tenantID, newRole)
-		switch {
-		case errors.Is(err, apprepo.ErrLastOwner):
-			return result, ErrLastOwner
-		case err != nil:
-			return result, err
-		}
-		result.Changed = true
-		result.After = membershipAfterWrite(current, newRole)
-		s.emitRoleChangeAudit(ctx, tenantID, userID, oldRole, newRole)
-		return result, nil
-	}
-	changed, err := s.updateRoleConditional(ctx, current, newRole)
+	changed, err := s.updateRoleActiveConditional(ctx, current, newRole)
 	if err != nil {
 		return result, err
 	}
@@ -299,22 +308,36 @@ func (s *tenantMemberService) UpdateRoleWithResult(
 	return result, nil
 }
 
-// updateRoleConditional 按「写前角色 + 目标不同 + active + 未软删」条件改角色。
-// 仓储没有条件更新能力（测试替身）时沿用旧写法，并视为已写入。
+// updateRoleActiveConditional 按「写前角色 + 目标不同 + active + 未软删」
+// 条件改角色，是邀请升级路径的 active-only 专用能力。缺失结果化能力时报错。
+func (s *tenantMemberService) updateRoleActiveConditional(
+	ctx context.Context,
+	current *types.TenantMember,
+	newRole types.TenantRole,
+) (bool, error) {
+	updater, ok := s.repo.(membershipRoleConditionalUpdater)
+	if !ok {
+		return false, errMembershipWriteResultUnsupported
+	}
+	result, err := updater.UpdateRoleWithResult(
+		ctx, current.ID, current.UserID, current.TenantID, current.Role, newRole)
+	return result.Changed, err
+}
+
+// updateRoleConditional 按「写前角色 + 目标不同 + 未软删」条件改角色，不
+// 限制 status：通用 UpdateRole 恢复旧语义，suspended/invited 行也必须能改。
+// 结果化能力是必需契约，缺失即报错，不再回落旧 UpdateRole（R2）。
 func (s *tenantMemberService) updateRoleConditional(
 	ctx context.Context,
 	current *types.TenantMember,
 	newRole types.TenantRole,
 ) (bool, error) {
-	if updater, ok := s.repo.(membershipRoleConditionalUpdater); ok {
-		result, err := updater.UpdateRoleWithResult(
-			ctx, current.ID, current.UserID, current.TenantID, current.Role, newRole)
-		return result.Changed, err
+	updater, ok := s.repo.(membershipRoleExpectedUpdater)
+	if !ok {
+		return false, errMembershipWriteResultUnsupported
 	}
-	if err := s.repo.UpdateRole(ctx, current.UserID, current.TenantID, newRole); err != nil {
-		return false, err
-	}
-	return true, nil
+	return updater.UpdateRoleByExpectedRole(
+		ctx, current.ID, current.UserID, current.TenantID, current.Role, newRole)
 }
 
 // activateInvitedWithResult 激活 invited 行；0 行按「已是成员」返回，
