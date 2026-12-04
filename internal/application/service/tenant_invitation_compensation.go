@@ -19,6 +19,7 @@ package service
 import (
 	"context"
 	"errors"
+	"strconv"
 	"time"
 
 	"github.com/Tencent/WeKnora/internal/logger"
@@ -132,6 +133,9 @@ func (s *tenantInvitationService) compensateAcceptedMembership(
 			inv.ID)
 		return
 	}
+	// B-M2：角色/成员写入成功但最终没有接受成功（回读或 mark 失败、或随后
+	// 被补偿回滚），必须补一条非 success 审计，不能只留下「升级成功」的假象。
+	s.emitInvitationCompensationAudit(ctx, inv, userID)
 	compCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 	defer cancel()
 	if scoped, ok := s.memberSvc.(invitationMembershipScopedCompensator); ok {
@@ -162,6 +166,30 @@ func (s *tenantInvitationService) compensateAcceptedMembership(
 		logger.Errorf(compCtx,
 			"invitation %d accepted but membership compensation failed: %v", inv.ID, err)
 	}
+}
+
+// emitInvitationCompensationAudit 写一条非 success 的邀请接受审计：目标用户
+// 与邀请 ID 都在事件里，Outcome=failed，方便与正常接受区分（B-M2）。
+func (s *tenantInvitationService) emitInvitationCompensationAudit(
+	ctx context.Context,
+	inv *types.TenantInvitation,
+	userID string,
+) {
+	targetUser := userID
+	if targetUser == "" {
+		targetUser = inv.InviteeUserID
+	}
+	s.emitAudit(ctx, &types.AuditLog{
+		TenantID:     inv.TenantID,
+		ActorUserID:  auditActor(ctx),
+		ActorRole:    auditActorRole(ctx),
+		Action:       types.AuditActionInvitationAccepted,
+		TargetType:   "tenant_invitation",
+		TargetID:     strconv.FormatUint(inv.ID, 10),
+		TargetUserID: targetUser,
+		Outcome:      types.AuditOutcomeFailed,
+		Details:      detailsFor(inv.ID, inv.Role),
+	})
 }
 
 // membershipWriteStillCurrent 核对当前成员行（含软删）是否仍等于本请求写入

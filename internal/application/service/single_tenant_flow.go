@@ -204,8 +204,9 @@ func (s *userService) SingleTenantSession(
 //
 // 已有成员行（active/suspended/invited/deleted）一律原样返回、不复活，
 // 由调用方决定是否签发默认空间身份。只有完全没有该行、且不存在待接受
-// 邀请时才补一条成员关系；有 pending 邀请时返回 pendingInvitation
-// = true，由调用方签发受限会话，让用户先接受邀请（A6/A11）。
+// 邀请时才补一条成员关系；有 pending 邀请、或邀请查询失败时返回
+// pendingInvitation = true，由调用方签发受限会话，让用户先接受邀请
+// （A6/A11/B-M1）。
 //
 // 用户 2026-12-04 Q2：系统管理员在默认空间完全没有行时自动加入 admin
 // （不是 viewer），密码登录、OIDC、refresh 三处一致；普通用户仍是 viewer。
@@ -228,7 +229,14 @@ func (s *userService) ensureDefaultSpaceMembership(
 	if member != nil {
 		return member, false, nil
 	}
-	if s.hasPendingDefaultInvitation(ctx, user.ID, tenantID) {
+	// B-M1：查询失败不能按「无邀请」处理——那会让系统管理员被补成
+	// admin，之后接受 viewer 邀请也降不回来。失败按「可能待接受」处理，
+	// 保持受限会话，等查询恢复后再自动加入。
+	pendingInvitation, err := s.hasPendingDefaultInvitation(ctx, user.ID, tenantID)
+	if err != nil {
+		return nil, true, nil
+	}
+	if pendingInvitation {
 		return nil, true, nil
 	}
 	joiner, ok := s.memberService.(defaultSpaceJoiner)
@@ -243,25 +251,25 @@ func (s *userService) ensureDefaultSpaceMembership(
 	return joined, false, err
 }
 
-// hasPendingDefaultInvitation 尽力检查默认空间是否有待接受邀请。未接线
-// 邀请仓储或查询失败时按「无邀请」处理（保持既有自动加入），由接受邀请
-// 的「只升不降」逻辑兜底，避免登录被一次读失败阻断。
+// hasPendingDefaultInvitation 检查默认空间是否有待接受邀请。未接线邀请
+// 仓储时按「无邀请」处理（保持既有自动加入）。查询失败时返回错误，由
+// 调用方保持受限会话：绝不能把读失败当成「没有邀请」去补 admin（B-M1）。
 func (s *userService) hasPendingDefaultInvitation(
 	ctx context.Context,
 	userID string,
 	tenantID uint64,
-) bool {
+) (bool, error) {
 	if s.invitationRepo == nil {
-		return false
+		return false, nil
 	}
 	inv, err := s.invitationRepo.GetPendingByPair(ctx, tenantID, userID)
 	if err != nil {
 		logger.Warnf(ctx,
 			"single-tenant login: pending invitation lookup failed for user %s workspace %d: %v",
 			userID, tenantID, err)
-		return false
+		return false, err
 	}
-	return inv != nil && !inv.IsExpired(time.Now())
+	return inv != nil && !inv.IsExpired(time.Now()), nil
 }
 
 // defaultSpaceMembershipReader 是会员服务「含软删行」读取的可选窄接口。

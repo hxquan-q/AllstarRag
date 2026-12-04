@@ -385,18 +385,23 @@ func (h *TenantMemberHandler) CreateMemberAccount(c *gin.Context) {
 		//  2. 物理删除而不是软删——users.email/username 的唯一索引覆盖软删
 		//     行，软删会把该邮箱/用户名永久占死，同邮箱重试建号必然失败。
 		// 生产 userService 实现了 NewlyCreatedUserRemover 窄接口；拿不到
-		// （如测试替身）时退回软删保持既有行为。回滚失败只记日志，对外仍
-		// 返回入组错误。
+		// （如测试替身）时退回软删保持既有行为。回滚删除失败时复用
+		// disableNewlyCreatedUser 置为不可登录兜底（B-M3），对外仍返回入组
+		// 错误。
 		rbCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
 		if remover, ok := h.userService.(interfaces.NewlyCreatedUserRemover); ok {
 			if rollbackErr := remover.RemoveNewlyCreatedUser(rbCtx, user.ID); rollbackErr != nil {
 				logger.Errorf(ctx, "hard-delete rollback of newly created user failed: user=%s tenant=%d err=%v",
 					user.ID, tenantID, rollbackErr)
+				// B-M3：物理删除失败时账号仍可登录，单租户登录会把它补进默认
+				// 空间；复用 disableNewlyCreatedUser 置为不可登录兜底。
+				disableNewlyCreatedUser(h.userService, user.ID)
 			}
 		} else if rollbackErr := h.userService.DeleteUser(rbCtx, user.ID); rollbackErr != nil {
 			logger.Warnf(ctx, "rollback of newly created user failed: user=%s tenant=%d err=%v",
 				user.ID, tenantID, rollbackErr)
+			disableNewlyCreatedUser(h.userService, user.ID)
 		}
 		writeAddMemberError(c, ctx, user, tenantID, err)
 		return
