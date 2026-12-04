@@ -28,7 +28,11 @@ func (s *tenantInvitationService) acceptExistingInvitationMembership(
 	if err != nil {
 		return nil, err
 	}
-	member, written, err := s.applyToExistingMembershipForUser(ctx, inv, userID)
+	member, written, appliedPrevious, err := s.applyToExistingMembershipForUser(ctx, inv, userID)
+	if appliedPrevious != nil {
+		// 角色升级路径提供写入时刻的写前镜像，比上面的早快照更准确。
+		previous = appliedPrevious
+	}
 	if err != nil {
 		logger.Errorf(ctx,
 			"invitation %d accepted but existing membership update failed: %v", inv.ID, err)
@@ -78,7 +82,11 @@ func (s *tenantInvitationService) acceptNewInvitationMembership(
 				return nil, getErr
 			}
 		}
-		applied, applyWritten, applyErr := s.applyToExistingMembershipForUser(ctx, inv, userID)
+		applied, applyWritten, applyPrevious, applyErr := s.applyToExistingMembershipForUser(
+			ctx, inv, userID)
+		if applyPrevious != nil {
+			previous = applyPrevious
+		}
 		if applyErr != nil {
 			logger.Errorf(ctx,
 				"invitation %d accepted but existing membership update failed: %v", inv.ID, applyErr)
@@ -157,7 +165,7 @@ func (s *tenantInvitationService) applyTokenRoleToExisting(
 	inv *types.TenantInvitation,
 	userID string,
 ) (*types.TenantMember, error) {
-	applied, _, err := s.applyToExistingMembershipForUser(ctx, inv, userID)
+	applied, _, _, err := s.applyToExistingMembershipForUser(ctx, inv, userID)
 	if err != nil {
 		return nil, err
 	}

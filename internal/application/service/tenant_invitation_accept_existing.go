@@ -44,74 +44,79 @@ func (s *tenantInvitationService) hasAcceptableMembership(
 // 第二个返回值 written 是本请求确认发生的写入后的成员行状态（H-B2）：写成功
 // 后即使回读失败也会返回它，补偿只能撤销这里记录过的写入；没有写入时返回
 // nil，补偿必须 no-op，不得回退并发管理员随后写入的角色或复活已移除的行。
+//
+// 第三个返回值是角色升级路径的写前镜像：它来自 UpdateRoleWithResult 实际
+// 读取的 result.Before，比调用方早先的快照更接近写入时刻；补偿恢复快照时
+// 优先用它，避免把两次读取之间管理员的独立改动回退掉。其他路径返回 nil，
+// 调用方沿用原有快照。
 func (s *tenantInvitationService) applyToExistingMembershipForUser(
 	ctx context.Context,
 	inv *types.TenantInvitation,
 	userID string,
-) (*types.TenantMember, *types.TenantMember, error) {
+) (*types.TenantMember, *types.TenantMember, *types.TenantMember, error) {
 	existing, err := s.memberSvc.GetMembership(ctx, userID, inv.TenantID)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	if existing == nil {
-		return nil, nil, errors.New("membership disappeared while accepting invitation")
+		return nil, nil, nil, errors.New("membership disappeared while accepting invitation")
 	}
-	var written *types.TenantMember
+	var written, previous *types.TenantMember
 	switch existing.Status {
 	case types.TenantMemberStatusActive:
 		// 单租户外壳开启时，既有 active 关系按邀请角色「只升不降」：
 		// 登录自动补的 viewer 不会抢在邀请前面（A6），admin 也不会被历史
 		// viewer 邀请降级。外壳关闭时保持旧幂等语义（角色不变）。
 		if s.shouldUpgradeExistingRole(ctx, inv, existing) {
-			written, err = s.upgradeExistingRoleForInvitation(ctx, inv, userID, existing)
+			written, previous, err = s.upgradeExistingRoleForInvitation(ctx, inv, userID, existing)
 			if err != nil {
-				return nil, written, err
+				return nil, written, previous, err
 			}
 		}
 	case types.TenantMemberStatusInvited:
 		written, err = s.activateInvitedForInvitation(ctx, inv, userID, existing)
 		if err != nil {
 			if errors.Is(err, ErrMembershipAlreadyExists) {
-				return nil, nil, err
+				return nil, nil, nil, err
 			}
-			return nil, written, err
+			return nil, written, nil, err
 		}
 	default:
-		return nil, nil, errors.New("membership is not active or invited")
+		return nil, nil, nil, errors.New("membership is not active or invited")
 	}
 	updated, err := s.memberSvc.GetMembership(ctx, userID, inv.TenantID)
 	if err != nil {
-		return nil, written, err
+		return nil, written, previous, err
 	}
 	if updated == nil {
-		return nil, written, errors.New("membership disappeared after applying invitation")
+		return nil, written, previous, errors.New("membership disappeared after applying invitation")
 	}
-	return updated, written, nil
+	return updated, written, previous, nil
 }
 
-// upgradeExistingRoleForInvitation 把既有 active 行提升到邀请角色。会员服务
-// 支持结果化写入时只把确认写入的写后镜像交给补偿；测试替身没有该能力时
-// 保留旧的写入语义，由条件补偿侧核对当前行。
+// upgradeExistingRoleForInvitation 把既有 active 行提升到邀请角色，并同时
+// 返回写后镜像与写入时刻的写前镜像。会员服务支持结果化写入时两者都来自
+// 同一次 UpdateRoleWithResult；测试替身没有该能力时沿用既有行作为写前镜像。
 func (s *tenantInvitationService) upgradeExistingRoleForInvitation(
 	ctx context.Context,
 	inv *types.TenantInvitation,
 	userID string,
 	existing *types.TenantMember,
-) (*types.TenantMember, error) {
+) (*types.TenantMember, *types.TenantMember, error) {
 	if updater, ok := s.memberSvc.(membershipRoleUpdaterWithResult); ok {
 		result, err := updater.UpdateRoleWithResult(ctx, userID, inv.TenantID, inv.Role)
 		if err != nil {
-			return nil, err
+			return nil, result.Before, err
 		}
 		if !result.Changed {
-			return nil, nil
+			return nil, nil, nil
 		}
-		return result.After, nil
+		return result.After, result.Before, nil
 	}
 	if err := s.memberSvc.UpdateRole(ctx, userID, inv.TenantID, inv.Role); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return writtenMembershipState(existing, inv.Role), nil
+	return writtenMembershipState(existing, inv.Role), nil, nil
 }
 
 // activateInvitedForInvitation 激活 invited 行并返回本请求确认写入的写后镜像。
