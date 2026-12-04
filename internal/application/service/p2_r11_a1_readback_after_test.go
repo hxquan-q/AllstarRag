@@ -45,7 +45,7 @@ type p2r11ReactivateReadbackFailRepo struct {
 	interfaces.TenantMemberRepository
 	reactivator        p2r11SuspendedReactivatorWithResultRepo
 	conditionalRestore p2ExtConditionalRestoreRepo
-	conditionalPurge   p2ExtConditionalPurger
+	conditionalPurge   p2ExtConditionalPurgeRepo
 	failRemaining      int
 }
 
@@ -154,7 +154,7 @@ func TestP2R11A1SuspendedReadbackFailureCompensates(t *testing.T) {
 	require.True(t, ok, "真实仓储必须实现 ReactivateSuspendedWithResult")
 	conditionalRestore, ok := realRepo.(p2ExtConditionalRestoreRepo)
 	require.True(t, ok, "真实仓储必须实现 RestoreInvitationMembershipIfUnchanged")
-	conditionalPurge, ok := realRepo.(p2ExtConditionalPurger)
+	conditionalPurge, ok := realRepo.(p2ExtConditionalPurgeRepo)
 	require.True(t, ok, "真实仓储必须实现 PurgeInvitationMembershipIfUnchanged")
 	wrapped := &p2r11ReactivateReadbackFailRepo{
 		TenantMemberRepository: realRepo,
