@@ -388,8 +388,11 @@ router.beforeEach(async (to, from, next) => {
   // D3：系统管理员/跨租户超管没有成员记录时仍要能到达系统设置（只放行约定路径）。
   // 这里定义成惰性判断，供恢复会话分支在 hydrateSessionFromToken 成功后调用，
   // 读到的是本次 /auth/me 校准后的角色；普通页面与普通用户不享受豁免。
+  // L-F1/M1F：豁免只在单租户外壳开启时生效；外壳关闭时后端 E3 窄放行会 409，
+  // 必须维持旧行为（送回引导页）。
   const isAdminSystemSettingsTarget = () =>
-    to.path === '/platform/settings' && to.query.section === 'system-global'
+    authStore.singleTenant === true
+    && to.path === '/platform/settings' && to.query.section === 'system-global'
     && (authStore.isSystemAdmin || authStore.canAccessAllTenants)
 
   // 检查用户认证状态

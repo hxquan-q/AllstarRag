@@ -126,12 +126,21 @@ const surfaces = computed(() =>
 
 // C10-2：系统管理员（平台级）没有普通成员记录时，不能停在邀请引导页；
 // 单人租户下落到系统设置页，保留平台维护能力。普通受限用户不受影响。
+// M1F：有待接受邀请时必须留在引导页，否则「查看邀请」入口不可达；同一会话
+// 的自动跳转最多一次，从设置页返回后不再弹走，保证退出登录/查看邀请可点。
+const AUTO_SETTINGS_REDIRECT_KEY = 'weknora_onboarding_auto_settings_redirected'
+
 function systemAdminSettingsPath(): string | null {
   if (!authStore.singleTenant) return null
   if (!authStore.isSystemAdmin && !authStore.canAccessAllTenants) return null
   if (authStore.hasValidTenant) return null
   if ((authStore.memberships ?? []).length > 0) return null
+  if (authStore.pendingInvitationCount > 0) return null
   return '/platform/settings?section=system-global'
+}
+
+function autoSettingsRedirectedThisSession(): boolean {
+  return sessionStorage.getItem(AUTO_SETTINGS_REDIRECT_KEY) === 'true'
 }
 
 async function loadPolicy() {
@@ -152,7 +161,8 @@ async function loadPolicy() {
 onMounted(async () => {
   await loadPolicy()
   const adminPath = systemAdminSettingsPath()
-  if (adminPath) {
+  if (adminPath && !autoSettingsRedirectedThisSession()) {
+    sessionStorage.setItem(AUTO_SETTINGS_REDIRECT_KEY, 'true')
     await router.replace(adminPath)
   }
 })
@@ -173,6 +183,8 @@ async function onTenantCreated(tenant: TenantInfo) {
 async function handleLogout() {
   await logoutApi()
   authStore.logout()
+  // 新会话重新拥有一次自动跳转机会。
+  sessionStorage.removeItem(AUTO_SETTINGS_REDIRECT_KEY)
   await router.replace('/login')
 }
 </script>
