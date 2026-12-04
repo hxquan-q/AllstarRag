@@ -185,7 +185,13 @@ func (s *tenantMemberService) AddMember(
 		return nil, err
 	}
 	defer release()
-	return s.addMemberLocked(ctx, userID, tenantID, role, invitedBy)
+	member, err := s.addMemberLocked(ctx, userID, tenantID, role, invitedBy)
+	// 恢复 suspended 行时若写入已提交、随后回读 ErrRecordNotFound，公开
+	// 边界保留旧的 409 映射（R5）；结果化路径仍原样返回 Changed/回读错误。
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, ErrMembershipAlreadyExists
+	}
+	return member, err
 }
 
 // addMemberLocked 是 AddMember 的锁内实现。调用方必须已持有 userID 的
