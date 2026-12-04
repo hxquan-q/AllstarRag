@@ -207,8 +207,11 @@ func (s *userService) SingleTenantSession(
 //
 // 已有成员行（active/suspended/invited/deleted）一律原样返回、不复活，
 // 由调用方决定是否签发默认空间身份。只有完全没有该行、且不存在待接受
-// 邀请时才补一条 viewer 成员关系；有 pending 邀请时返回 pendingInvitation
+// 邀请时才补一条成员关系；有 pending 邀请时返回 pendingInvitation
 // = true，由调用方签发受限会话，让用户先接受邀请（A6/A11）。
+//
+// 用户 2026-12-04 Q2：系统管理员在默认空间完全没有行时自动加入 admin
+// （不是 viewer），密码登录、OIDC、refresh 三处一致；普通用户仍是 viewer。
 func (s *userService) ensureDefaultSpaceMembership(
 	ctx context.Context,
 	user *types.User,
@@ -235,7 +238,11 @@ func (s *userService) ensureDefaultSpaceMembership(
 	if !ok {
 		return nil, false, errors.New("membership service cannot join the default workspace")
 	}
-	joined, err := joiner.JoinDefaultSpace(ctx, user.ID, tenantID, role)
+	joinRole := role
+	if user.IsSystemAdmin {
+		joinRole = types.TenantRoleAdmin
+	}
+	joined, err := joiner.JoinDefaultSpace(ctx, user.ID, tenantID, joinRole)
 	return joined, false, err
 }
 
