@@ -31,7 +31,7 @@ func TestP2R11R4UpgradeDecisionUsesSameReadAsCAS(t *testing.T) {
 
 	wrapped := &p2r11MemberService{real: env.members}
 	wrapped.updateRoleHook = func(
-		_ context.Context, uid string, tenantID uint64, role types.TenantRole,
+		_ context.Context, _ string, _ uint64, _ types.TenantRole,
 	) error {
 		// 在「只升不降」判断之后、CAS 读取之前，另一位管理员完成所有权转移，
 		// 受邀人已成为该空间唯一 owner（owner > admin）。
