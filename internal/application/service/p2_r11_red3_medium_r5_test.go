@@ -24,7 +24,7 @@ import (
 // p2r11Red3ZeroRowRoleRepo 读到的当前角色是 viewer，但条件 UPDATE 影响 0 行。
 type p2r11Red3ZeroRowRoleRepo struct {
 	interfaces.TenantMemberRepository
-	current *types.TenantMember
+	current  *types.TenantMember
 	getCalls int
 }
 
