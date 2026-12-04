@@ -63,6 +63,36 @@ func (s *p2r10HB2MemberService) UpdateRole(
 	return nil
 }
 
+// UpdateRoleWithResult 转发真实结果化改角色，并在同一时点触发 concurrentChange：
+// 写后镜像取自真实写入结果，之后的并发移除不会被条件补偿复活（H-B2-2）。
+func (s *p2r10HB2MemberService) UpdateRoleWithResult(
+	ctx context.Context,
+	userID string,
+	tenantID uint64,
+	role types.TenantRole,
+) (types.MembershipWriteResult, error) {
+	if s.updateErr != nil {
+		if s.concurrentChange != nil {
+			s.concurrentChange(ctx, userID, tenantID)
+		}
+		return types.MembershipWriteResult{}, s.updateErr
+	}
+	updater, ok := s.real.(membershipRoleUpdaterWithResult)
+	if !ok {
+		return types.MembershipWriteResult{},
+			errors.New("real member service cannot update role with result")
+	}
+	result, err := updater.UpdateRoleWithResult(ctx, userID, tenantID, role)
+	if err != nil {
+		return result, err
+	}
+	if s.concurrentChange != nil {
+		s.concurrentChange(ctx, userID, tenantID)
+	}
+	s.updated = true
+	return result, nil
+}
+
 func (s *p2r10HB2MemberService) GetMembership(
 	ctx context.Context,
 	userID string,
@@ -97,6 +127,22 @@ func (s *p2r10HB2MemberService) compensateInvitationMembership(
 		return errors.New("real member service cannot compensate")
 	}
 	return compensator.compensateInvitationMembership(ctx, userID, tenantID, previous)
+}
+
+// compensateInvitationMembershipForWrite 转发真实服务的条件补偿（A1 主路径）。
+func (s *p2r10HB2MemberService) compensateInvitationMembershipForWrite(
+	ctx context.Context,
+	userID string,
+	tenantID uint64,
+	previous *types.TenantMember,
+	written *types.TenantMember,
+) error {
+	compensator, ok := s.real.(invitationMembershipScopedCompensator)
+	if !ok {
+		return errors.New("real member service cannot compensate confirmed write")
+	}
+	return compensator.compensateInvitationMembershipForWrite(
+		ctx, userID, tenantID, previous, written)
 }
 
 // H-B2-1（预期红）：接受前 viewer；本请求 UpdateRole 未写库即报错，期间并发
@@ -180,6 +226,8 @@ func timeNowForP2R10() time.Time {
 
 // 编译期确认包装类型满足窄接口，避免 ② 改接口后测试静默跳过补偿。
 var (
-	_ invitationMembershipCompensator = (*p2r10HB2MemberService)(nil)
-	_ archivedMembershipServiceReader = (*p2r10HB2MemberService)(nil)
+	_ invitationMembershipCompensator       = (*p2r10HB2MemberService)(nil)
+	_ archivedMembershipServiceReader       = (*p2r10HB2MemberService)(nil)
+	_ membershipRoleUpdaterWithResult       = (*p2r10HB2MemberService)(nil)
+	_ invitationMembershipScopedCompensator = (*p2r10HB2MemberService)(nil)
 )

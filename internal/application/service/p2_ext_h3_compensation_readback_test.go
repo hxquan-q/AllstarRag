@@ -46,15 +46,47 @@ type p2ExtArchivedRepo interface {
 	) (*types.TenantMember, error)
 }
 
+// p2ExtReviveWithResultRepo / p2ExtConditionalRestoreRepo / p2ExtConditionalPurger
+// 对应 R11 A1 新增的生产可选窄接口；替身必须转发，才能让接受路径走真实结果
+// 语义与条件补偿（PITFALLS D-7），而不是因为替身缺能力退回旧路径。
+type p2ExtReviveWithResultRepo interface {
+	ReviveInvitationMembershipWithResult(
+		ctx context.Context,
+		previous *types.TenantMember,
+		role types.TenantRole,
+		invitedBy *string,
+	) (types.MembershipWriteResult, error)
+}
+
+type p2ExtConditionalRestoreRepo interface {
+	RestoreInvitationMembershipIfUnchanged(
+		ctx context.Context,
+		previous *types.TenantMember,
+		written *types.TenantMember,
+	) error
+}
+
+type p2ExtConditionalPurgeRepo interface {
+	PurgeInvitationMembershipIfUnchanged(
+		ctx context.Context,
+		userID string,
+		tenantID uint64,
+		written *types.TenantMember,
+	) error
+}
+
 // p2ExtReadbackFailRepo 包住真实仓储：Revive 真实写入（含真实回读）后，
 // 对前 N 次调用返回「回读失败」，模拟「写已提交、随后回读报错」。
 // 补偿所需的 Restore / GetIncludingDeleted 转发真实仓储。
 type p2ExtReadbackFailRepo struct {
 	interfaces.TenantMemberRepository
-	revive        p2ExtReviveRepo
-	restore       p2ExtRestoreRepo
-	archived      p2ExtArchivedRepo
-	failRemaining int
+	revive             p2ExtReviveRepo
+	reviveWithResult   p2ExtReviveWithResultRepo
+	restore            p2ExtRestoreRepo
+	conditionalRestore p2ExtConditionalRestoreRepo
+	conditionalPurge   p2ExtConditionalPurgeRepo
+	archived           p2ExtArchivedRepo
+	failRemaining      int
 }
 
 func (r *p2ExtReadbackFailRepo) ReviveInvitationMembership(
@@ -80,6 +112,45 @@ func (r *p2ExtReadbackFailRepo) RestoreInvitationMembership(
 	previous *types.TenantMember,
 ) error {
 	return r.restore.RestoreInvitationMembership(ctx, previous)
+}
+
+// ReviveInvitationMembershipWithResult 转发真实仓储的结果化复活；写入已提交
+// 后注入一次性回读错误，但仍返回 Changed=true 与 After（终态镜像），让
+// 生产补偿按写后状态条件恢复。
+func (r *p2ExtReadbackFailRepo) ReviveInvitationMembershipWithResult(
+	ctx context.Context,
+	previous *types.TenantMember,
+	role types.TenantRole,
+	invitedBy *string,
+) (types.MembershipWriteResult, error) {
+	result, err := r.reviveWithResult.ReviveInvitationMembershipWithResult(
+		ctx, previous, role, invitedBy)
+	if err != nil {
+		return result, err
+	}
+	if r.failRemaining > 0 {
+		r.failRemaining--
+		// 写入已经成功（真实仓储已完成 update），这里只伪造回读失败。
+		return result, errors.New("revive invitation membership read-back failed (injected)")
+	}
+	return result, nil
+}
+
+func (r *p2ExtReadbackFailRepo) RestoreInvitationMembershipIfUnchanged(
+	ctx context.Context,
+	previous *types.TenantMember,
+	written *types.TenantMember,
+) error {
+	return r.conditionalRestore.RestoreInvitationMembershipIfUnchanged(ctx, previous, written)
+}
+
+func (r *p2ExtReadbackFailRepo) PurgeInvitationMembershipIfUnchanged(
+	ctx context.Context,
+	userID string,
+	tenantID uint64,
+	written *types.TenantMember,
+) error {
+	return r.conditionalPurge.PurgeInvitationMembershipIfUnchanged(ctx, userID, tenantID, written)
 }
 
 func (r *p2ExtReadbackFailRepo) GetIncludingDeleted(
@@ -115,11 +186,20 @@ func TestP2ExtH3ReviveReadbackFailureCompensates(t *testing.T) {
 	require.True(t, ok, "真实仓储必须实现 RestoreInvitationMembership")
 	archived, ok := realRepo.(p2ExtArchivedRepo)
 	require.True(t, ok, "真实仓储必须能读取含软删行")
+	reviveWithResult, ok := realRepo.(p2ExtReviveWithResultRepo)
+	require.True(t, ok, "真实仓储必须实现 ReviveInvitationMembershipWithResult")
+	conditionalRestore, ok := realRepo.(p2ExtConditionalRestoreRepo)
+	require.True(t, ok, "真实仓储必须实现 RestoreInvitationMembershipIfUnchanged")
+	conditionalPurge, ok := realRepo.(p2ExtConditionalPurgeRepo)
+	require.True(t, ok, "真实仓储必须实现 PurgeInvitationMembershipIfUnchanged")
 
 	wrapped := &p2ExtReadbackFailRepo{
 		TenantMemberRepository: realRepo,
 		revive:                 revive,
+		reviveWithResult:       reviveWithResult,
 		restore:                restore,
+		conditionalRestore:     conditionalRestore,
+		conditionalPurge:       conditionalPurge,
 		archived:               archived,
 		failRemaining:          1,
 	}
@@ -184,6 +264,31 @@ func (s *p2ExtReadbackFailMemberService) UpdateRole(
 	return nil
 }
 
+// UpdateRoleWithResult 转发真实服务的结果化改角色；首次成功写入后仍注入
+// 一次性回读失败，保持与旧 UpdateRole 相同的夹具语义（断言不变）。
+func (s *p2ExtReadbackFailMemberService) UpdateRoleWithResult(
+	ctx context.Context,
+	userID string,
+	tenantID uint64,
+	role types.TenantRole,
+) (types.MembershipWriteResult, error) {
+	updater, ok := s.real.(membershipRoleUpdaterWithResult)
+	if !ok {
+		return types.MembershipWriteResult{},
+			errors.New("real member service cannot update role with result")
+	}
+	result, err := updater.UpdateRoleWithResult(ctx, userID, tenantID, role)
+	if err != nil {
+		return result, err
+	}
+	// 一次性注入：只有第一次成功写入后的回读失败；补偿后的重试正常成功。
+	if !s.injected {
+		s.injected = true
+		s.readbackRemaining++
+	}
+	return result, nil
+}
+
 func (s *p2ExtReadbackFailMemberService) GetMembership(
 	ctx context.Context,
 	userID string,
@@ -211,6 +316,23 @@ func (s *p2ExtReadbackFailMemberService) compensateInvitationMembership(
 		return errors.New("real member service cannot compensate")
 	}
 	return compensator.compensateInvitationMembership(ctx, userID, tenantID, previous)
+}
+
+// compensateInvitationMembershipForWrite 转发真实服务的条件补偿（A1 主路径）：
+// 只恢复仍等于写后镜像的行。
+func (s *p2ExtReadbackFailMemberService) compensateInvitationMembershipForWrite(
+	ctx context.Context,
+	userID string,
+	tenantID uint64,
+	previous *types.TenantMember,
+	written *types.TenantMember,
+) error {
+	compensator, ok := s.real.(invitationMembershipScopedCompensator)
+	if !ok {
+		return errors.New("real member service cannot compensate confirmed write")
+	}
+	return compensator.compensateInvitationMembershipForWrite(
+		ctx, userID, tenantID, previous, written)
 }
 
 // H3-2（预期红）：既有 active viewer 按邀请升级 admin，UpdateRole 写入

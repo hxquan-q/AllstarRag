@@ -23,6 +23,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 // p2r11ActivateHook / p2r11ReviveHook 把较长的函数类型拆成具名类型，
@@ -88,6 +89,35 @@ func (s *p2r11MemberService) UpdateRole(
 	return s.real.UpdateRole(ctx, userID, tenantID, role)
 }
 
+// p2r11ConcurrentAlreadyApplied 区分钩子返回的「并发已达成」与「写库前真实
+// 失败」：前者要继续走真实结果方法，由 Changed=false 判定 no-op；后者必须
+// 原样返回，不能把未发生的写入补上。
+func p2r11ConcurrentAlreadyApplied(err error) bool {
+	return errors.Is(err, ErrMembershipAlreadyExists) || errors.Is(err, gorm.ErrRecordNotFound)
+}
+
+// UpdateRoleWithResult 在真实结果方法内同样触发 updateRoleHook：钩子只负责
+// 制造并发写入的副作用，本请求是否真的写库仍由真实结果的 Changed 判定。
+func (s *p2r11MemberService) UpdateRoleWithResult(
+	ctx context.Context,
+	userID string,
+	tenantID uint64,
+	role types.TenantRole,
+) (types.MembershipWriteResult, error) {
+	if s.updateRoleHook != nil {
+		if err := s.updateRoleHook(ctx, userID, tenantID, role); err != nil &&
+			!p2r11ConcurrentAlreadyApplied(err) {
+			return types.MembershipWriteResult{}, err
+		}
+	}
+	updater, ok := s.real.(membershipRoleUpdaterWithResult)
+	if !ok {
+		return types.MembershipWriteResult{},
+			errors.New("real member service cannot update role with result")
+	}
+	return updater.UpdateRoleWithResult(ctx, userID, tenantID, role)
+}
+
 func (s *p2r11MemberService) activateInvited(
 	ctx context.Context,
 	userID string,
@@ -105,6 +135,30 @@ func (s *p2r11MemberService) activateInvited(
 	return activator.activateInvited(ctx, userID, tenantID, role, invitedBy)
 }
 
+// activateInvitedWithResult 在真实结果方法内触发 activateInvitedHook；钩子
+// 的「并发已达成」错误继续由真实结果的 Changed=false 表达（A1-4）。
+func (s *p2r11MemberService) activateInvitedWithResult(
+	ctx context.Context,
+	memberID uint64,
+	userID string,
+	tenantID uint64,
+	role types.TenantRole,
+	invitedBy *string,
+) (types.MembershipWriteResult, error) {
+	if s.activateInvitedHook != nil {
+		if _, err := s.activateInvitedHook(ctx, userID, tenantID, role, invitedBy); err != nil &&
+			!p2r11ConcurrentAlreadyApplied(err) {
+			return types.MembershipWriteResult{}, err
+		}
+	}
+	activator, ok := s.real.(invitedMemberActivatorWithResult)
+	if !ok {
+		return types.MembershipWriteResult{},
+			errors.New("real member service cannot activate invited membership with result")
+	}
+	return activator.activateInvitedWithResult(ctx, memberID, userID, tenantID, role, invitedBy)
+}
+
 func (s *p2r11MemberService) reviveInvitationMembership(
 	ctx context.Context,
 	previous *types.TenantMember,
@@ -119,6 +173,29 @@ func (s *p2r11MemberService) reviveInvitationMembership(
 		return nil, errors.New("real member service cannot revive invitation membership")
 	}
 	return reviver.reviveInvitationMembership(ctx, previous, role, invitedBy)
+}
+
+// reviveInvitationMembershipWithResult 在真实结果方法内触发 reviveHook；
+// 并发已复活（旧路径返回 gorm.ErrRecordNotFound）必须继续由真实结果判定
+// Changed=false（A1-5b），不能当作写库前失败跳过。
+func (s *p2r11MemberService) reviveInvitationMembershipWithResult(
+	ctx context.Context,
+	previous *types.TenantMember,
+	role types.TenantRole,
+	invitedBy *string,
+) (types.MembershipWriteResult, error) {
+	if s.reviveHook != nil {
+		if _, err := s.reviveHook(ctx, previous, role, invitedBy); err != nil &&
+			!p2r11ConcurrentAlreadyApplied(err) {
+			return types.MembershipWriteResult{Before: previous}, err
+		}
+	}
+	reviver, ok := s.real.(invitationMembershipReviverWithResult)
+	if !ok {
+		return types.MembershipWriteResult{Before: previous},
+			errors.New("real member service cannot revive invitation membership with result")
+	}
+	return reviver.reviveInvitationMembershipWithResult(ctx, previous, role, invitedBy)
 }
 
 func (s *p2r11MemberService) getMembershipIncludingDeleted(
@@ -145,12 +222,32 @@ func (s *p2r11MemberService) compensateInvitationMembership(
 	return compensator.compensateInvitationMembership(ctx, userID, tenantID, previous)
 }
 
+// compensateInvitationMembershipForWrite 转发真实服务的条件补偿（A1 主路径）。
+func (s *p2r11MemberService) compensateInvitationMembershipForWrite(
+	ctx context.Context,
+	userID string,
+	tenantID uint64,
+	previous *types.TenantMember,
+	written *types.TenantMember,
+) error {
+	compensator, ok := s.real.(invitationMembershipScopedCompensator)
+	if !ok {
+		return errors.New("real member service cannot compensate confirmed invitation write")
+	}
+	return compensator.compensateInvitationMembershipForWrite(
+		ctx, userID, tenantID, previous, written)
+}
+
 // 编译期确认包装类型满足生产可选窄接口，避免 ② 调整接口后测试静默跳过。
 var (
-	_ invitedMemberActivator          = (*p2r11MemberService)(nil)
-	_ invitationMembershipReviver     = (*p2r11MemberService)(nil)
-	_ archivedMembershipServiceReader = (*p2r11MemberService)(nil)
-	_ invitationMembershipCompensator = (*p2r11MemberService)(nil)
+	_ invitedMemberActivator                = (*p2r11MemberService)(nil)
+	_ invitationMembershipReviver           = (*p2r11MemberService)(nil)
+	_ archivedMembershipServiceReader       = (*p2r11MemberService)(nil)
+	_ invitationMembershipCompensator       = (*p2r11MemberService)(nil)
+	_ membershipRoleUpdaterWithResult       = (*p2r11MemberService)(nil)
+	_ invitedMemberActivatorWithResult      = (*p2r11MemberService)(nil)
+	_ invitationMembershipReviverWithResult = (*p2r11MemberService)(nil)
+	_ invitationMembershipScopedCompensator = (*p2r11MemberService)(nil)
 )
 
 // A1-1（预期红）：接受前快照 viewer；Accept 读取快照后、UpdateRole 前，另一位
