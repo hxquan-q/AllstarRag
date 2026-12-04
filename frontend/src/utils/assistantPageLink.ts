@@ -3,6 +3,7 @@ import type {
   AssistantModelDraft,
   AssistantPageDraft,
 } from '@/stores/assistant'
+import { isHiddenSingleTenantPath } from '../router/singleTenantHiddenRoutes'
 
 /** The open_page tool's result: a checked link, optionally with a form to fill in. */
 export interface AssistantPageLink {
@@ -41,20 +42,6 @@ export function pageLinkReturnPath(
   // 返回路径，否则「返回」按钮会跳到死链。
   if (options.singleTenant === true && isHiddenSingleTenantPath(path)) return ''
   return path
-}
-
-/** 单租户守卫会拦截的路径（只用于过滤链接，不做权限判定）。 */
-function isHiddenSingleTenantPath(path: string): boolean {
-  const [rawPath, rawQuery = ''] = path.split('?')
-  const normalized = rawPath.trim().toLowerCase().replace(/\/{2,}/g, '/').replace(/\/+$/, '') || '/'
-  if (
-    normalized === '/platform/organizations' ||
-    normalized === '/platform/tenant' ||
-    normalized === '/join'
-  ) return true
-  if (normalized !== '/platform/settings') return false
-  const section = (new URLSearchParams(rawQuery).get('section') || '').trim().toLowerCase()
-  return section === 'tenant' || section === 'members'
 }
 
 export interface PageLinkLocation {
