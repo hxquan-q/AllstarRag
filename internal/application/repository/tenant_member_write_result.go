@@ -20,7 +20,6 @@ import (
 	"time"
 
 	"github.com/Tencent/WeKnora/internal/types"
-	"gorm.io/gorm"
 )
 
 // UpdateRoleWithResult 只在行仍是 expectedRole、目标角色不同、且行为 active
