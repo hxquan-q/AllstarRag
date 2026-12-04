@@ -133,11 +133,13 @@ func (s *tenantInvitationService) compensateAcceptedMembership(
 			inv.ID)
 		return
 	}
-	// B-M2：角色/成员写入成功但最终没有接受成功（回读或 mark 失败、或随后
-	// 被补偿回滚），必须补一条非 success 审计，不能只留下「升级成功」的假象。
-	s.emitInvitationCompensationAudit(ctx, inv, userID)
 	compCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 	defer cancel()
+	// B-M2：角色/成员写入成功但最终没有接受成功（回读或 mark 失败、或随后
+	// 被补偿回滚），必须补一条非 success 审计，不能只留下「升级成功」的假象。
+	// AUD-61A7：审计与补偿清理同口径，使用脱离请求取消的 compCtx；请求已
+	// 取消时用原 ctx 写会直接失败，失败审计丢失。
+	s.emitInvitationCompensationAudit(compCtx, inv, userID)
 	if scoped, ok := s.memberSvc.(invitationMembershipScopedCompensator); ok {
 		if err := scoped.compensateInvitationMembershipForWrite(
 			compCtx, userID, inv.TenantID, previous, written,
