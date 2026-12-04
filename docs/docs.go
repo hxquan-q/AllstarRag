@@ -13756,7 +13756,7 @@ const docTemplate = `{
                         }
                     },
                     "409": {
-                        "description": "已属于其他空间（一号一空间）或邀请已失效/已处理",
+                        "description": "已属于其他空间（一号一空间）、邀请已失效/已处理，或成员角色并发变化（刷新后重试）",
                         "schema": {
                             "type": "object",
                             "additionalProperties": true
