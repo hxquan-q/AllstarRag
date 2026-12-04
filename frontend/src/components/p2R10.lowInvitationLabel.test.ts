@@ -54,7 +54,7 @@ function render(singleTenant: boolean): string {
   }
   const nodes: VNode[] = renderWith(vm, renderDialog)
   return flatten(nodes)
-    .map(n => (typeof n.children === 'string' ? n.children : ''))
+    .map(n => (n.type === vue.Text && typeof n.children === 'string' ? n.children : ''))
     .join(' ')
 }
 
