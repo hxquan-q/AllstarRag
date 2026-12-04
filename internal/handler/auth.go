@@ -707,6 +707,9 @@ func (h *AuthHandler) Logout(c *gin.Context) {
 // RefreshToken godoc
 // @Summary      刷新令牌
 // @Description  使用刷新令牌获取新的访问令牌
+// @Description  单租户外壳开启时，仅当用户仍是默认空间的 active 成员才换发默认空间身份；
+// @Description  已移除、停用或只有待接受邀请的用户保持受限会话（tenant_id=0），
+// @Description  需重新登录或先接受邀请后再发起请求。
 // @Tags         认证
 // @Accept       json
 // @Produce      json
