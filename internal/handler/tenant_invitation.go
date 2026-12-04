@@ -596,7 +596,7 @@ func (h *TenantInvitationHandler) CountMyPendingInvitations(c *gin.Context) {
 // @Failure      400  {object}  map[string]interface{}  "邀请角色已不可分配（历史 owner/contributor）"
 // @Failure      403  {object}  map[string]interface{}  "不是邀请接收人"
 // @Failure      404  {object}  map[string]interface{}  "邀请不存在"
-// @Failure      409  {object}  map[string]interface{}  "已属于其他空间（一号一空间）或邀请已失效/已处理"
+// @Failure      409  {object}  map[string]interface{}  "已属于其他空间（一号一空间）、邀请已失效/已处理，或成员角色并发变化（刷新后重试）"
 // @Failure      500  {object}  map[string]interface{}  "内部错误"
 // @Security     Bearer
 // @Router       /me/invitations/{inv_id}/accept [post]
@@ -625,6 +625,9 @@ func (h *TenantInvitationHandler) AcceptMyInvitation(c *gin.Context) {
 			_ = c.Error(apperrors.NewConflictError(err.Error()))
 		case errors.Is(err, service.ErrUserAlreadyInSpace):
 			_ = c.Error(apperrors.NewConflictError(err.Error()))
+		case errors.Is(err, service.ErrMembershipChanged):
+			_ = c.Error(apperrors.NewConflictError(
+				"membership role changed, refresh and retry"))
 		case errors.Is(err, service.ErrInvitationRoleNotAssignable):
 			_ = c.Error(apperrors.NewValidationError(err.Error()))
 		default:

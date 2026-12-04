@@ -46,17 +46,6 @@ type invitedMemberActivator interface {
 	) (*types.TenantMember, error)
 }
 
-// invitedMemberActivatorRepo 是仓储层激活 invited 行能力的可选窄接口。
-type invitedMemberActivatorRepo interface {
-	ActivateInvited(
-		ctx context.Context,
-		userID string,
-		tenantID uint64,
-		role types.TenantRole,
-		invitedBy *string,
-	) (*types.TenantMember, error)
-}
-
 // activateInvited 保留旧签名：条件更新与结果判断在
 // activateInvitedWithResult（A1）。仓储不支持该能力时退回「已是成员」语义，
 // 由调用方幂等处理。
