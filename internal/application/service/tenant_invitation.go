@@ -335,12 +335,12 @@ func (s *tenantInvitationService) acceptUnderUserLock(
 	if err != nil {
 		return nil, err
 	}
-	member, written, addErr := s.addMembershipFromSnapshot(
+	member, written, compensationPrevious, addErr := s.addMembershipFromSnapshot(
 		ctx, inv, previous, func() (types.MembershipWriteResult, error) {
 			return s.addInviteeMembershipWithResult(ctx, writer, inv, inv.InviteeUserID)
 		})
 	return s.acceptNewInvitationMembership(
-		ctx, inv, inv.InviteeUserID, previous, member, written, addErr)
+		ctx, inv, inv.InviteeUserID, compensationPrevious, member, written, addErr)
 }
 
 // acceptWithoutUserLock 是会员服务替身不支持锁内写入时的回退路径。
@@ -369,12 +369,12 @@ func (s *tenantInvitationService) acceptWithoutUserLock(
 	if err != nil {
 		return nil, err
 	}
-	member, written, addErr := s.addMembershipFromSnapshot(
+	member, written, compensationPrevious, addErr := s.addMembershipFromSnapshot(
 		ctx, inv, previous, func() (types.MembershipWriteResult, error) {
 			return s.addMemberForInvitation(ctx, inv, inv.InviteeUserID)
 		})
 	return s.acceptNewInvitationMembership(
-		ctx, inv, inv.InviteeUserID, previous, member, written, addErr)
+		ctx, inv, inv.InviteeUserID, compensationPrevious, member, written, addErr)
 }
 
 // MarkPendingAcceptedIfExists reconciles a stale per-user pending row when

@@ -220,8 +220,12 @@ func (s *tenantInvitationService) membershipSnapshotIncludingDeleted(
 
 // addMembershipFromSnapshot 按快照决定写入路径：预存软删行用复活旧行代替
 // 新建（SQLite 普通唯一索引不接受软删行占键，且用户已裁决保留旧行 ID）。
-// 返回 (成员, 本请求确认写入的状态, 错误)：written 为 nil 表示没有本请求的
-// 写入（含并发复活/激活），失败时补偿必须 no-op。
+// 返回 (成员, 本请求确认写入的状态, 补偿用写前镜像, 错误)：written 为 nil
+// 表示没有本请求的写入（含并发复活/激活），失败时补偿必须 no-op。
+//
+// 补偿用写前镜像（R3）：用结果化写入的 Before，而不是接受流程更早读取的
+// 快照。Create 的 Before=nil → 补偿清理本次新行；reactivation 的 Before 是
+// 写入时刻被替换的原行 → 补偿恢复它，不会被早快照恢复进新行 ID。
 //
 // add 是结果化写入：暂停行恢复/新建都会返回 Changed 与写后镜像，写入成功但
 // 回读失败时仍能把 written 交给补偿（A1-10）。复活必须走结果化能力，不再
@@ -231,29 +235,40 @@ func (s *tenantInvitationService) addMembershipFromSnapshot(
 	inv *types.TenantInvitation,
 	previous *types.TenantMember,
 	add func() (types.MembershipWriteResult, error),
-) (*types.TenantMember, *types.TenantMember, error) {
+) (*types.TenantMember, *types.TenantMember, *types.TenantMember, error) {
 	if previous != nil && previous.DeletedAt.Valid {
 		reviver, ok := s.memberSvc.(invitationMembershipReviverWithResult)
 		if !ok {
-			return nil, nil, errors.New(
-				"membership service cannot revive invitation membership with result")
+			return nil, nil, previous, errMembershipWriteResultUnsupported
 		}
 		result, err := reviver.reviveInvitationMembershipWithResult(
 			ctx, previous, inv.Role, inv.InvitedBy)
 		if err != nil {
-			return nil, writtenAfterResult(result), err
+			return nil, writtenAfterResult(result), compensationSnapshot(result, previous), err
 		}
 		if !result.Changed {
 			// 并发已复活：按「已是成员」交给既有幂等分支回读。
-			return nil, nil, ErrMembershipAlreadyExists
+			return nil, nil, previous, ErrMembershipAlreadyExists
 		}
-		return resultMember(result), result.After, nil
+		return resultMember(result), result.After, compensationSnapshot(result, previous), nil
 	}
 	result, err := add()
 	if err != nil {
-		return nil, writtenAfterResult(result), err
+		return nil, writtenAfterResult(result), compensationSnapshot(result, previous), err
 	}
-	return resultMember(result), result.After, nil
+	return resultMember(result), result.After, compensationSnapshot(result, previous), nil
+}
+
+// compensationSnapshot 选补偿用的写前镜像：本请求确认写入时用结果化写入的
+// Before（Create 为 nil），未写入时保留调用方快照（补偿本就不会执行）。
+func compensationSnapshot(
+	result types.MembershipWriteResult,
+	fallback *types.TenantMember,
+) *types.TenantMember {
+	if result.Changed {
+		return result.Before
+	}
+	return fallback
 }
 
 // writtenAfterResult 把写入结果转换成补偿用的写后镜像：只有确认写入时返回。
