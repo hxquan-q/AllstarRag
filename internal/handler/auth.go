@@ -710,7 +710,7 @@ func (h *AuthHandler) Logout(c *gin.Context) {
 // @Description  单租户外壳开启时，refresh 只延续用户已有的默认空间 active 成员行：
 // @Description  该行仍 active 时按默认空间签发；已移除、停用、软删或仅有待接受邀请
 // @Description  （没有 active 行）时保持受限会话（tenant_id=0），且不会补建成员行。
-// @Description  接受邀请后需重新登录，refresh 才会拿到有效的默认空间身份。
+// @Description  接受邀请且成员已激活后，可用仍有效的刷新令牌换发默认空间身份。
 // @Tags         认证
 // @Accept       json
 // @Produce      json
