@@ -112,7 +112,7 @@ func TestP2R10HB2NoWriteDoesNotRevertConcurrentRole(t *testing.T) {
 	invID := env.seedInvitation(t, r8DefaultTenant, userID, types.TenantRoleAdmin)
 
 	wrapped := &p2r10HB2MemberService{real: env.members}
-	wrapped.concurrentChange = func(ctx context.Context, uid string, tenantID uint64) {
+	wrapped.concurrentChange = func(_ context.Context, _ string, _ uint64) {
 		// 另一位管理员在窗口期把角色改为 admin（独立写入，会刷新 updated_at）。
 		require.NoError(t, env.db.Model(&types.TenantMember{}).
 			Where("id = ?", seeded.ID).
@@ -150,7 +150,7 @@ func TestP2R10HB2ConcurrentRemoveNotRevived(t *testing.T) {
 	invID := env.seedInvitation(t, r8DefaultTenant, userID, types.TenantRoleAdmin)
 
 	wrapped := &p2r10HB2MemberService{real: env.members}
-	wrapped.concurrentChange = func(ctx context.Context, uid string, tenantID uint64) {
+	wrapped.concurrentChange = func(ctx context.Context, _ string, tenantID uint64) {
 		// 本请求写入成功后，另一位 owner 立即把该成员移除（真实软删路径）。
 		removeCtx := context.WithValue(ctx, types.UserIDContextKey, removerID)
 		removeCtx = context.WithValue(removeCtx, types.TenantRoleContextKey, types.TenantRoleOwner)
@@ -179,5 +179,7 @@ func timeNowForP2R10() time.Time {
 }
 
 // 编译期确认包装类型满足窄接口，避免 ② 改接口后测试静默跳过补偿。
-var _ invitationMembershipCompensator = (*p2r10HB2MemberService)(nil)
-var _ archivedMembershipServiceReader = (*p2r10HB2MemberService)(nil)
+var (
+	_ invitationMembershipCompensator = (*p2r10HB2MemberService)(nil)
+	_ archivedMembershipServiceReader = (*p2r10HB2MemberService)(nil)
+)
