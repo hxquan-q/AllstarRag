@@ -25,12 +25,23 @@ export function normalizeSingleTenantSection(value: unknown): string {
   return typeof value === 'string' ? value.trim().toLowerCase() : ''
 }
 
-/** 查询串取 section 值；非 URLSearchParams，保证零依赖且可在 vm 上下文运行。 */
+/** 查询串取 section 值；非 URLSearchParams，保证零依赖且可在 vm 上下文运行。
+ *  F-M3：与 Vue Router 解析同口径——先剥离 fragment（`members#details` 的
+ *  fragment 不参与值），并按 URL 解码后的 key 比较（`%73ection` 也是 section）。 */
 function sectionFromQuery(query: string): string {
-  for (const pair of query.split('&')) {
+  const hashIndex = query.indexOf('#')
+  const search = hashIndex >= 0 ? query.slice(0, hashIndex) : query
+  for (const pair of search.split('&')) {
     const separator = pair.indexOf('=')
     if (separator < 0) continue
-    if (pair.slice(0, separator) !== 'section') continue
+    const rawKey = pair.slice(0, separator)
+    let key = rawKey
+    try {
+      key = decodeURIComponent(rawKey)
+    } catch {
+      key = rawKey
+    }
+    if (key !== 'section') continue
     const raw = pair.slice(separator + 1).replace(/\+/g, ' ')
     try {
       return decodeURIComponent(raw)

@@ -65,6 +65,20 @@ export function pageLinkLocation(
   link: AssistantPageLink,
   options: PageLinkLocationOptions = {},
 ): PageLinkLocation | null {
+  const location = resolvePageLinkLocation(link, options)
+  if (!location) return null
+  // F-M4：与单租户路由守卫共用同一隐藏判定，隐藏分区不产出会被重定向的死链。
+  if (options.singleTenant === true
+    && isHiddenSingleTenantPath(location.path, location.query.section)) {
+    return null
+  }
+  return location
+}
+
+function resolvePageLinkLocation(
+  link: AssistantPageLink,
+  options: PageLinkLocationOptions,
+): PageLinkLocation | null {
   switch (link.page) {
     case 'knowledge_base':
       if (!link.knowledge_base_id) return null
@@ -97,11 +111,6 @@ export function pageLinkLocation(
         query: link.mcp_service_id ? { service_id: link.mcp_service_id } : {},
       }
     case 'settings':
-      // 单租户下空间信息/成员设置已隐藏，不产出会被守卫弹回的死链（C11）。
-      if (options.singleTenant === true) {
-        const section = (link.section || '').trim().toLowerCase()
-        if (section === 'tenant' || section === 'members') return null
-      }
       return {
         path: '/platform/settings',
         query: {
@@ -119,8 +128,6 @@ export function pageLinkLocation(
     case 'knowledge_bases':
       return { path: '/platform/knowledge-bases', query: {} }
     case 'organizations':
-      // 单租户下组织页已停用，不产出会被路由守卫弹回首页的死链（AC-2）。
-      if (options.singleTenant === true) return null
       return { path: '/platform/organizations', query: {} }
     case 'automations':
       return {

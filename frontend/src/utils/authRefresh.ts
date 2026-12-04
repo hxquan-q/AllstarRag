@@ -18,6 +18,8 @@ const AUTH_STORAGE_KEYS = [
   'weknora_memberships',
   // M3：归一锁存属于当前会话，清会话时必须一起清掉，重新登录后才会重归一。
   'weknora_single_tenant_normalized',
+  // F-M9：自动跳转标记也属于当前会话；清掉后下一次登录重新获得一次跳转机会。
+  'weknora_onboarding_auto_settings_redirected',
 ] as const
 
 let isRefreshing = false
@@ -79,6 +81,12 @@ export function clearAuthStorage() {
       // allow callers to reject waiting requests and redirect to login.
     }
   }
+  // F-M5：只清持久化键不够，Pinia 里的内存归一锁存仍是 true，同一 tab 原地
+  // 重新登录会跳过归一。动态 import 避免 utils <-> store 的静态循环依赖；
+  // 启动早期还没有活动 Pinia 时静默忽略（下一次 /auth/me 会重新归一）。
+  void import('../stores/auth')
+    .then(({ useAuthStore }) => { useAuthStore().resetSingleTenantNormalization() })
+    .catch(() => {})
 }
 
 export function forceReloginRedirect() {

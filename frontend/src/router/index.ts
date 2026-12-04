@@ -2,6 +2,7 @@ import { createRouter, createWebHistory } from 'vue-router'
 import { defineComponent } from 'vue'
 import type { RouteLocationNormalized } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
+import { useCapabilitiesStore } from '@/stores/capabilities'
 import { useDeploymentCapabilitiesStore } from '@/stores/deploymentCapabilities'
 import { autoSetup, userInfoFromApi } from '@/api/auth'
 import type { DeploymentCapabilityKey } from '@/config/deploymentCapabilities'
@@ -386,14 +387,24 @@ router.beforeEach(async (to, from, next) => {
   }
 
   // D3：系统管理员/跨租户超管没有成员记录时仍要能到达系统设置（只放行约定路径）。
-  // 这里定义成惰性判断，供恢复会话分支在 hydrateSessionFromToken 成功后调用，
-  // 读到的是本次 /auth/me 校准后的角色；普通页面与普通用户不享受豁免。
   // L-F1/M1F：豁免只在单租户外壳开启时生效；外壳关闭时后端 E3 窄放行会 409，
   // 必须维持旧行为（送回引导页）。
-  const isAdminSystemSettingsTarget = () =>
-    authStore.singleTenant === true
-    && to.path === '/platform/settings' && to.query.section === 'system-global'
+  const isAdminSystemSettingsPath = () =>
+    to.path === '/platform/settings' && to.query.section === 'system-global'
     && (authStore.isSystemAdmin || authStore.canAccessAllTenants)
+
+  // F-M2：冷启动 /auth/me 失败时 authStore.singleTenant 停在默认 false。对这一条
+  // 窄路径先用能力投影解析未知的外壳状态（与 singleTenantGuard 的 D5 回落同口径），
+  // 确认开启才放行；已确认关闭（loaded=true 且 singleTenant=false）仍回 onboarding。
+  const allowAdminSystemSettings = async (): Promise<boolean> => {
+    if (!isAdminSystemSettingsPath()) return false
+    if (authStore.singleTenant === true) return true
+    const capabilitiesStore = useCapabilitiesStore()
+    if (!capabilitiesStore.loaded) {
+      await capabilitiesStore.refresh()
+    }
+    return capabilitiesStore.singleTenant === true
+  }
 
   // 检查用户认证状态
   if (to.meta.requiresAuth !== false) {
@@ -402,7 +413,7 @@ router.beforeEach(async (to, from, next) => {
       if (restored) {
         next(
           !authStore.hasValidTenant && to.meta.requiresTenant !== false
-            && !isAdminSystemSettingsTarget()
+            && !(await allowAdminSystemSettings())
             ? '/onboarding/workspace'
             : to.fullPath,
         )
@@ -430,7 +441,7 @@ router.beforeEach(async (to, from, next) => {
   }
 
   // D3：系统管理员/跨租户超管没有成员记录时仍要能到达系统设置（只放行约定路径）。
-  const adminSystemSettings = isAdminSystemSettingsTarget()
+  const adminSystemSettings = await allowAdminSystemSettings()
   if (to.meta.requiresTenant !== false && !authStore.hasValidTenant && !adminSystemSettings) {
     next('/onboarding/workspace')
     return
