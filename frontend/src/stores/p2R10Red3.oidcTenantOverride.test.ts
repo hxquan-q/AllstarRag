@@ -141,6 +141,12 @@ async function mountAppWithOidcUser(
       MessagePlugin: { success() {}, error() {} },
       NotifyPlugin: { info() {}, error() {} },
     },
+    'tdesign-vue-next/esm/locale/en_US': { default: {} },
+    'tdesign-vue-next/esm/locale/zh_CN': { default: {} },
+    'tdesign-vue-next/esm/locale/ko_KR': { default: {} },
+    'tdesign-vue-next/esm/locale/ja_JP': { default: {} },
+    'tdesign-vue-next/esm/locale/ru_RU': { default: {} },
+    'tdesign-vue-next/esm/locale/zh_TW': { default: {} },
     '@/stores/auth': { useAuthStore: () => store },
     '@/stores/capabilities': {
       useCapabilitiesStore: () => ({ singleTenant: false, loaded: false, refresh() {}, reset() {} }),
