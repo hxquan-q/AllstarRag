@@ -15,15 +15,11 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test, { type TestContext } from 'node:test'
 import * as vue from 'vue'
-import { fixture } from '../test-utils/vueFixture.ts'
+import { fixture as createFixture } from '../test-utils/vueFixture.ts'
 
 const SOURCE = new URL('./useListUrlState.ts', import.meta.url)
 
-function loadComposable(
-  t: TestContext,
-  query: Record<string, unknown>,
-) {
-  const f = fixture(t)
+function loadWithFixture(f: ReturnType<typeof createFixture>, query: Record<string, unknown>) {
   const replaces: unknown[] = []
   const route = { query, path: '/platform/knowledge-bases' }
   const { useListUrlState } = f.evaluate(readFileSync(SOURCE, 'utf8'), {
@@ -36,10 +32,15 @@ function loadComposable(
   return { useListUrlState, replaces }
 }
 
+function loadComposable(t: TestContext, query: Record<string, unknown>) {
+  return loadWithFixture(createFixture(t), query)
+}
+
 // LF2-1（预期红）：组织列表的 created/joined 书签在单租户下归一默认 scope。
 test('LF2-1 created/joined 在单租户下归一默认 scope', t => {
+  const f = createFixture(t)
   for (const legacy of ['created', 'joined']) {
-    const { useListUrlState } = loadComposable(t, { scope: legacy, q: '合同' })
+    const { useListUrlState } = loadWithFixture(f, { scope: legacy, q: '合同' })
     const state = useListUrlState({ defaultScope: 'all', singleTenant: true } as any)
     assert.equal(state.scope.value, 'all',
       `?scope=${legacy} 是组织列表 scope，单租户下必须归一 all`)
@@ -64,8 +65,9 @@ test('LF2-2 singleTenant 迟到翻转后 scope 重新归一', async t => {
 
 // LF2-3（守卫，预期绿）：关闭外壳时保留组织列表 scope。
 test('LF2-3 关闭外壳时保留 created/joined', t => {
+  const f = createFixture(t)
   for (const legacy of ['created', 'joined']) {
-    const { useListUrlState } = loadComposable(t, { scope: legacy })
+    const { useListUrlState } = loadWithFixture(f, { scope: legacy })
     const state = useListUrlState({ defaultScope: 'all', singleTenant: false } as any)
     assert.equal(state.scope.value, legacy, `关闭外壳时必须保留 ?scope=${legacy}`)
   }
