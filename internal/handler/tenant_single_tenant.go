@@ -21,19 +21,6 @@ type tenantSearchExcluder interface {
 	) ([]*types.Tenant, int64, error)
 }
 
-// platformTenantExists 判断平台资源空间是否真实存在（按主键读取）。
-// 供不支持查询层排除的旧服务修正用户侧搜索结果总数。
-func (h *TenantHandler) platformTenantExists(ctx context.Context, platformID uint64) bool {
-	if platformID == 0 {
-		return false
-	}
-	tenants, err := h.service.GetTenantsByIDs(ctx, []uint64{platformID})
-	if err != nil {
-		return false
-	}
-	return tenants[platformID] != nil
-}
-
 // platformTenantHidden 返回需要从用户侧列表隐藏的平台空间 ID；0 表示不过滤。
 func (h *TenantHandler) platformTenantHidden() uint64 {
 	if !h.tenantShellEnabled() || h.singleTenant == nil {

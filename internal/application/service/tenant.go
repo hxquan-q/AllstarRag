@@ -322,8 +322,9 @@ func (s *tenantService) SearchTenantsExcluding(
 	if excluder, ok := s.repo.(tenantSearchExcluderRepo); ok {
 		return excluder.SearchTenantsExcluding(ctx, keyword, tenantID, excludeID, page, pageSize)
 	}
-	// 旧仓储不支持查询层排除时退回既有搜索，由调用方过滤本页。
-	return s.SearchTenants(ctx, keyword, tenantID, page, pageSize)
+	// M7：仓储不支持查询层排除时直接报错。静默回退会把待排除的空间
+	// （平台资源空间）带进结果，且 COUNT 与分页口径不一致。
+	return nil, 0, errors.New("tenant repository does not support query-level exclusion")
 }
 
 // GetTenantByIDForUser gets a tenant by ID with permission check

@@ -1315,19 +1315,21 @@ func (h *TenantHandler) SearchTenants(c *gin.Context) {
 	platformID := h.platformTenantHidden()
 	var tenants []*types.Tenant
 	var total int64
-	excludedInQuery := false
-	if platformID != 0 && tenantID == platformID {
+	switch {
+	case platformID != 0 && tenantID == platformID:
 		// 显式搜索平台空间：过滤后必为空，不泄露其存在。
-		excludedInQuery = true
-	} else if platformID != 0 {
-		if excluder, ok := h.service.(tenantSearchExcluder); ok {
-			tenants, total, err = excluder.SearchTenantsExcluding(
-				ctx, keyword, tenantID, platformID, page, pageSize)
-			excludedInQuery = true
-		} else {
-			tenants, total, err = h.service.SearchTenants(ctx, keyword, tenantID, page, pageSize)
+		tenants, total = []*types.Tenant{}, 0
+	case platformID != 0:
+		// M7：只走服务层查询层排除（COUNT + 分页同一口径）。不再保留
+		// handler 端「先统计后过滤再猜 total」的回退。
+		excluder, ok := h.service.(tenantSearchExcluder)
+		if !ok {
+			c.Error(errors.NewInternalServerError("workspaces search requires query-level exclusion"))
+			return
 		}
-	} else {
+		tenants, total, err = excluder.SearchTenantsExcluding(
+			ctx, keyword, tenantID, platformID, page, pageSize)
+	default:
 		tenants, total, err = h.service.SearchTenants(ctx, keyword, tenantID, page, pageSize)
 	}
 	if err != nil {
@@ -1340,17 +1342,6 @@ func (h *TenantHandler) SearchTenants(c *gin.Context) {
 			c.Error(errors.NewInternalServerError("Failed to search workspaces").WithDetails(err.Error()))
 		}
 		return
-	}
-	if platformID != 0 && !excludedInQuery {
-		// 旧服务未在查询层排除：先过滤本页，再按「平台空间最多一条」修正总数
-		// （平台空间不在本页时旧口径仍会把它计入 total）。
-		before := len(tenants)
-		tenants = h.filterPlatformTenant(tenants)
-		total -= int64(before - len(tenants))
-		if before == len(tenants) && h.platformTenantExists(ctx, platformID) &&
-			total > int64(len(tenants)) {
-			total--
-		}
 	}
 
 	c.JSON(http.StatusOK, gin.H{

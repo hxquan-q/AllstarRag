@@ -20,20 +20,39 @@ import (
 // 回滚必须与请求生命周期解耦：客户端断开或 ctx 取消时仍要完成清理，
 // 否则会留下可登录的半成品账号。这里复用项目已有的短时清理模式
 // （独立 3s 上下文，与邀请名额释放同口径）。
+//
+// L-B1：物理删除失败时不能只记日志。外壳开启后，残留账号下次登录会被
+// 自动补进默认空间；这里退一步把账号置为不可登录（is_active=false），
+// 同样使用独立短时 ctx。UpdateUser 对 tenantless 行会 Omit is_active，
+// 所以必须走 SetUserActive。
 func rollbackNewlyCreatedUser(_ context.Context, svc interfaces.UserService, userID string) {
 	if userID == "" {
 		return
 	}
 	rollbackCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
+	var err error
 	if remover, ok := svc.(interfaces.NewlyCreatedUserRemover); ok {
-		if err := remover.RemoveNewlyCreatedUser(rollbackCtx, userID); err != nil {
-			logger.Errorf(rollbackCtx,
-				"hard-delete rollback of newly created user failed: user=%s err=%v", userID, err)
-		}
+		err = remover.RemoveNewlyCreatedUser(rollbackCtx, userID)
+	} else {
+		err = svc.DeleteUser(rollbackCtx, userID)
+	}
+	if err == nil {
 		return
 	}
-	if err := svc.DeleteUser(rollbackCtx, userID); err != nil {
-		logger.Warnf(rollbackCtx, "rollback of newly created user failed: user=%s err=%v", userID, err)
+	logger.Errorf(rollbackCtx,
+		"rollback delete of newly created user failed: user=%s err=%v", userID, err)
+	disableNewlyCreatedUser(svc, userID)
+}
+
+// disableNewlyCreatedUser 是删除失败后的兜底：把账号置为不可登录。
+// 用独立 ctx（删除失败可能已耗尽原回滚 ctx）；SetUserActive 会真正持久化
+// is_active 并吊销既有会话，失败只记日志。
+func disableNewlyCreatedUser(svc interfaces.UserService, userID string) {
+	disableCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if _, err := svc.SetUserActive(disableCtx, userID, "", false); err != nil {
+		logger.Errorf(disableCtx,
+			"disable rollback user failed: user=%s err=%v", userID, err)
 	}
 }
