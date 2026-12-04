@@ -61,17 +61,6 @@ type invitationMembershipConditionalRestorer interface {
 	) error
 }
 
-// invitationMembershipConditionalRestorer 是仓储「当前行仍等于写后状态才恢复
-// 快照」的可选窄接口（H-B2）。不改变主仓储接口，测试替身没有时退回无条件
-// 恢复由上层先做核对。
-type invitationMembershipConditionalRestorer interface {
-	RestoreInvitationMembershipIfUnchanged(
-		ctx context.Context,
-		previous *types.TenantMember,
-		written *types.TenantMember,
-	) error
-}
-
 // invitationMembershipConditionalPurger 是仓储「当前行仍是本次新建行才物理
 // 清理」的可选窄接口（H-B2）。
 type invitationMembershipConditionalPurger interface {
