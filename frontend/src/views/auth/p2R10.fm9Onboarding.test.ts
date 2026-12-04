@@ -157,11 +157,38 @@ test('F-M9-4 policy 失败分支可见「查看邀请」', async t => {
 })
 
 // F-M9-1（预期红）：会话失效清存储时，自动跳转标记一并清理。
-test('F-M9-1 clearAuthStorage 清理会话级自动跳转标记', t => {
-  const storage = makeStorage({ [AUTO_REDIRECT_KEY]: 'true' })
-  const f = fixture(t, storage)
+// P2-R10-OIDC-7D2A：WorkspaceOnboarding 实际写 sessionStorage（:186/:210），
+// 而 clearAuthStorage 只遍历 localStorage；必须按实际存储清理。
+test('F-M9-1 clearAuthStorage 清理会话级自动跳转标记（sessionStorage）', t => {
+  const local = makeStorage()
+  const session = makeStorage({ [AUTO_REDIRECT_KEY]: 'true' })
+  const f = fixture(t, local, session)
   const { clearAuthStorage } = f.evaluate(readFileSync(AUTH_REFRESH, 'utf8'), {})
   clearAuthStorage()
-  assert.equal(storage.getItem(AUTO_REDIRECT_KEY), null,
-    '自动跳转标记绑在浏览器 tab 上；会话失效（refresh 失败清会话）后必须清掉，下一次登录重新获得跳转机会')
+  assert.equal(session.getItem(AUTO_REDIRECT_KEY), null,
+    '自动跳转标记写在 sessionStorage；会话失效（refresh 失败清会话）后必须清掉，下一次登录重新获得跳转机会')
+})
+
+// F-M9-1-b（预期红）：同一标签页重新登录后不得再带旧会话的跳转标记。
+test('F-M9-1 同标签页重登：清理后引导页重新获得自动跳转机会', async t => {
+  const local = makeStorage()
+  const session = makeStorage({ [AUTO_REDIRECT_KEY]: 'true' })
+  const f = fixture(t, local, session)
+  const { clearAuthStorage } = f.evaluate(readFileSync(AUTH_REFRESH, 'utf8'), {})
+  clearAuthStorage()
+
+  // 清理后在同一 tab 重新走引导页：标记已消失，管理员应重新获得一次自动跳转。
+  const replaces: string[] = []
+  const auth = onboardingAuth()
+  f.component(ONBOARDING, {
+    'vue-router': { useRouter: () => ({ replace: async (path: string) => { replaces.push(path) } }) },
+    '@/stores/auth': { useAuthStore: () => auth },
+    '@/api/auth': { logout: async () => {} },
+  })
+  await flush()
+  await flush()
+  await flush()
+
+  assert.ok(replaces.includes(SETTINGS_PATH),
+    `清理会话后同标签页重登必须重新获得自动跳转机会，实际 replaces=${JSON.stringify(replaces)}`)
 })
