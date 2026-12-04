@@ -316,30 +316,6 @@ func (s *tenantMemberService) UpdateRoleWithResult(
 	return result, nil
 }
 
-// confirmRoleUpgradeApplied 在条件改角色影响 0 行时重读确认：只有当前行仍是
-// active 且角色不低于目标，才视为并发写入已达成；其它情况返回
-// ErrMembershipChanged，由调用方保持邀请 pending（H3 / medium）。
-func (s *tenantMemberService) confirmRoleUpgradeApplied(
-	ctx context.Context,
-	userID string,
-	tenantID uint64,
-	newRole types.TenantRole,
-	result types.MembershipWriteResult,
-) (types.MembershipWriteResult, error) {
-	current, err := s.repo.Get(ctx, userID, tenantID)
-	if err != nil {
-		return result, err
-	}
-	if current == nil {
-		return result, ErrMembershipNotFound
-	}
-	if current.Status != types.TenantMemberStatusActive ||
-		current.Role.Level() < newRole.Level() {
-		return result, ErrMembershipChanged
-	}
-	return result, nil
-}
-
 // updateRoleActiveConditional 按「写前角色 + 目标不同 + active + 未软删」
 // 条件改角色，是邀请升级路径的 active-only 专用能力。缺失结果化能力时报错。
 func (s *tenantMemberService) updateRoleActiveConditional(
