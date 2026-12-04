@@ -9772,7 +9772,7 @@ export default {
       transferBody: '選擇新的擁有者。目前擁有者將變為一般管理員。',
       transferTarget: '新的擁有者',
       transferTargetRequired: '請選擇新的擁有者',
-      platformUserDesc: '建立一個平台帳號；建立後是否立即擁有本系統存取權限取決於預設空間設定，密碼留空時由系統產生並只顯示一次。',
+      platformUserDesc: '建立一個平台帳號；建立後是否立即擁有本系統存取權限取決於系統預設設定，密碼留空時由系統產生並只顯示一次。',
       transferNoCandidates: '本系統暫無可交接的一般管理員，請先將目標提升為一般管理員',
     },
     tenantMember: {

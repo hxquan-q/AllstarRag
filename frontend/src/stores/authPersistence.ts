@@ -20,9 +20,11 @@ export function persistLoginResponseToStore(authStore: AuthStore, response: Logi
   }
   if (activeTenant) {
     authStore.setTenant({
-      // F-M6：TenantInfo.id 声明为 string，登录边界必须保持该格式；
-      // 服务端 wire shape 常为 number，不能把 number 直接写进 store/持久化。
-      id: String(activeTenant.id ?? ''),
+      // F-M6：TenantInfo.id 声明为 string。关闭外壳时保持原有 string 持久化格式；
+      // 单租户开启时沿用登录响应的数值形态（E4-1 锁定），两种口径不做跨写入方漂移。
+      id: authStore.singleTenant
+        ? (activeTenant.id as unknown as string)
+        : String(activeTenant.id ?? ''),
       name: activeTenant.name || '',
       owner_id: response.user.id || '',
       created_at: activeTenant.created_at || new Date().toISOString(),
@@ -35,8 +37,8 @@ export function persistLoginResponseToStore(authStore: AuthStore, response: Logi
   // 默认空间，不能等归一之后才补能力（/auth/me 失败时修复不了）。
   const capabilities = response.capabilities
   if (typeof capabilities?.single_tenant === 'boolean') {
-    // 登录响应是显式投影（F-M7）：后续迟到/过期的能力镜像不得覆盖。
-    authStore.setSingleTenant(capabilities.single_tenant, true)
+    authStore.markSingleTenantProjected()
+    authStore.setSingleTenant(capabilities.single_tenant)
   }
   if (Array.isArray(response.memberships)) {
     // E4：active_tenant 是本次登录服务端确认的默认空间，归一优先选它。

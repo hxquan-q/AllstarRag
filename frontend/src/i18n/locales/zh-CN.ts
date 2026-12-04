@@ -9775,7 +9775,7 @@ export default {
       transferBody: '选择新的拥有者。当前拥有者将变为普通管理员。',
       transferTarget: '新的拥有者',
       transferTargetRequired: '请选择新的拥有者',
-      platformUserDesc: '创建一个平台账号；创建后是否立即拥有本系统访问权限取决于默认空间配置，密码留空时由系统生成并只显示一次。',
+      platformUserDesc: '创建一个平台账号；创建后是否立即拥有本系统访问权限取决于系统默认配置，密码留空时由系统生成并只显示一次。',
       transferNoCandidates: '本系统暂无可交接的普通管理员，请先把目标提升为普通管理员',
     },
     tenantMember: {

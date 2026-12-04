@@ -108,7 +108,8 @@ const syncOIDCUserContext = async () => {
   // capabilities 里没有该字段，不读不存在的回落；能力镜像由上方 watch 负责。
   const projectedSingleTenant = currentUserResponse.data.single_tenant
   if (typeof projectedSingleTenant === 'boolean') {
-    authStore.setSingleTenant(projectedSingleTenant, true)
+    authStore.markSingleTenantProjected()
+    authStore.setSingleTenant(projectedSingleTenant)
   }
   authStore.setAccessRevoked(capabilities?.access_revoked === true)
   // Same active-vs-home reconciliation as Login.vue: if the OIDC login
