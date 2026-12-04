@@ -114,14 +114,14 @@ test('auth store 暴露 singleTenant 状态并严格按布尔写入（A5）', ()
   assert.match(AUTH_SOURCE, /const singleTenant = ref\(false\)/)
   assert.match(
     AUTH_SOURCE,
-    /const setSingleTenant = \(enabled: boolean\) => \{\s*singleTenant\.value = enabled === true\s*\}/,
+    /const setSingleTenant = \(enabled: boolean\) => \{\s*const next = enabled === true[\s\S]{0,200}?if \(!next\) resetSingleTenantNormalization\(\)[\s\S]{0,120}?singleTenant\.value = next\s*\}/,
   )
   // 登出/重置路径归零。
   assert.match(AUTH_SOURCE, /singleTenant\.value = false/)
-  // /auth/me 若携带 single_tenant 才同步，缺失不覆盖能力 store。
+  // /auth/me 只认顶层 single_tenant；不再读 capabilities.single_tenant 回落。
   assert.match(
     AUTH_SOURCE,
-    /const singleTenantCapability = response\.data\?\.capabilities\?\.single_tenant[\s\S]{0,120}?typeof singleTenantCapability === 'boolean'[\s\S]{0,80}?setSingleTenant\(singleTenantCapability\)/,
+    /const projectedSingleTenant = response\.data\?\.single_tenant[\s\S]{0,120}?typeof projectedSingleTenant === 'boolean'[\s\S]{0,80}?setSingleTenant\(projectedSingleTenant\)/,
   )
   // 对外 return 暴露状态与 setter。
   assert.match(AUTH_SOURCE, /^\s*singleTenant,\s*$/m)

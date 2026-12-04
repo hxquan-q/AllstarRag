@@ -48,7 +48,7 @@ function loadGuard(options: LoadOptions = {}) {
       if (options.afterRefresh !== undefined) state.singleTenant = options.afterRefresh
     },
   }
-  const authStore = { fake: 'auth' }
+  const authStore = { fake: 'auth', isLoggedIn: true }
   const exports: any = {}
   const compiled = ts.transpileModule(SOURCE, {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },

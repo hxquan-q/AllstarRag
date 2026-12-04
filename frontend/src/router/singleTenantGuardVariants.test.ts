@@ -37,7 +37,7 @@ function loadGuard(singleTenant: boolean) {
     exports,
     console,
     require(name: string) {
-      if (name === '@/stores/auth') return { useAuthStore: () => ({}) }
+      if (name === '@/stores/auth') return { useAuthStore: () => ({ isLoggedIn: true }) }
       if (name === '@/stores/capabilities') return { useCapabilitiesStore: () => capabilitiesStore }
       if (name === '@/config/customerAccess') {
         return {
