@@ -290,7 +290,22 @@ func (r *e1CancelMarkRepo) MarkStatusIfPending(
 	return errors.New("mark invitation accepted failed and request cancelled (injected)")
 }
 
-// E1-4（预期红）：请求 ctx 被取消后，补偿仍须完成（成员行被清理）。
+// p2r10CtxAwareAuditLogService 模拟真实 AuditLogService 写库：ctx 已取消时
+// Log 直接失败，审计丢失（Codex P2-R10-AUD-61A7）。补偿里的失败审计必须
+// 用脱离请求取消的 ctx 写，否则请求中断时不会留下任何回滚痕迹。
+type p2r10CtxAwareAuditLogService struct {
+	capturingAuditLogService
+}
+
+func (s *p2r10CtxAwareAuditLogService) Log(ctx context.Context, entry *types.AuditLog) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return s.capturingAuditLogService.Log(ctx, entry)
+}
+
+// E1-4（预期红）：请求 ctx 被取消后，补偿仍须完成（成员行被清理），且失败
+// 审计也必须真正写出去（不能用已取消的请求 ctx 写）。
 func TestP2R8CE1CompensationSurvivesCancelledRequestContext(t *testing.T) {
 	env := newR8cE1Env(t)
 	const userID = "e1-cancelled-ctx"
@@ -302,7 +317,8 @@ func TestP2R8CE1CompensationSurvivesCancelledRequestContext(t *testing.T) {
 		TenantInvitationRepository: env.invRepo,
 		cancel:                     cancel,
 	}
-	svc := newD1D2InviteService(t, repo, env.members)
+	audit := &p2r10CtxAwareAuditLogService{}
+	svc := p2r10AuditInviteService(t, repo, env.members, audit)
 
 	_, err := svc.Accept(ctx, invID, userID)
 	require.Error(t, err, "mark 失败时接受必须报错")
@@ -311,6 +327,11 @@ func TestP2R8CE1CompensationSurvivesCancelledRequestContext(t *testing.T) {
 	require.Empty(t, rows,
 		"请求 ctx 取消不得阻断补偿：本次新建成员行必须被清理，rows=%+v", rows)
 	require.Equal(t, types.TenantInvitationStatusPending, env.invitationStatus(t, invID))
+
+	entry := p2r10FindRollbackAudit(audit.entries, userID)
+	require.NotNil(t, entry,
+		"请求取消时补偿的失败审计仍必须写出（不能用已取消的请求 ctx）；现有审计=%+v", audit.entries)
+	require.NotEmpty(t, entry.Action, "补偿失败审计必须带 action")
 }
 
 // E1-5（预期红）：接受前已存在软删成员行时，按用户裁决复活旧行：
