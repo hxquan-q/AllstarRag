@@ -33,12 +33,59 @@ func (r *tenantMemberRepository) RestoreInvitationMembership(
 	ctx context.Context,
 	previous *types.TenantMember,
 ) error {
-	query := r.db.WithContext(ctx).Unscoped().Model(&types.TenantMember{})
-	if previous.ID != 0 {
-		query = query.Where("id = ?", previous.ID)
-	} else {
-		query = query.Where("user_id = ? AND tenant_id = ?", previous.UserID, previous.TenantID)
+	return r.restoreInvitationMembership(ctx, r.compensationRowScope(previous, nil), previous)
+}
+
+// RestoreInvitationMembershipIfUnchanged 只在当前行仍等于本请求写入后的状态
+// （H-B2）时恢复快照：行 ID、角色、状态一致，deleted_at 是否有效一致。
+// 并发管理员改角色或 RemoveMember 软删后条件不满足，影响 0 行即放弃恢复，
+// 不把已生效的独立变更/移除回退掉。
+//
+// 时间戳不参与条件：UpdateRole/复活/激活的写入方法不返回写后的 updated_at，
+// 调用方也无法可靠重建；角色 + 状态 + deleted_at + 行 ID 已能区分并发改角色
+// 与软删两类目标场景。
+func (r *tenantMemberRepository) RestoreInvitationMembershipIfUnchanged(
+	ctx context.Context,
+	previous *types.TenantMember,
+	written *types.TenantMember,
+) error {
+	if written == nil {
+		return nil
 	}
+	return r.restoreInvitationMembership(
+		ctx, r.compensationRowScope(previous, written), previous)
+}
+
+// compensationRowScope 构造补偿更新的目标行范围：有写后状态时按行 ID +
+// 角色 + 状态 + deleted_at 条件化，否则维持旧的按行 ID（或 pair）定位。
+func (r *tenantMemberRepository) compensationRowScope(
+	previous, written *types.TenantMember,
+) func(*gorm.DB) *gorm.DB {
+	return func(query *gorm.DB) *gorm.DB {
+		if written != nil && written.ID != 0 {
+			query = query.Where(
+				"id = ? AND role = ? AND status = ?",
+				written.ID, written.Role, written.Status,
+			)
+			if written.DeletedAt.Valid {
+				return query.Where("deleted_at IS NOT NULL")
+			}
+			return query.Where("deleted_at IS NULL")
+		}
+		if previous.ID != 0 {
+			return query.Where("id = ?", previous.ID)
+		}
+		return query.Where("user_id = ? AND tenant_id = ?", previous.UserID, previous.TenantID)
+	}
+}
+
+// restoreInvitationMembership 按给定的行范围把快照写回。
+func (r *tenantMemberRepository) restoreInvitationMembership(
+	ctx context.Context,
+	scope func(*gorm.DB) *gorm.DB,
+	previous *types.TenantMember,
+) error {
+	query := scope(r.db.WithContext(ctx).Unscoped().Model(&types.TenantMember{}))
 	var deletedAt any
 	if previous.DeletedAt.Valid {
 		deletedAt = previous.DeletedAt.Time
@@ -62,6 +109,28 @@ func (r *tenantMemberRepository) PurgeInvitationMembership(
 ) error {
 	return r.db.WithContext(ctx).Unscoped().
 		Where("user_id = ? AND tenant_id = ?", userID, tenantID).
+		Delete(&types.TenantMember{}).Error
+}
+
+// PurgeInvitationMembershipIfUnchanged 只在当前行仍是本请求新建的那一行
+// （行 ID + 角色 + 状态 + 未软删，H-B2）时物理清理。并发管理员改角色、
+// 软删或其它写入后条件不满足，删除影响 0 行，不误删他人写入的行。
+func (r *tenantMemberRepository) PurgeInvitationMembershipIfUnchanged(
+	ctx context.Context,
+	userID string,
+	tenantID uint64,
+	written *types.TenantMember,
+) error {
+	if written == nil {
+		return nil
+	}
+	query := r.db.WithContext(ctx).Unscoped().
+		Where("user_id = ? AND tenant_id = ?", userID, tenantID)
+	if written.ID != 0 {
+		query = query.Where("id = ?", written.ID)
+	}
+	return query.
+		Where("role = ? AND status = ? AND deleted_at IS NULL", written.Role, written.Status).
 		Delete(&types.TenantMember{}).Error
 }
 

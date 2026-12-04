@@ -36,6 +36,20 @@ type invitationMembershipCompensator interface {
 	) error
 }
 
+// invitationMembershipScopedCompensator 是 H-B2 的条件补偿窄接口：调用方把
+// 「本请求写入后的成员行」一并传入，只恢复当前行仍等于该状态的行。真实
+// 会员服务实现它；测试包装器只实现旧接口时，邀请服务先用含软删读取核对
+// 当前行，再退回旧补偿。
+type invitationMembershipScopedCompensator interface {
+	compensateInvitationMembershipForWrite(
+		ctx context.Context,
+		userID string,
+		tenantID uint64,
+		previous *types.TenantMember,
+		written *types.TenantMember,
+	) error
+}
+
 // invitationMembershipRestorer 是仓储「恢复成员行快照」的可选窄接口。
 type invitationMembershipRestorer interface {
 	RestoreInvitationMembership(ctx context.Context, previous *types.TenantMember) error
@@ -44,6 +58,28 @@ type invitationMembershipRestorer interface {
 // invitationMembershipPurger 是仓储「物理清理本次新建成员行」的可选窄接口。
 type invitationMembershipPurger interface {
 	PurgeInvitationMembership(ctx context.Context, userID string, tenantID uint64) error
+}
+
+// invitationMembershipConditionalRestorer 是仓储「当前行仍等于写后状态才恢复
+// 快照」的可选窄接口（H-B2）。不改变主仓储接口，测试替身没有时退回无条件
+// 恢复由上层先做核对。
+type invitationMembershipConditionalRestorer interface {
+	RestoreInvitationMembershipIfUnchanged(
+		ctx context.Context,
+		previous *types.TenantMember,
+		written *types.TenantMember,
+	) error
+}
+
+// invitationMembershipConditionalPurger 是仓储「当前行仍是本次新建行才物理
+// 清理」的可选窄接口（H-B2）。
+type invitationMembershipConditionalPurger interface {
+	PurgeInvitationMembershipIfUnchanged(
+		ctx context.Context,
+		userID string,
+		tenantID uint64,
+		written *types.TenantMember,
+	) error
 }
 
 // archivedMembershipServiceReader 是会员服务「含软删行读取」的可选窄接口。
@@ -76,8 +112,10 @@ type invitationMembershipReviverRepo interface {
 	) (*types.TenantMember, error)
 }
 
-// compensateAcceptedMembership 在 mark 失败后把成员行恢复到接受前状态。
-// previous 为 nil 表示本次新建了成员行，需要移除。
+// compensateAcceptedMembership 在写入/回读/mark 失败后把成员行恢复到接受前
+// 状态。previous 为 nil 表示本次新建了成员行，需要移除；written 是本请求
+// 确认写入后的行状态（H-B2），为 nil 时说明没有本请求的写入，补偿直接
+// no-op，避免回退并发管理员随后写入的角色或复活已移除的行。
 //
 // 补偿使用脱离请求取消的短时 ctx：处理函数返回时请求 ctx 可能已经取消，
 // 沿用它会直接让清理/恢复失败（E1-4）。超时与注册补偿同口径（3s）。
@@ -86,7 +124,33 @@ func (s *tenantInvitationService) compensateAcceptedMembership(
 	inv *types.TenantInvitation,
 	userID string,
 	previous *types.TenantMember,
+	written *types.TenantMember,
 ) {
+	if written == nil {
+		logger.Warnf(ctx,
+			"invitation %d: no confirmed membership write from this request, skip compensation",
+			inv.ID)
+		return
+	}
+	compCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+	defer cancel()
+	if scoped, ok := s.memberSvc.(invitationMembershipScopedCompensator); ok {
+		if err := scoped.compensateInvitationMembershipForWrite(
+			compCtx, userID, inv.TenantID, previous, written,
+		); err != nil {
+			logger.Errorf(compCtx,
+				"invitation %d accepted but membership compensation failed: %v", inv.ID, err)
+		}
+		return
+	}
+	// 测试包装器只实现旧接口：先用含软删读取核对当前行仍等于写后状态，
+	// 不满足（并发改角色/移除）就不恢复；满足才走旧补偿。
+	if !s.membershipWriteStillCurrent(compCtx, userID, inv.TenantID, written) {
+		logger.Warnf(compCtx,
+			"invitation %d: membership changed after this request's write, skip compensation",
+			inv.ID)
+		return
+	}
 	compensator, ok := s.memberSvc.(invitationMembershipCompensator)
 	if !ok {
 		logger.Errorf(ctx,
@@ -94,12 +158,59 @@ func (s *tenantInvitationService) compensateAcceptedMembership(
 			inv.ID)
 		return
 	}
-	compCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
-	defer cancel()
 	if err := compensator.compensateInvitationMembership(compCtx, userID, inv.TenantID, previous); err != nil {
 		logger.Errorf(compCtx,
 			"invitation %d accepted but membership compensation failed: %v", inv.ID, err)
 	}
+}
+
+// membershipWriteStillCurrent 核对当前成员行（含软删）是否仍等于本请求写入
+// 后的状态：行 ID、角色、状态与 deleted_at 是否有效。并发管理员改角色或
+// RemoveMember 软删后不满足，补偿不得恢复/复活。
+func (s *tenantInvitationService) membershipWriteStillCurrent(
+	ctx context.Context,
+	userID string,
+	tenantID uint64,
+	written *types.TenantMember,
+) bool {
+	current, err := s.membershipSnapshotIncludingDeleted(ctx, userID, tenantID)
+	if err != nil {
+		logger.Warnf(ctx,
+			"invitation compensation: membership lookup failed, skip compensation: %v", err)
+		return false
+	}
+	if current == nil {
+		return false
+	}
+	return current.ID == written.ID &&
+		current.Role == written.Role &&
+		current.Status == written.Status &&
+		current.DeletedAt.Valid == written.DeletedAt.Valid
+}
+
+// compensateInvitationMembershipForWrite 是条件补偿的生产实现：仓储支持条件
+// 更新时只恢复/清理仍等于 written 的行；存储层能力缺失时退回旧的无条件
+// 路径（测试替身/旧装配）。
+func (s *tenantMemberService) compensateInvitationMembershipForWrite(
+	ctx context.Context,
+	userID string,
+	tenantID uint64,
+	previous *types.TenantMember,
+	written *types.TenantMember,
+) error {
+	if written == nil {
+		return nil
+	}
+	if previous == nil {
+		if purger, ok := s.repo.(invitationMembershipConditionalPurger); ok {
+			return purger.PurgeInvitationMembershipIfUnchanged(ctx, userID, tenantID, written)
+		}
+		return s.compensateInvitationMembership(ctx, userID, tenantID, previous)
+	}
+	if restorer, ok := s.repo.(invitationMembershipConditionalRestorer); ok {
+		return restorer.RestoreInvitationMembershipIfUnchanged(ctx, previous, written)
+	}
+	return s.compensateInvitationMembership(ctx, userID, tenantID, previous)
 }
 
 // compensateInvitationMembership 把成员行恢复到接受邀请前的快照。

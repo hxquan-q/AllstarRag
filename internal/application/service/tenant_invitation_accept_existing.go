@@ -15,6 +15,7 @@ import (
 	"errors"
 
 	"github.com/Tencent/WeKnora/internal/types"
+	"gorm.io/gorm"
 )
 
 // hasAcceptableMembership 判断目标空间是否已有可复用的 active/invited 行。
@@ -39,18 +40,23 @@ func (s *tenantInvitationService) hasAcceptableMembership(
 // 最新行。只处理 active/invited；其它状态返回错误（不应由调用方走到）。
 // userID 显式指定成员行所属用户：分享链接（token 接受）没有 InviteeUserID，
 // 接受者是当前登录用户，不能沿用邀请行的空 invitee。
+//
+// 第二个返回值 written 是本请求确认发生的写入后的成员行状态（H-B2）：写成功
+// 后即使回读失败也会返回它，补偿只能撤销这里记录过的写入；没有写入时返回
+// nil，补偿必须 no-op，不得回退并发管理员随后写入的角色或复活已移除的行。
 func (s *tenantInvitationService) applyToExistingMembershipForUser(
 	ctx context.Context,
 	inv *types.TenantInvitation,
 	userID string,
-) (*types.TenantMember, error) {
+) (*types.TenantMember, *types.TenantMember, error) {
 	existing, err := s.memberSvc.GetMembership(ctx, userID, inv.TenantID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if existing == nil {
-		return nil, errors.New("membership disappeared while accepting invitation")
+		return nil, nil, errors.New("membership disappeared while accepting invitation")
 	}
+	var written *types.TenantMember
 	switch existing.Status {
 	case types.TenantMemberStatusActive:
 		// 单租户外壳开启时，既有 active 关系按邀请角色「只升不降」：
@@ -58,24 +64,46 @@ func (s *tenantInvitationService) applyToExistingMembershipForUser(
 		// viewer 邀请降级。外壳关闭时保持旧幂等语义（角色不变）。
 		if s.shouldUpgradeExistingRole(ctx, inv, existing) {
 			if err := s.memberSvc.UpdateRole(ctx, userID, inv.TenantID, inv.Role); err != nil {
-				return nil, err
+				// 单条 UPDATE 失败即没有确认写入，written 保持 nil。
+				return nil, nil, err
 			}
+			written = writtenMembershipState(existing, inv.Role)
 		}
 	case types.TenantMemberStatusInvited:
 		if err := s.activateInvitedMembership(ctx, inv, userID); err != nil {
-			return nil, err
+			// 激活在仓储里是「先写后读」：非「已是成员」的错误可能发生在
+			// 写入之后，按写后状态登记（条件补偿会再核对当前行）。
+			if errors.Is(err, ErrMembershipAlreadyExists) {
+				return nil, nil, err
+			}
+			return nil, writtenMembershipState(existing, inv.Role), err
 		}
+		written = writtenMembershipState(existing, inv.Role)
 	default:
-		return nil, errors.New("membership is not active or invited")
+		return nil, nil, errors.New("membership is not active or invited")
 	}
 	updated, err := s.memberSvc.GetMembership(ctx, userID, inv.TenantID)
 	if err != nil {
-		return nil, err
+		return nil, written, err
 	}
 	if updated == nil {
-		return nil, errors.New("membership disappeared after applying invitation")
+		return nil, written, errors.New("membership disappeared after applying invitation")
 	}
-	return updated, nil
+	return updated, written, nil
+}
+
+// writtenMembershipState 构造「本请求写入成功后的成员行」快照：角色取邀请
+// 角色，状态 active，deleted_at 清空（复活/激活/升级都是这个终态）。行 ID
+// 与 user/tenant 沿用既有行，用于补偿时的条件更新。
+func writtenMembershipState(
+	existing *types.TenantMember,
+	role types.TenantRole,
+) *types.TenantMember {
+	written := *existing
+	written.Role = role
+	written.Status = types.TenantMemberStatusActive
+	written.DeletedAt = gorm.DeletedAt{}
+	return &written
 }
 
 // shouldUpgradeExistingRole 判断是否把既有 active 行提升到邀请角色：
