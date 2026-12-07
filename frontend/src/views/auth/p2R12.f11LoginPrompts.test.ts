@@ -59,7 +59,9 @@ interface Message {
 interface MountOptions {
   token: string
   isLoggedIn: boolean
-  acceptResult: Record<string, unknown>
+  acceptResult?: Record<string, unknown>
+  /** 依次返回的兑换结果（用于「失败后重试」场景）；优先于 acceptResult。 */
+  acceptResults?: Array<Record<string, unknown>>
   lookupReject?: boolean
   refreshFromAuthMe?: () => Promise<boolean>
 }
@@ -73,10 +75,20 @@ async function mountLogin(t: TestContext, options: MountOptions) {
   const f = fixture(t, storage)
   const messages: Message[] = []
   const replaces: string[] = []
+  const acceptCalls: string[] = []
+  let acceptIndex = 0
   const auth = vue.reactive({
     isLoggedIn: options.isLoggedIn,
     refreshFromAuthMe: options.refreshFromAuthMe ?? (async () => true),
-    acceptInvitationByTokenAndRefresh: async () => options.acceptResult,
+    acceptInvitationByTokenAndRefresh: async (token: string) => {
+      acceptCalls.push(token)
+      if (options.acceptResults && options.acceptResults.length > 0) {
+        const next = options.acceptResults[Math.min(acceptIndex, options.acceptResults.length - 1)]
+        acceptIndex += 1
+        return next
+      }
+      return options.acceptResult ?? { ok: false, reason: 'error' }
+    },
     setLiteMode() {},
   })
   const { vm } = f.component(LOGIN, {
@@ -116,7 +128,7 @@ async function mountLogin(t: TestContext, options: MountOptions) {
     },
   })
   await flushTimes(5)
-  return { vm, messages, replaces, storage }
+  return { vm, messages, replaces, storage, acceptCalls }
 }
 
 function lastWarning(messages: Message[]): string {
@@ -218,4 +230,59 @@ test('F11 守卫：兑换成功提示已加入', async t => {
   assert.ok(messages.some(m => m.type === 'success' && m.text === INVITE_JOINED),
     `成功后应提示「${INVITE_JOINED}」；实际: ${JSON.stringify(messages)}`)
   assert.ok(replaces.includes('/platform/knowledge-bases'), '成功后应进入平台')
+})
+
+// R12-D（F11b，Codex P2-R12-F11-RETRY-18C7）：membership_changed 提示刷新/重试，
+// acceptAndEnter 的 finally 却无条件跳走，丢掉邀请落地页与 query token，用户没有
+// 实际重试入口。期望：该原因不跳转，保留 banner/token，调用方可再次发起兑换。
+test('F11b-1 membership_changed 留在邀请落地页且可再次兑换', async t => {
+  const token = 'r12b-login-token'
+  const { vm, messages, replaces, acceptCalls } = await mountLogin(t, {
+    token,
+    isLoggedIn: false,
+    acceptResults: [
+      { ok: false, reason: 'membership_changed' },
+      { ok: true, tenantId: 10024, tenantName: '默认空间' },
+    ],
+  })
+  assert.ok(vm.inviteLookup, '前置：邀请 banner 已加载')
+
+  await vm.acceptAndEnter(token)
+
+  assert.equal(replaces.length, 0,
+    `membership_changed 必须留在邀请落地页以便刷新/重试，实际已跳转: ${JSON.stringify(replaces)}`)
+  assert.equal(vm.inviteToken, token, '重试需要原 query token，不得清掉')
+  assert.ok(vm.inviteLookup, '重试需要邀请 banner，不得清掉')
+  assert.match(lastWarning(messages), /刷新|重试/,
+    '仍需提示刷新/重试')
+
+  // 重试入口仍可触发兑换：再次调用应真正调用 API，成功后再跳转。
+  await vm.acceptAndEnter(token)
+  assert.equal(acceptCalls.length, 2, '失败后必须能再次触发兑换（重试入口存在）')
+  assert.ok(replaces.includes('/platform/knowledge-bases'),
+    '重试成功后应进入平台')
+})
+
+// R12-D 守卫（预期绿）：invitation_invalid（410）仍按现有契约跳转。
+test('F11b 守卫：410 仍按现有契约跳转', async t => {
+  const { vm, replaces } = await mountLogin(t, {
+    token: 'r12b-login-token',
+    isLoggedIn: false,
+    acceptResult: { ok: false, reason: 'invitation_invalid' },
+  })
+  await vm.acceptAndEnter('r12b-login-token')
+  assert.ok(replaces.includes('/platform/knowledge-bases'),
+    '410 失效链接保持现有跳转契约')
+})
+
+// R12-D 守卫（预期绿）：already_in_space 当前契约跳转，保持不变。
+test('F11b 守卫：already_in_space 仍保持当前跳转契约', async t => {
+  const { vm, replaces } = await mountLogin(t, {
+    token: 'r12b-login-token',
+    isLoggedIn: false,
+    acceptResult: { ok: false, reason: 'already_in_space' },
+  })
+  await vm.acceptAndEnter('r12b-login-token')
+  assert.ok(replaces.includes('/platform/knowledge-bases'),
+    'already_in_space 本轮不改跳转行为')
 })
