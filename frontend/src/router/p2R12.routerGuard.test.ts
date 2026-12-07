@@ -246,3 +246,35 @@ test('F2 守卫：无有效空间时能力投影确认单租户仍可放行', as
   assert.equal(await navigate(SYSTEM_SETTINGS), undefined,
     '无有效空间且模式未知时必须保留能力投影兜底')
 })
+
+// L1 / R12-R3（预期红）：isAdminSystemSettingsPath 必须只认系统管理员；
+// 仅 canAccessAllTenants 的非系统管理员不得走无成员豁免。
+test('L1-1 仅 canAccessAllTenants 的非系统管理员不得走系统设置豁免', async () => {
+  const { navigate } = loadIndexGuard({
+    auth: authStore({
+      isSystemAdmin: false,
+      canAccessAllTenants: true,
+      hasValidTenant: false,
+      singleTenant: true,
+      singleTenantProjected: true,
+    }),
+  })
+  const nextArg = await navigate(SYSTEM_SETTINGS)
+  assert.equal(nextArg, '/onboarding/workspace',
+    `仅 canAccessAllTenants 不能走豁免（后端 E3 只认系统管理员）；实际 next=${JSON.stringify(nextArg)}`)
+})
+
+// L1 守卫（预期绿）：真正的系统管理员仍可通过豁免到达系统设置。
+test('L1 守卫：系统管理员仍可走系统设置豁免', async () => {
+  const { navigate } = loadIndexGuard({
+    auth: authStore({
+      isSystemAdmin: true,
+      canAccessAllTenants: false,
+      hasValidTenant: false,
+      singleTenant: true,
+      singleTenantProjected: true,
+    }),
+  })
+  assert.equal(await navigate(SYSTEM_SETTINGS), undefined,
+    '系统管理员无成员时仍应被放行到系统设置')
+})

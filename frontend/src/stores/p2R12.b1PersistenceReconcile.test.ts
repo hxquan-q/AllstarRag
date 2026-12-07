@@ -169,3 +169,25 @@ test('B1 守卫：多空间 active 与 home 相同时不写覆盖', async t => {
   assert.equal(storage.getItem('weknora_selected_tenant_id'), null,
     'active 与 home 相同时没有切换空间，不应写覆盖')
 })
+
+// M2 / R12-R3-4（预期红）：用户已手动切到 B 后，旧 /auth/me 响应（active=A）
+// 落地不得把 selected 改回 A。B1 只应在 selected 为 null 时对账。
+const MANUAL_TENANT = 30000
+
+test('B1-4 已手动选择空间后旧 /auth/me 不覆盖', async t => {
+  const { store, storage, persistLoginResponseToStore } = loadAuthStore(
+    t,
+    async () => authMeMultiSpace(ACTIVE_TENANT),
+  )
+  persistLoginResponseToStore(store, coldLoginResponse())
+  store.setSelectedTenant(MANUAL_TENANT, '手动空间')
+  assert.equal(store.selectedTenantId, MANUAL_TENANT, '前置：用户已手动选择空间')
+  assert.equal(storage.getItem('weknora_selected_tenant_id'), String(MANUAL_TENANT))
+
+  const ok = await store.refreshFromAuthMe()
+  assert.equal(ok, true, '前置：/auth/me 应成功')
+  assert.equal(store.selectedTenantId, MANUAL_TENANT,
+    `已手动选择空间后旧 /auth/me 不得改回 A；实际=${store.selectedTenantId}`)
+  assert.equal(storage.getItem('weknora_selected_tenant_id'), String(MANUAL_TENANT),
+    `持久化覆盖也不得被旧 /auth/me 改回 A；实际=${storage.getItem('weknora_selected_tenant_id')}`)
+})
