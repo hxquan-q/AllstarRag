@@ -136,3 +136,77 @@ test('L3 守卫：关闭外壳保留存储的空间名', async () => {
   assert.ok(messages[0]!.text.includes(STORED_TENANT_NAME),
     `关闭外壳时应保留存储空间名；实际=${messages[0]!.text}`)
 })
+
+// ---------------------------------------------------------------------------
+// R12-R4 / L2b（Codex P2-R12-INBOX409）：收件箱 409 不能复用分享链接文案。
+//
+// 收件箱的 409 可能是实名邀请已过期 / 已被另一端处理 / 已属其他空间，不能
+// 承诺「邀请链接仍然有效」。期望收件箱专用中性文案「邀请状态已变化，请刷新
+// 收件箱后重试。」；分享链接流程（Login/F11）仍保留 inviteRegister.membershipChanged。
+// ---------------------------------------------------------------------------
+
+const LOGIN = new URL('../views/auth/Login.vue', import.meta.url)
+const INBOX_409_COPY = '邀请状态已变化，请刷新收件箱后重试。'
+const SHARE_LINK_COPY =
+  '加入空间时成员关系刚刚发生变化，请刷新页面后重试。邀请链接仍然有效。'
+
+// 只有分享链接键映射到分享链接文案；收件箱应使用另一个本地化键。
+function inbox409T() {
+  return (key: string) =>
+    key === 'inviteRegister.membershipChanged' ? SHARE_LINK_COPY : INBOX_409_COPY
+}
+
+// L2b-1（预期红）：接受邀请 409 显示收件箱中性文案，不得承诺链接有效。
+test('L2b-1 收件箱接受 409 使用收件箱中性文案', async () => {
+  const { row, messages, deps } = scenario(true)
+  const onAccept = evaluate(DIALOG, ['onAccept'], 'onAccept', {
+    ...deps, t: inbox409T(), acceptInvitation: async () => conflict409(),
+  }) as (r: unknown) => Promise<void>
+  await onAccept(row)
+
+  assert.equal(messages.length, 1)
+  assert.equal(messages[0]!.kind, 'error')
+  assert.equal(messages[0]!.text, INBOX_409_COPY,
+    `收件箱 409 必须使用收件箱专用中性文案；实际=${messages[0]!.text}`)
+  assert.ok(!messages[0]!.text.includes('链接仍然有效'),
+    `收件箱 409 不得承诺邀请链接仍然有效；实际=${messages[0]!.text}`)
+  assert.notEqual(messages[0]!.text, SHARE_LINK_COPY,
+    '收件箱 409 不得复用分享链接文案 inviteRegister.membershipChanged')
+})
+
+// L2b-2（预期红）：拒绝邀请 409 同口径。
+test('L2b-2 收件箱拒绝 409 使用收件箱中性文案', async () => {
+  const { row, messages, deps } = scenario(true)
+  const onDecline = evaluate(DIALOG, ['onDecline'], 'onDecline', {
+    ...deps, t: inbox409T(), declineInvitation: async () => conflict409(),
+  }) as (r: unknown) => Promise<void>
+  await onDecline(row)
+
+  assert.equal(messages.length, 1)
+  assert.equal(messages[0]!.kind, 'error')
+  assert.equal(messages[0]!.text, INBOX_409_COPY,
+    `收件箱 409 必须使用收件箱专用中性文案；实际=${messages[0]!.text}`)
+  assert.ok(!messages[0]!.text.includes('链接仍然有效'),
+    `收件箱 409 不得承诺邀请链接仍然有效；实际=${messages[0]!.text}`)
+})
+
+// L2b-3（预期红）：zh-CN 收件箱中性文案存在，分享链接文案仍保留。
+test('L2b-3 zh-CN 提供收件箱 409 中性文案', () => {
+  const source = readFileSync(ZH_CN, 'utf8')
+  assert.ok(source.includes(INBOX_409_COPY),
+    `zh-CN 应提供收件箱 409 中性文案「${INBOX_409_COPY}」`)
+  assert.ok(source.includes(SHARE_LINK_COPY),
+    'zh-CN 分享链接文案 inviteRegister.membershipChanged 应保留')
+})
+
+// L2b 守卫（预期绿）：分享链接流程（Login/F11）仍用 inviteRegister.membershipChanged。
+test('L2b 守卫：Login 分享链接 409 仍用 inviteRegister.membershipChanged', () => {
+  const message = evaluate(
+    LOGIN,
+    ['invitationFailureMessage'],
+    "invitationFailureMessage('membership_changed')",
+    { t: (key: string) => (key === 'inviteRegister.membershipChanged' ? SHARE_LINK_COPY : key) },
+  ) as string
+  assert.equal(message, SHARE_LINK_COPY,
+    `分享链接流程必须继续使用 inviteRegister.membershipChanged；实际=${message}`)
+})
