@@ -286,3 +286,27 @@ test('F11b 守卫：already_in_space 仍保持当前跳转契约', async t => {
   assert.ok(replaces.includes('/platform/knowledge-bases'),
     'already_in_space 本轮不改跳转行为')
 })
+
+// R12-R1 / OQ2（预期红，06-review-spec-R12 OQ2）：网络错误/5xx（reason=error）
+// 当前回落 invalidBody「请联系邀请人重新发送链接」，把可重试的网络问题误导成
+// 链接失效。期望：专用提示「网络异常，请稍后重试，链接仍有效」，并保留 token/banner。
+test('OQ2-1 Login 网络/5xx 失败给出专用提示并保留邀请上下文', async t => {
+  const token = 'r12b-login-token'
+  const { vm, messages } = await mountLogin(t, {
+    token,
+    isLoggedIn: false,
+    acceptResult: { ok: false, reason: 'error' },
+  })
+
+  await vm.acceptAndEnter(token)
+  const text = lastWarning(messages)
+  assert.match(text, /网络|稍后/,
+    `网络/5xx 失败必须说明是网络异常；实际提示: ${text}`)
+  assert.match(text, /重试/, `提示应引导稍后重试；实际提示: ${text}`)
+  assert.match(text, /链接/, `提示应说明邀请链接仍有效；实际提示: ${text}`)
+  assert.match(text, /有效/, `提示应说明邀请链接仍有效；实际提示: ${text}`)
+  assert.notEqual(text, INVITE_INVALID_BODY,
+    '网络/5xx 不得回落为「链接/邀请失效」通用提示')
+  assert.equal(vm.inviteToken, token, '网络失败应保留待兑换 token')
+  assert.ok(vm.inviteLookup, '网络失败应保留邀请 banner')
+})

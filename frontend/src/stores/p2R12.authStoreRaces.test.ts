@@ -202,6 +202,29 @@ test('F7b 守卫：本地扣减后新发起的 fetch 正常应用返回值', asy
   assert.equal(store.pendingInvitationCount, 3)
 })
 
+// R12-R1 / L1（预期红，06-review-logic-R12 L1）：logout 直写计数 0 但不递增
+// 代次，登出前发出的轮询晚到仍会写回旧计数、把角标复活到已登出会话。
+// 期望：登出作废在途计数请求（返回 false，不覆盖 0）。
+test('L1-1 登出使在途邀请计数请求失效', async t => {
+  const pending: Array<(value: unknown) => void> = []
+  const { store } = loadAuthStore(t, {
+    getMyPendingInvitationCount: () => new Promise(resolve => { pending.push(resolve) }),
+  })
+
+  const inFlight = store.fetchPendingInvitationCount()
+  await waitUntil(() => pending.length === 1, '前置：计数请求应已发出')
+
+  // 登出后旧轮询才返回 5：不得写回。
+  store.logout()
+  pending[0]({ success: true, data: { pending_count: 5 } })
+  const applied = await inFlight
+
+  assert.equal(store.pendingInvitationCount, 0,
+    `登出后旧计数响应不得复活角标；实际 pendingInvitationCount=${store.pendingInvitationCount}`)
+  assert.equal(applied, false,
+    '登出必须作废在途计数请求，旧响应应返回 false 而不是报告成功')
+})
+
 // F8-1（预期红）：已有更早 /auth/me 在飞行时接受邀请；旧响应不得在新的
 // 接受结果落地前重新完成归一，失败刷新后下一次成功刷新仍须归一到新空间。
 test('F8-1 更早 /auth/me 在飞行时接受邀请，失败刷新后归一保持 pending', async t => {

@@ -203,3 +203,24 @@ test('F11 守卫：OIDC 410 可清除 token 并保持原提示', async t => {
   assert.equal(storage.getItem(PENDING_KEY), null, 'invitation_invalid 允许清除失效链接的暂存 token')
   assert.equal(lastWarning(messages), INVITE_INVALID_BODY, '410 必须保持原失效提示')
 })
+
+// R12-R1 / OQ2（预期红，06-review-spec-R12 OQ2）：reason=error（网络/5xx）在
+// OIDC 入口不得回落 invalidBody；需专用「网络异常，请稍后重试，链接仍有效」提示，
+// 并保留待兑换 token（当前 token 保留已正确，提示应红）。
+test('OQ2-2 OIDC 网络/5xx 失败给出专用提示并保留暂存 token', async t => {
+  const { vm, storage, messages } = mountApp(t, { ok: false, reason: 'error' })
+  await flushTimes(2)
+  await vm.persistOIDCLoginResponse({ token: 'oidc-jwt' })
+  await flushTimes(2)
+
+  assert.equal(storage.getItem(PENDING_KEY), 'r12b-oidc-token',
+    '网络失败说明链接仍有效，不得移除暂存 token')
+  const text = lastWarning(messages)
+  assert.match(text, /网络|稍后/,
+    `OIDC 入口网络/5xx 必须说明是网络异常；实际提示: ${text}`)
+  assert.match(text, /重试/, `提示应引导稍后重试；实际提示: ${text}`)
+  assert.match(text, /链接/, `提示应说明邀请链接仍有效；实际提示: ${text}`)
+  assert.match(text, /有效/, `提示应说明邀请链接仍有效；实际提示: ${text}`)
+  assert.notEqual(text, INVITE_INVALID_BODY,
+    '网络/5xx 不得回落为「链接/邀请失效」通用提示')
+})

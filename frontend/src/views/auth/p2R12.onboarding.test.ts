@@ -172,3 +172,37 @@ test('F4 守卫：系统管理员保留手动设置入口', async t => {
   assert.ok(entry, '系统管理员应保留手动进入系统设置的入口')
   assert.ok(textOf(flatten(entry!)).includes(SETTINGS_KEY))
 })
+
+// R12-R1 / L2（预期红，06-review-logic-R12 L2）：自动跳转条件比 F4 手动入口宽，
+// 仅 canAccessAllTenants 的非系统管理员无成员记录时会被自动送到 system-global，
+// 进入后 403。期望：自动跳转与手动入口一致，收紧为 isSystemAdmin。
+test('L2-1 仅 canAccessAllTenants 的非系统管理员不自动跳系统设置', async t => {
+  const storage = makeStorage()
+  const auth = onboardingAuth({
+    singleTenant: true,
+    isSystemAdmin: false,
+    canAccessAllTenants: true,
+  })
+  const { replaces } = await mountOnboarding(t, storage, auth)
+
+  assert.ok(!replaces.includes('/platform/settings?section=system-global'),
+    `仅 canAccessAllTenants 的用户不得被自动送到 system-global（会 403）；实际跳转=${JSON.stringify(replaces)}`)
+  assert.equal(storage.getItem(AUTO_REDIRECT_KEY), null,
+    '不得为不合法的自动跳转写入一次性标记')
+})
+
+// L2 守卫（预期绿）：系统管理员仍自动跳转系统设置（行为与现状一致）。
+test('L2 守卫：系统管理员仍自动跳系统设置', async t => {
+  const storage = makeStorage()
+  const auth = onboardingAuth({
+    singleTenant: true,
+    isSystemAdmin: true,
+    canAccessAllTenants: false,
+  })
+  const { replaces } = await mountOnboarding(t, storage, auth)
+
+  assert.ok(replaces.includes('/platform/settings?section=system-global'),
+    `系统管理员无成员记录时应自动落到系统设置；实际跳转=${JSON.stringify(replaces)}`)
+  assert.equal(storage.getItem(AUTO_REDIRECT_KEY), 'true',
+    '合法自动跳转应写入一次性标记')
+})
