@@ -116,19 +116,6 @@ func (s *p2r10HB2MemberService) getMembershipIncludingDeleted(
 	return s.real.GetMembership(ctx, userID, tenantID)
 }
 
-func (s *p2r10HB2MemberService) compensateInvitationMembership(
-	ctx context.Context,
-	userID string,
-	tenantID uint64,
-	previous *types.TenantMember,
-) error {
-	compensator, ok := s.real.(invitationMembershipCompensator)
-	if !ok {
-		return errors.New("real member service cannot compensate")
-	}
-	return compensator.compensateInvitationMembership(ctx, userID, tenantID, previous)
-}
-
 // compensateInvitationMembershipForWrite 转发真实服务的条件补偿（A1 主路径）。
 func (s *p2r10HB2MemberService) compensateInvitationMembershipForWrite(
 	ctx context.Context,
@@ -226,7 +213,6 @@ func timeNowForP2R10() time.Time {
 
 // 编译期确认包装类型满足窄接口，避免 ② 改接口后测试静默跳过补偿。
 var (
-	_ invitationMembershipCompensator       = (*p2r10HB2MemberService)(nil)
 	_ archivedMembershipServiceReader       = (*p2r10HB2MemberService)(nil)
 	_ membershipRoleUpdaterWithResult       = (*p2r10HB2MemberService)(nil)
 	_ invitationMembershipScopedCompensator = (*p2r10HB2MemberService)(nil)

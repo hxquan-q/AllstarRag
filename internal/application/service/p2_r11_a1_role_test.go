@@ -209,19 +209,6 @@ func (s *p2r11MemberService) getMembershipIncludingDeleted(
 	return s.real.GetMembership(ctx, userID, tenantID)
 }
 
-func (s *p2r11MemberService) compensateInvitationMembership(
-	ctx context.Context,
-	userID string,
-	tenantID uint64,
-	previous *types.TenantMember,
-) error {
-	compensator, ok := s.real.(invitationMembershipCompensator)
-	if !ok {
-		return errors.New("real member service cannot compensate invitation membership")
-	}
-	return compensator.compensateInvitationMembership(ctx, userID, tenantID, previous)
-}
-
 // compensateInvitationMembershipForWrite 转发真实服务的条件补偿（A1 主路径）。
 func (s *p2r11MemberService) compensateInvitationMembershipForWrite(
 	ctx context.Context,
@@ -243,7 +230,6 @@ var (
 	_ invitedMemberActivator                = (*p2r11MemberService)(nil)
 	_ invitationMembershipReviver           = (*p2r11MemberService)(nil)
 	_ archivedMembershipServiceReader       = (*p2r11MemberService)(nil)
-	_ invitationMembershipCompensator       = (*p2r11MemberService)(nil)
 	_ membershipRoleUpdaterWithResult       = (*p2r11MemberService)(nil)
 	_ invitedMemberActivatorWithResult      = (*p2r11MemberService)(nil)
 	_ invitationMembershipReviverWithResult = (*p2r11MemberService)(nil)

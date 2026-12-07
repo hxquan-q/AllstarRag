@@ -301,23 +301,6 @@ func (s *p2ExtReadbackFailMemberService) GetMembership(
 	return s.real.GetMembership(ctx, userID, tenantID)
 }
 
-func (s *p2ExtReadbackFailMemberService) compensateInvitationMembership(
-	ctx context.Context,
-	userID string,
-	tenantID uint64,
-	previous *types.TenantMember,
-) error {
-	compensator, ok := s.real.(interface {
-		compensateInvitationMembership(
-			context.Context, string, uint64, *types.TenantMember,
-		) error
-	})
-	if !ok {
-		return errors.New("real member service cannot compensate")
-	}
-	return compensator.compensateInvitationMembership(ctx, userID, tenantID, previous)
-}
-
 // compensateInvitationMembershipForWrite 转发真实服务的条件补偿（A1 主路径）：
 // 只恢复仍等于写后镜像的行。
 func (s *p2ExtReadbackFailMemberService) compensateInvitationMembershipForWrite(
