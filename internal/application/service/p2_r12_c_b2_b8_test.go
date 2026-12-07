@@ -252,22 +252,13 @@ func TestP2R12CB7ConcurrentActivationIsIdempotentSuccess(t *testing.T) {
 		"幂等成功后邀请必须被消费")
 }
 
-// p2r12CB8LegacyOnlyMemberService 只实现旧的「无条件补偿」能力，故意不实现
-// 生产要求的 scoped compensator 契约。用于锁「缺能力不得无条件补偿」。
+// p2r12CB8LegacyOnlyMemberService 只暴露基础会员接口，故意不实现生产要求的
+// scoped 条件补偿契约。用于锁「缺能力不得无条件补偿」。
 type p2r12CB8LegacyOnlyMemberService struct {
 	interfaces.TenantMemberService
 }
 
-func (s *p2r12CB8LegacyOnlyMemberService) compensateInvitationMembership(
-	_ context.Context,
-	_ string,
-	_ uint64,
-	_ *types.TenantMember,
-) error {
-	return errors.New("legacy unconditional compensation must not be used")
-}
-
-// B8 守卫（预期绿）：只有无条件补偿能力、没有条件补偿能力时，必须在写库前
+// B8 守卫（预期绿）：缺条件补偿能力、只有基础会员接口时，必须在写库前
 // 报 errMembershipWriteResultUnsupported，不得先写成员再走旧补偿。
 func TestP2R12CB8LegacyOnlyServiceFailsBeforeWrite(t *testing.T) {
 	env := newR8cE1Env(t)
