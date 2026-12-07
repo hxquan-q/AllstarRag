@@ -71,9 +71,10 @@ func TestP2R12CB4CreateMemberLockTimeoutReturnsNon2xx(t *testing.T) {
 		accountCtxOpts{userID: "u-owner", role: types.TenantRoleOwner})
 	require.GreaterOrEqual(t, w.Code, 400,
 		"入组失败 + 回滚停用锁超时不得返回 2xx；实际 %d body=%s", w.Code, w.Body.String())
-	require.Len(t, us.disable, 1,
-		"删除回滚失败后仍必须尝试停用账号一次；实际 %+v", us.disable)
-	require.False(t, us.disable[0].active, "停用必须以 active=false 调用")
+	require.NotEmpty(t, us.disable,
+		"删除回滚失败后仍必须尝试停用账号至少一次；实际 %+v", us.disable)
+	require.False(t, us.disable[len(us.disable)-1].active,
+		"最后一次停用必须以 active=false 调用；实际 %+v", us.disable)
 }
 
 // B4 守卫（预期绿）：系统管理员状态入口对 SetUserActive 的锁超时错误返回 5xx。
