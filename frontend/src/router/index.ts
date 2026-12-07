@@ -398,7 +398,11 @@ router.beforeEach(async (to, from, next) => {
   // 确认开启才放行；已确认关闭（loaded=true 且 singleTenant=false）仍回 onboarding。
   const allowAdminSystemSettings = async (): Promise<boolean> => {
     if (!isAdminSystemSettingsPath()) return false
+    // F2：已有有效空间时这条豁免不影响放行结果，不要为了能力请求白等。
+    if (authStore.hasValidTenant) return false
     if (authStore.singleTenant === true) return true
+    // F1：/auth/me 已显式投影多空间时先尊重权威投影，不再用旧能力缓存反向放行。
+    if (authStore.singleTenantProjected === true) return false
     const capabilitiesStore = useCapabilitiesStore()
     if (!capabilitiesStore.loaded) {
       await capabilitiesStore.refresh()

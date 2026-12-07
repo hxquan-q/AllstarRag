@@ -18,6 +18,10 @@ import { useCapabilitiesStore } from '@/stores/capabilities'
 // 这里统一导出，登录页与启动流程都从 `@/stores/auth` 引用。
 export { persistLoginResponseToStore } from '@/stores/authPersistence'
 
+// F5：引导页写入 sessionStorage 的一次性自动跳转标记，普通登出也必须清掉，
+// 否则同标签页重新登录会复用旧会话的标记、失去一次自动跳转机会。
+const ONBOARDING_AUTO_REDIRECT_KEY = 'weknora_onboarding_auto_settings_redirected'
+
 /** 登出时丢弃 Pinia 内的空间级资源缓存，避免 SPA 重登复用上一账号数据。 */
 function clearSessionResourceCaches() {
   useChatResourcesStore().invalidate()
@@ -102,6 +106,9 @@ export const useAuthStore = defineStore('auth', () => {
   // 下次刷新被当成「遗留选择」再次排除，导致正常用户被清空空间。
   const SINGLE_TENANT_NORMALIZED_KEY = 'weknora_single_tenant_normalized'
   let singleTenantMembershipNormalized = false
+  // F7：邀请计数的请求代次。并发时只接受最新一次请求的响应，旧响应迟到
+  // 不得把计数改回旧值。
+  let pendingInvitationCountSeq = 0
 
   const autoAcceptInvitation = ref(false)
 
@@ -343,7 +350,10 @@ export const useAuthStore = defineStore('auth', () => {
     localStorage.removeItem(SINGLE_TENANT_NORMALIZED_KEY)
   }
 
-  const normalizeSingleTenantMemberships = (preferredTenantId?: number | null) => {
+  const normalizeSingleTenantMemberships = (
+    preferredTenantId?: number | null,
+    persistOverride = true,
+  ) => {
     if (singleTenantMembershipNormalized) return
     if (memberships.value.length === 0) {
       // 还没有服务端成员数据（登录前 / 受限会话）：只清掉遗留空间，不标记
@@ -385,7 +395,9 @@ export const useAuthStore = defineStore('auth', () => {
     // M2：只在生效空间真的变化时写 selected。当前空间已经等于候选空间且
     // selected 为 null 时不写，避免 null→默认空间被当成切换而清掉本地偏好；
     // 不写 X-Tenant-ID 时 JWT 仍指向默认空间，成员被移出后也走得到受限引导。
-    if (previousEffectiveId !== candidateId) {
+    // F9：tenant 快照未知（/auth/me 返回 tenant:null）时不算切换，persistOverride
+    // 为 false，不持久化冗余覆盖头。
+    if (persistOverride && previousEffectiveId !== candidateId) {
       setSelectedTenant(candidateId, candidate.tenant_name ?? null)
     }
   }
@@ -393,11 +405,12 @@ export const useAuthStore = defineStore('auth', () => {
   const setMemberships = (
     list: Array<{ tenant_id: number; tenant_name?: string; role: string }>,
     preferredTenantId?: number | null,
+    persistOverride = true,
   ) => {
     memberships.value = Array.isArray(list) ? list : []
     localStorage.setItem('weknora_memberships', JSON.stringify(memberships.value))
     if (singleTenant.value) {
-      normalizeSingleTenantMemberships(preferredTenantId)
+      normalizeSingleTenantMemberships(preferredTenantId, persistOverride)
     }
   }
 
@@ -440,6 +453,8 @@ export const useAuthStore = defineStore('auth', () => {
   // 返回值表示本次计数是否成功（F-M9）：引导页只有在「成功且为 0」时才
   // 自动跳转，失败不能把待处理邀请藏起来。
   const fetchPendingInvitationCount = async (): Promise<boolean> => {
+    // F7：按请求代次只接受最新响应，旧响应迟到不得覆盖新值。
+    const requestSeq = ++pendingInvitationCountSeq
     // Import lazily to avoid circular module ordering between auth
     // store, axios interceptor, and i18n bootstrapping. The store is
     // imported by very early modules in main.ts; a top-level api
@@ -447,6 +462,7 @@ export const useAuthStore = defineStore('auth', () => {
     try {
       const { getMyPendingInvitationCount } = await import('@/api/tenant/invitations')
       const resp = await getMyPendingInvitationCount()
+      if (requestSeq !== pendingInvitationCountSeq) return false
       if (resp.success && resp.data) {
         setPendingInvitationCount(resp.data.pending_count)
         return true
@@ -533,7 +549,26 @@ export const useAuthStore = defineStore('auth', () => {
       // E4：本次 /auth/me 的 tenantSnapshot 即服务端确认的默认空间；受限会话
       // （无 memberships）不传 preferred，保持清空空间的原行为。
       const preferredTenantId = tenantSnapshot ? Number(tenantSnapshot.id) : undefined
-      setMemberships(list, restrictedSingleTenant ? undefined : preferredTenantId)
+      // F9：tenant 快照为 null 只表示查询失败，不能把成员归一当成「null→默认」
+      // 的切换去持久化 X-Tenant-ID。
+      setMemberships(
+        list,
+        restrictedSingleTenant ? undefined : preferredTenantId,
+        tenantSnapshot != null,
+      )
+    }
+
+    // B1：确认多空间后按 /auth/me 的 active 空间对账一次 selected 覆盖。
+    // 冷启动模式未知时登录不写覆盖；这里用权威响应补上，避免刷新令牌轮换后
+    // 请求按服务端 last-active 漂到别的空间而界面仍显示原空间。active 与 home
+    // 相同时 JWT 已指向 home，不写冗余覆盖。
+    if (tenantSnapshot && singleTenantProjected.value && !singleTenant.value) {
+      const activeId = Number(tenantSnapshot.id)
+      const homeId = Number(user.value?.tenant_id)
+      if (Number.isFinite(activeId) && Number.isFinite(homeId)
+        && activeId > 0 && homeId > 0 && activeId !== homeId) {
+        setSelectedTenant(activeId, tenantSnapshot.name ?? null)
+      }
     }
 
     const createCapability = response.data?.capabilities?.can_create_tenant
@@ -571,10 +606,13 @@ export const useAuthStore = defineStore('auth', () => {
       // 归一会把唯一成员关系也排除掉并 setTenant(null)，把成功会话清空。
       if (singleTenant.value) resetSingleTenantNormalization()
       // 刷新成员关系，并切到刚加入的空间。
-      await refreshFromAuthMe()
+      const refreshed = await refreshFromAuthMe()
       if (singleTenant.value) {
         // H-F1-2：/auth/me 失败时接受仍算成功，但归一保持 pending（不写 latch，
         // 也不按接受前的旧成员缓存归一）；成功时 applyAuthMe 已按 preferred 收敛。
+        // F8：失败后再复位一次——接受与刷新之间可能已有更早的 /auth/me 落地并
+        // 按接受前快照重新写回 latch，必须让下一次成功的 /auth/me 还能归一。
+        if (!refreshed) resetSingleTenantNormalization()
         return { ok: true, tenantId, tenantName }
       }
       setSelectedTenant(tenantId, tenantName ?? null)
@@ -638,6 +676,9 @@ export const useAuthStore = defineStore('auth', () => {
     isLiteMode.value = false
     try {
       sessionStorage.removeItem('weknora_lite_last_path')
+      // F5：一次性自动跳转标记属于当前会话，普通登出也要清，下一次登录才能
+      // 重新获得一次跳转机会。
+      sessionStorage.removeItem(ONBOARDING_AUTO_REDIRECT_KEY)
     } catch {
       /* ignore */
     }

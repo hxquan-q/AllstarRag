@@ -57,9 +57,10 @@
           </t-button>
           <!-- F-M9-4：/auth/me 失败时也要保留「查看邀请」入口，否则受限用户
                看到提示却没有任何可点的恢复路径。用原生 button 以便同一节点
-               同时暴露文案与点击行为。 -->
+               同时暴露文案与点击行为。F3：模式未知（尚未投影）不能当作已确认
+               多空间，失败分支同样保留入口。 -->
           <button
-            v-if="authStore.singleTenant"
+            v-if="authStore.singleTenant || !authStore.singleTenantProjected"
             type="button"
             class="policy-error-action"
             @click="invitationsVisible = true"
@@ -170,7 +171,9 @@ function systemAdminSettingsPath(): string | null {
 // 「单租户 + 无有效空间成员」的落点条件，就允许手动进入系统设置。
 const manualSettingsPath = computed(() => {
   if (!authStore.singleTenant) return null
-  if (!authStore.isSystemAdmin && !authStore.canAccessAllTenants) return null
+  // F4：Settings 的 system-global 分区只认系统管理员；仅有 canAccessAllTenants
+  // 的用户点进手动入口也会 403，不提供该入口。
+  if (!authStore.isSystemAdmin) return null
   if (authStore.hasValidTenant) return null
   if ((authStore.memberships ?? []).length > 0) return null
   return '/platform/settings?section=system-global'

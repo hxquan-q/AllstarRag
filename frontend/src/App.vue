@@ -71,6 +71,9 @@ const clearOIDCCallbackState = (path = '/') => {
 }
 
 const syncOIDCUserContext = async () => {
+  // F6：OIDC 回调入口先清掉上一会话遗留的 selected / X-Tenant-ID 覆盖，
+  // 否则首个 /auth/me 会带着旧 header 发出去，可能先 403 或解析到旧空间。
+  authStore.setSelectedTenant(null, null)
   const currentUserResponse = await getCurrentUser()
   if (!currentUserResponse.success || !currentUserResponse.data?.user) {
     throw new Error(currentUserResponse.message || 'Failed to get user information')

@@ -94,11 +94,12 @@ export function clearAuthStorage() {
   } catch {
     // Storage may be unavailable; the remaining cleanup still matters.
   }
-  // F-M5：只清持久化键不够，Pinia 里的内存归一锁存仍是 true，同一 tab 原地
-  // 重新登录会跳过归一。动态 import 避免 utils <-> store 的静态循环依赖；
-  // 启动早期还没有活动 Pinia 时静默忽略（下一次 /auth/me 会重新归一）。
+  // F-M5 / F10：只清持久化键不够。Pinia 里的内存会话（user/token/tenant/
+  // selected）和归一锁存都还在，登录页/embed 页失效又不重载页面；这里直接
+  // 走共享的 logout 复位整个内存 store。动态 import 避免 utils <-> store 的
+  // 静态循环依赖；启动早期还没有活动 Pinia 时静默忽略。
   void import('../stores/auth')
-    .then(({ useAuthStore }) => { useAuthStore().resetSingleTenantNormalization() })
+    .then(({ useAuthStore }) => { useAuthStore().logout() })
     .catch(() => {})
 }
 
