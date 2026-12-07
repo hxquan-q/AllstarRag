@@ -4,8 +4,9 @@ package handler
 //   - CreateMemberAccount 入组失败、物理删除回滚失败后，会调用
 //     disableNewlyCreatedUser → SetUserActive(false)；SetUserActive 抢的是
 //     pre provision 锁，争用超时会返回错误。
-//   - 本文件锁「锁获取失败/超时 → handler 返回非 2xx（按现有映射）」，并记
-//     录「仅记日志」的残余（见 05-tests OPEN），不硬造生产新符号。
+//   - 本文件锁「锁获取失败/超时 → handler 返回非 2xx（按现有映射）」，
+//     并补 B4 真红：disableNewlyCreatedUser 遇到可重试错误必须有界重试，
+//     不得只调用一次就静默放弃。
 //
 // 本文件只改测试，不碰实现。
 
@@ -18,6 +19,7 @@ import (
 	"testing"
 
 	"github.com/Tencent/WeKnora/internal/types"
+	"github.com/Tencent/WeKnora/internal/types/interfaces"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 )
@@ -85,4 +87,36 @@ func TestP2R12CB4SetUserStatusLockTimeoutReturns5xx(t *testing.T) {
 	w := doStatusJSON(t, r, `{"user_id":"u2","is_active":false}`)
 	require.GreaterOrEqual(t, w.Code, 400,
 		"SetUserActive 锁超时必须映射为非 2xx；实际 %d body=%s", w.Code, w.Body.String())
+}
+
+// p2r12CB4RetryUserService 模拟 provision 锁争用：前 failRemaining 次
+// SetUserActive 返回可重试错误，之后成功并记录本次 active 值。
+type p2r12CB4RetryUserService struct {
+	interfaces.UserService
+	failRemaining int
+	calls         []bool
+}
+
+func (s *p2r12CB4RetryUserService) SetUserActive(
+	_ context.Context, userID, _ string, active bool,
+) (*types.User, error) {
+	s.calls = append(s.calls, active)
+	if s.failRemaining > 0 {
+		s.failRemaining--
+		return nil, errors.New("timed out acquiring owner provisioning lock (injected)")
+	}
+	return &types.User{ID: userID, IsActive: active}, nil
+}
+
+// B4 真红（预期红）：停用兜底遇到 provision 锁超时这类可重试错误时必须有界
+// 重试；只调一次就记日志会让新建账号仍可登录。
+func TestP2R12CB4DisableNewlyCreatedUserRetriesRetryableLockError(t *testing.T) {
+	svc := &p2r12CB4RetryUserService{failRemaining: 1}
+
+	disableNewlyCreatedUser(svc, "u1")
+
+	require.GreaterOrEqual(t, len(svc.calls), 2,
+		"可重试的锁超时不得只调用一次 SetUserActive 就放弃；实际 calls=%v", svc.calls)
+	require.False(t, svc.calls[len(svc.calls)-1],
+		"重试成功后最后一次必须把账号置为不可登录（active=false）；实际 calls=%v", svc.calls)
 }
