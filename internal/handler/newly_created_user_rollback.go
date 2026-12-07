@@ -45,14 +45,33 @@ func rollbackNewlyCreatedUser(_ context.Context, svc interfaces.UserService, use
 	disableNewlyCreatedUser(svc, userID)
 }
 
+// 停用兜底的重试参数：SetUserActive 抢的是 pre provision 锁，争用/超时这类
+// 可重试错误只尝试一次会让新建账号仍可登录（B4）。重试有界、间隔很短，
+// 且共用同一个独立短时预算，不会长时间阻塞请求。
+const (
+	disableUserAttempts = 3
+	disableUserRetryGap = 100 * time.Millisecond
+)
+
 // disableNewlyCreatedUser 是删除失败后的兜底：把账号置为不可登录。
 // 用独立 ctx（删除失败可能已耗尽原回滚 ctx）；SetUserActive 会真正持久化
-// is_active 并吊销既有会话，失败只记日志。
+// is_active 并吊销既有会话。锁争用/超时等错误做有界重试（B4），最终仍失败
+// 才记日志。
 func disableNewlyCreatedUser(svc interfaces.UserService, userID string) {
 	disableCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	if _, err := svc.SetUserActive(disableCtx, userID, "", false); err != nil {
-		logger.Errorf(disableCtx,
-			"disable rollback user failed: user=%s err=%v", userID, err)
+	var lastErr error
+	for attempt := 0; attempt < disableUserAttempts; attempt++ {
+		if attempt > 0 {
+			time.Sleep(disableUserRetryGap)
+		}
+		_, err := svc.SetUserActive(disableCtx, userID, "", false)
+		if err == nil {
+			return
+		}
+		lastErr = err
 	}
+	logger.Errorf(disableCtx,
+		"disable rollback user failed after %d attempts: user=%s err=%v",
+		disableUserAttempts, userID, lastErr)
 }

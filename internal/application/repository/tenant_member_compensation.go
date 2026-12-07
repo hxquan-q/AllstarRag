@@ -16,6 +16,8 @@ package repository
 
 import (
 	"context"
+	"errors"
+	"fmt"
 
 	"github.com/Tencent/WeKnora/internal/types"
 	"gorm.io/gorm"
@@ -50,6 +52,14 @@ func (r *tenantMemberRepository) RestoreInvitationMembershipIfUnchanged(
 ) error {
 	if written == nil {
 		return nil
+	}
+	// 快照行与写后行必须是同一行：ID 不一致说明两次读取落在不同行上（PG
+	// 软删行不占唯一键时会出现新旧两行），此时把旧快照写进新行会把旧状态
+	// 错误回灌（B6）。宁可报错交日志，也不写错行。
+	if previous.ID != 0 && written.ID != 0 && previous.ID != written.ID {
+		return fmt.Errorf(
+			"invitation membership snapshot row %d does not match written row %d",
+			previous.ID, written.ID)
 	}
 	return r.restoreInvitationMembership(
 		ctx, r.compensationRowScope(previous, written), previous)
@@ -123,12 +133,13 @@ func (r *tenantMemberRepository) PurgeInvitationMembershipIfUnchanged(
 	if written == nil {
 		return nil
 	}
-	query := r.db.WithContext(ctx).Unscoped().
-		Where("user_id = ? AND tenant_id = ?", userID, tenantID)
-	if written.ID != 0 {
-		query = query.Where("id = ?", written.ID)
+	// 没有行 ID 就无法证明「写入的是哪一行」：此时任何按 (user, tenant) 的
+	// 删除都可能清掉同 pair 的另一行（B5）。宁可报错交日志，不误删。
+	if written.ID == 0 {
+		return errors.New("cannot purge invitation membership without written row id")
 	}
-	return query.
+	return r.db.WithContext(ctx).Unscoped().
+		Where("user_id = ? AND tenant_id = ? AND id = ?", userID, tenantID, written.ID).
 		Where("role = ? AND status = ? AND deleted_at IS NULL", written.Role, written.Status).
 		Delete(&types.TenantMember{}).Error
 }

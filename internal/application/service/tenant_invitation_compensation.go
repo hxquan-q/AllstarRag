@@ -27,18 +27,6 @@ import (
 	"gorm.io/gorm"
 )
 
-// invitationMembershipCompensator 是旧的补偿窄接口。生产补偿路径已改为
-// invitationMembershipScopedCompensator（A1）；这里保留类型定义供既有测试
-// 替身做编译期断言，不再有生产实现依赖它。
-type invitationMembershipCompensator interface {
-	compensateInvitationMembership(
-		ctx context.Context,
-		userID string,
-		tenantID uint64,
-		previous *types.TenantMember,
-	) error
-}
-
 // invitationMembershipScopedCompensator 是条件补偿窄接口：调用方把「本请求
 // 写入后的成员行」一并传入，只恢复当前行仍等于该状态的行（A1）。
 type invitationMembershipScopedCompensator interface {
@@ -173,15 +161,17 @@ func (s *tenantInvitationService) compensateAcceptedMembership(
 	}
 	compCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 	defer cancel()
-	// AUD-61A7：先走既有条件补偿，再写失败审计。两者共享同一个脱离请求
-	// 取消的 3s 预算，但审计放在补偿之后，避免审计的慢查询/锁等待抢占
-	// 回退成员行的窗口；不引入重试或额外抽象。
+	// AUD-61A7：先走既有条件补偿，再写失败审计，避免审计的慢查询/锁等待
+	// 抢占回退成员行的窗口。
 	s.applyInvitationCompensation(compCtx, inv, userID, previous, written)
+	// B2（R12）：失败审计不得复用补偿的预算——补偿可能耗尽这 3s，审计会在
+	// 「补偿刚结束」这个最需要留痕的时刻因 ctx 过期而丢失。审计改用独立的、
+	// 同样脱离请求取消的短时 ctx；写入失败只记日志，不覆盖原始错误。
+	auditCtx, auditCancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+	defer auditCancel()
 	// B-M2：角色/成员写入成功但最终没有接受成功（回读或 mark 失败、或随后
 	// 被补偿回滚），必须补一条非 success 审计，不能只留下「升级成功」的假象。
-	// AUD-61A7：审计与补偿同口径使用 compCtx；请求已取消时用原 ctx 写会
-	// 直接失败，失败审计丢失。
-	s.emitInvitationCompensationAudit(compCtx, inv, userID)
+	s.emitInvitationCompensationAudit(auditCtx, inv, userID)
 }
 
 // applyInvitationCompensation 执行实际的成员行回退/清理；所有早返回都只结束

@@ -88,10 +88,10 @@ func (s *tenantInvitationService) applyToExistingMembershipForUser(
 		if activatedPrevious != nil {
 			previous = activatedPrevious
 		}
+		// 0 行/并发已在 activateInvitedForInvitationWithBefore 内回读区分：
+		// 幂等成功返回 nil error（written=nil），不可用/被降级返回
+		// ErrMembershipChanged；这里不再需要单独处理 ErrMembershipAlreadyExists。
 		if err != nil {
-			if errors.Is(err, ErrMembershipAlreadyExists) {
-				return nil, nil, nil, err
-			}
 			return nil, written, previous, err
 		}
 	default:
@@ -155,9 +155,11 @@ func (s *tenantInvitationService) activateInvitedForInvitation(
 }
 
 // activateInvitedForInvitationWithBefore 激活 invited 行，返回本请求确认写入
-// 的写后镜像与写入时刻被替换的原行（Before，H4）。并发已激活（Changed=false）
-// 按「已是成员」交给幂等分支；回读失败但写入已确认时仍返回写后镜像与 Before
-// 供补偿使用。缺少结果化激活能力时写前报错（Cap-1 / PITFALLS D-7）。
+// 的写后镜像与写入时刻被替换的原行（Before，H4）。0 行（服务层包装为
+// ErrMembershipAlreadyExists）必须回读区分：并发已达成且角色达标按幂等成功，
+// 行已移除/不可用/被降级则返回 ErrMembershipChanged（B7）。回读失败但写入已
+// 确认时仍返回写后镜像与 Before 供补偿使用。缺少结果化激活能力时写前报错
+// （Cap-1 / PITFALLS D-7）。
 func (s *tenantInvitationService) activateInvitedForInvitationWithBefore(
 	ctx context.Context,
 	inv *types.TenantInvitation,
@@ -170,10 +172,10 @@ func (s *tenantInvitationService) activateInvitedForInvitationWithBefore(
 	}
 	result, err := activator.activateInvitedWithResult(
 		ctx, existing.ID, userID, inv.TenantID, inv.Role, inv.InvitedBy)
-	if err != nil {
+	if err != nil && !errors.Is(err, ErrMembershipAlreadyExists) {
 		return writtenAfterResult(result), result.Before, err
 	}
-	if !result.Changed {
+	if err != nil || !result.Changed {
 		// 0 行不等于「并发已激活」：另一请求可能已激活、移除或改成更低角色。
 		// 只有当前行仍 active 且角色达到邀请级别才算并发已达成；否则按冲突
 		// 返回可重试错误，邀请保持 pending（RED4 同源 medium / H9）。
@@ -186,6 +188,7 @@ func (s *tenantInvitationService) activateInvitedForInvitationWithBefore(
 			current.Role.Level() < inv.Role.Level() {
 			return nil, result.Before, ErrMembershipChanged
 		}
+		// 并发已达成：本请求没有写入，written=nil，补偿不得回退他人的写入。
 		return nil, result.Before, nil
 	}
 	// 这里返回补偿指纹，必须是本次 UPDATE 写出的状态；回读结果只用于
