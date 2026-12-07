@@ -565,7 +565,10 @@ export const useAuthStore = defineStore('auth', () => {
     // 冷启动模式未知时登录不写覆盖；这里用权威响应补上，避免刷新令牌轮换后
     // 请求按服务端 last-active 漂到别的空间而界面仍显示原空间。active 与 home
     // 相同时 JWT 已指向 home，不写冗余覆盖。
-    if (tenantSnapshot && singleTenantProjected.value && !singleTenant.value) {
+    // M2：只在用户还没手动选择空间（selected 为 null）时对账；迟到/过期的
+    // /auth/me 不得覆盖用户已经手动切换的空间。
+    if (tenantSnapshot && singleTenantProjected.value && !singleTenant.value
+      && selectedTenantId.value === null) {
       const activeId = Number(tenantSnapshot.id)
       const homeId = Number(user.value?.tenant_id)
       if (Number.isFinite(activeId) && Number.isFinite(homeId)

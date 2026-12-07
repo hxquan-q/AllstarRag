@@ -518,6 +518,7 @@ func (h *TenantInvitationHandler) RevokeInvitation(c *gin.Context) {
 // ListMyInvitations godoc
 // @Summary      列出我的待接受邀请
 // @Description  返回当前登录用户的待接受邀请（默认仅 pending），用于头像入口和 /invitations 收件箱页。
+// @Description  单租户外壳开启时只返回默认空间的邀请；关闭外壳时返回全量多空间邀请。
 // @Tags         我的邀请
 // @Produce      json
 // @Param        include_terminal  query  bool  false  "是否包含已处理 / 已过期等终止态行（默认 false）"
@@ -559,6 +560,7 @@ func (h *TenantInvitationHandler) ListMyInvitations(c *gin.Context) {
 // CountMyPendingInvitations godoc
 // @Summary      获取我的待处理邀请数
 // @Description  轻量级 endpoint，返回当前登录用户的 pending 邀请数，用于头像旁的角标轮询。
+// @Description  单租户外壳开启时只统计默认空间的待处理邀请；关闭外壳时统计全量多空间邀请。
 // @Tags         我的邀请
 // @Produce      json
 // @Success      200  {object}  map[string]interface{}

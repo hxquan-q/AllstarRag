@@ -132,8 +132,11 @@ func (p *YunzhijiaProvisioner) ensureExistingAccount(
 	if !user.IsActive {
 		return user, nil
 	}
-	if loginPath && p.loginDefaultSpaceRestricted(ctx, user.ID) {
-		return user, nil
+	if loginPath {
+		restricted, deferred := p.loginDefaultSpaceHandoff(ctx, user.ID, employee.TenantID)
+		if restricted || deferred {
+			return user, nil
+		}
 	}
 	if err := p.ensureViewerMembership(ctx, user.ID, employee.TenantID); err != nil {
 		return nil, err
@@ -208,8 +211,19 @@ func (p *YunzhijiaProvisioner) reuseExistingAccount(
 		return user, nil
 	}
 	// C4：登录路径先判默认空间成员，非 active（含软删）时不再补齐/复活成员。
-	if loginPath && p.loginDefaultSpaceRestricted(ctx, user.ID) {
-		return user, nil
+	if loginPath {
+		restricted, deferred := p.loginDefaultSpaceHandoff(ctx, user.ID, employee.TenantID)
+		if restricted {
+			return user, nil
+		}
+		if deferred {
+			// M1：成员行交给 ensureDefaultSpaceMembership 补写（系统管理员
+			// admin / pending 受限 / 普通员工 viewer），但仍要回填员工绑定。
+			if err := p.employeeRepo.SetUserID(ctx, employee.OpenID, user.ID); err != nil {
+				return nil, err
+			}
+			return user, nil
+		}
 	}
 	if err := p.ensureViewerMembership(ctx, user.ID, employee.TenantID); err != nil {
 		return nil, err
@@ -227,31 +241,58 @@ func (p *YunzhijiaProvisioner) loginDefaultSpaceRestricted(
 	ctx context.Context,
 	userID string,
 ) bool {
+	restricted, _ := p.loginDefaultSpaceHandoff(ctx, userID, 0)
+	return restricted
+}
+
+// loginDefaultSpaceHandoff 判断登录路径是否应跳过本包的遗留 viewer 写入：
+//   - restricted=true：默认空间已有非 active（含软删）成员行，直接签受限会话；
+//   - deferred=true：尚无成员行且员工目标空间就是默认空间，写入交给
+//     ensureDefaultSpaceMembership，由它决定系统管理员 admin、pending 邀请
+//     受限或普通员工 viewer（R12-R3 M1）。先写 viewer 会抢在这些分支之前
+//     把成员激活。
+//
+// 普通多空间路径（外壳关闭/未接线、员工目标空间非默认空间）两者皆 false，
+// 调用方继续按 employee.TenantID 补 viewer，行为不变。
+func (p *YunzhijiaProvisioner) loginDefaultSpaceHandoff(
+	ctx context.Context,
+	userID string,
+	employeeTenantID uint64,
+) (restricted, deferred bool) {
+	member, applicable, err := p.loginDefaultSpaceMembership(ctx, userID)
+	if !applicable {
+		return false, false
+	}
+	if err != nil {
+		logger.Warnf(ctx,
+			"[Yunzhijia] 登录默认空间成员查询失败，按受限处理: user=%s err=%v", userID, err)
+		return true, false
+	}
+	if member != nil {
+		return member.DeletedAt.Valid || member.Status != types.TenantMemberStatusActive, false
+	}
+	return false, employeeTenantID != 0 && employeeTenantID == p.singleTenant.DefaultTenantID()
+}
+
+// loginDefaultSpaceMembership 读取登录路径下的默认空间成员行（含软删）。
+// applicable=false 表示外壳未接线/关闭或默认空间未配置，调用方保持旧语义。
+func (p *YunzhijiaProvisioner) loginDefaultSpaceMembership(
+	ctx context.Context,
+	userID string,
+) (member *types.TenantMember, applicable bool, err error) {
 	if p.singleTenant == nil || !p.singleTenant.IsEnabled() || p.memberService == nil {
-		return false
+		return nil, false, nil
 	}
 	tenantID := p.singleTenant.DefaultTenantID()
 	if tenantID == 0 {
-		return false
+		return nil, false, nil
 	}
-	var (
-		member *types.TenantMember
-		err    error
-	)
 	if reader, ok := p.memberService.(defaultSpaceMembershipReader); ok {
 		member, err = reader.getMembershipIncludingDeleted(ctx, userID, tenantID)
 	} else {
 		member, err = p.memberService.GetMembership(ctx, userID, tenantID)
 	}
-	if err != nil {
-		logger.Warnf(ctx,
-			"[Yunzhijia] 登录默认空间成员查询失败，按受限处理: user=%s tenant=%d err=%v", userID, tenantID, err)
-		return true
-	}
-	if member == nil {
-		return false
-	}
-	return member.DeletedAt.Valid || member.Status != types.TenantMemberStatusActive
+	return member, true, err
 }
 
 // checkReusableEmployeeAccount 是复用已有 users 行前的统一闸门：

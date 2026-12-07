@@ -48,30 +48,41 @@ func rollbackNewlyCreatedUser(_ context.Context, svc interfaces.UserService, use
 // 停用兜底的重试参数：SetUserActive 抢的是 pre provision 锁，争用/超时这类
 // 可重试错误只尝试一次会让新建账号仍可登录（B4）。重试有界、间隔很短，
 // 且共用同一个独立短时预算，不会长时间阻塞请求。
+//
+// B4b：每次尝试还有更短的单次时限。若三次共用 3s 上下文，第一次尝试真的
+// 耗尽预算后，后续重试拿到的 ctx 已经过期，重试形同虚设；单次时限给后续
+// 尝试留出有效预算。
 const (
-	disableUserAttempts = 3
-	disableUserRetryGap = 100 * time.Millisecond
+	disableUserAttempts       = 3
+	disableUserRetryGap       = 100 * time.Millisecond
+	disableUserTotalBudget    = 3 * time.Second
+	disableUserAttemptTimeout = time.Second
 )
 
 // disableNewlyCreatedUser 是删除失败后的兜底：把账号置为不可登录。
 // 用独立 ctx（删除失败可能已耗尽原回滚 ctx）；SetUserActive 会真正持久化
-// is_active 并吊销既有会话。锁争用/超时等错误做有界重试（B4），最终仍失败
-// 才记日志。
+// is_active 并吊销既有会话。锁争用/超时等错误做有界重试（B4），每次尝试
+// 用独立的更短时限（B4b），最终仍失败才记日志。
 func disableNewlyCreatedUser(svc interfaces.UserService, userID string) {
-	disableCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
+	totalCtx, cancelTotal := context.WithTimeout(context.Background(), disableUserTotalBudget)
+	defer cancelTotal()
 	var lastErr error
 	for attempt := 0; attempt < disableUserAttempts; attempt++ {
 		if attempt > 0 {
 			time.Sleep(disableUserRetryGap)
 		}
-		_, err := svc.SetUserActive(disableCtx, userID, "", false)
+		if totalCtx.Err() != nil {
+			break
+		}
+		attemptCtx, cancelAttempt := context.WithTimeout(totalCtx, disableUserAttemptTimeout)
+		_, err := svc.SetUserActive(attemptCtx, userID, "", false)
+		cancelAttempt()
 		if err == nil {
 			return
 		}
 		lastErr = err
 	}
-	logger.Errorf(disableCtx,
+	logger.Errorf(totalCtx,
 		"disable rollback user failed after %d attempts: user=%s err=%v",
 		disableUserAttempts, userID, lastErr)
 }

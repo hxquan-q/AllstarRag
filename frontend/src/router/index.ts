@@ -386,12 +386,13 @@ router.beforeEach(async (to, from, next) => {
     return
   }
 
-  // D3：系统管理员/跨租户超管没有成员记录时仍要能到达系统设置（只放行约定路径）。
+  // D3：系统管理员没有成员记录时仍要能到达系统设置（只放行约定路径）。
+  // L1：豁免只认系统管理员；跨空间超管在单租户下不是后端 E3 的豁免主体。
   // L-F1/M1F：豁免只在单租户外壳开启时生效；外壳关闭时后端 E3 窄放行会 409，
   // 必须维持旧行为（送回引导页）。
   const isAdminSystemSettingsPath = () =>
     to.path === '/platform/settings' && to.query.section === 'system-global'
-    && (authStore.isSystemAdmin || authStore.canAccessAllTenants)
+    && authStore.isSystemAdmin
 
   // F-M2：冷启动 /auth/me 失败时 authStore.singleTenant 停在默认 false。对这一条
   // 窄路径先用能力投影解析未知的外壳状态（与 singleTenantGuard 的 D5 回落同口径），

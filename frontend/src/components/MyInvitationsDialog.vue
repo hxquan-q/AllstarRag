@@ -186,10 +186,13 @@ async function onAccept(row: TenantInvitation) {
       invitations.value = invitations.value.filter((x) => x.id !== row.id)
       authStore.setPendingInvitationCount(Math.max(0, authStore.pendingInvitationCount - 1))
       await authStore.refreshFromAuthMe()
+      // L3：单租户下空间名统一显示为本地化的「系统」，不再回显存储的
+      // tenant_name；关闭外壳时保留旧的多空间文案。
+      const tenantLabel = authStore.singleTenant
+        ? t(invitationTenantLabelKey.value)
+        : (row.tenant_name || `#${row.tenant_id}`)
       MessagePlugin.success(
-        t('tenantInvitation.myInbox.acceptSuccess', {
-          tenant: row.tenant_name || `#${row.tenant_id}`,
-        }),
+        t('tenantInvitation.myInbox.acceptSuccess', { tenant: tenantLabel }),
       )
     } else {
       MessagePlugin.error(resp.message || t('tenantInvitation.errors.generic'))
@@ -198,7 +201,7 @@ async function onAccept(row: TenantInvitation) {
     const status = err?.status
     if (status === 404) MessagePlugin.error(t('tenantInvitation.errors.notFound'))
     else if (status === 403) MessagePlugin.error(t('tenantInvitation.errors.forbidden'))
-    else if (status === 409) MessagePlugin.error(err?.message || t('tenantInvitation.errors.notPending'))
+    else if (status === 409) MessagePlugin.error(t('inviteRegister.membershipChanged'))
     else MessagePlugin.error(err?.message || t('tenantInvitation.errors.generic'))
   } finally {
     acting.value = null
@@ -220,7 +223,7 @@ async function onDecline(row: TenantInvitation) {
     const status = err?.status
     if (status === 404) MessagePlugin.error(t('tenantInvitation.errors.notFound'))
     else if (status === 403) MessagePlugin.error(t('tenantInvitation.errors.forbidden'))
-    else if (status === 409) MessagePlugin.error(err?.message || t('tenantInvitation.errors.notPending'))
+    else if (status === 409) MessagePlugin.error(t('inviteRegister.membershipChanged'))
     else MessagePlugin.error(err?.message || t('tenantInvitation.errors.generic'))
   } finally {
     acting.value = null

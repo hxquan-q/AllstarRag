@@ -755,6 +755,7 @@ func (h *AuthHandler) RefreshToken(c *gin.Context) {
 // GetCurrentUser godoc
 // @Summary      获取当前用户信息
 // @Description  获取当前登录用户的详细信息
+// @Description  单租户外壳开启且为受限会话（未接受邀请/无可用空间）时 tenant=null。
 // @Tags         认证
 // @Accept       json
 // @Produce      json
@@ -1210,6 +1211,7 @@ func tenantNameOrEmpty(t *types.Tenant) string {
 // ValidateToken godoc
 // @Summary      验证令牌
 // @Description  验证访问令牌是否有效
+// @Description  单租户外壳开启且为受限会话时 tenant=null。
 // @Tags         认证
 // @Accept       json
 // @Produce      json

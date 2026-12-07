@@ -1963,6 +1963,7 @@ func (h *OrganizationHandler) toOrgResponse(ctx context.Context, org *types.Orga
 // SearchTenantsForInvite resolves one exact workspace ID for an organization
 // administrator. Workspace names are never searched across tenants.
 // @Summary Resolve a workspace ID for invitation
+// @Description 单租户外壳开启时组织邀请候选不含平台资源空间 10000；关闭外壳时保持全量。
 // @Tags 组织管理
 // @Produce json
 // @Param id path string true "组织ID"

@@ -1194,6 +1194,7 @@ func (h *TenantHandler) DeleteTenant(c *gin.Context) {
 // ListTenants godoc
 // @Summary      获取空间列表
 // @Description  获取当前用户可访问的空间列表
+// @Description  单租户外壳开启时隐藏平台资源空间 10000；关闭外壳时保持多空间行为。
 // @Tags         空间管理
 // @Accept       json
 // @Produce      json
@@ -1228,6 +1229,7 @@ func (h *TenantHandler) ListTenants(c *gin.Context) {
 // ListAllTenants godoc
 // @Summary      获取所有空间列表
 // @Description  获取系统中所有空间（需要跨空间访问权限）
+// @Description  单租户外壳开启时隐藏平台资源空间 10000；关闭外壳时返回全部空间。
 // @Tags         空间管理
 // @Accept       json
 // @Produce      json
@@ -1266,6 +1268,7 @@ func (h *TenantHandler) ListAllTenants(c *gin.Context) {
 // SearchTenants godoc
 // @Summary      搜索空间
 // @Description  分页搜索空间（需要跨空间访问权限）
+// @Description  单租户外壳开启时搜索结果不含平台资源空间 10000；关闭外壳时保持全量。
 // @Tags         空间管理
 // @Accept       json
 // @Produce      json

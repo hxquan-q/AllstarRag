@@ -145,7 +145,7 @@ func (r *tenantMemberRepository) ActivateInvitedWithResult(
 	result := types.MembershipWriteResult{
 		Changed: true,
 		Before:  &beforeCopy,
-		After:   intendedActiveMembership(memberID, userID, tenantID, role, invitedBy, now),
+		After:   intendedActiveMembership(before.ID, userID, tenantID, role, invitedBy, now),
 	}
 	member, err := r.readMembershipAfterWrite(ctx, userID, tenantID)
 	if err != nil {
