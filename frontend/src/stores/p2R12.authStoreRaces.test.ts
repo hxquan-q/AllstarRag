@@ -160,6 +160,48 @@ test('F7 守卫：单次请求正常更新计数', async t => {
   assert.equal(store.pendingInvitationCount, 5)
 })
 
+// F7b-1（预期红，队长裁决 Codex P2-R12-F7-BADGE-24E1）：接受/拒绝成功后
+// MyInvitationsDialog 会本地扣减；在途旧计数响应晚到仍会被应用、角标复活。
+// 期望 setter 递增计数代次，使此前在途请求失效（返回 false，不覆盖 0）。
+test('F7b-1 本地扣减后旧计数响应不得复活角标', async t => {
+  const pending: Array<(value: unknown) => void> = []
+  const { store } = loadAuthStore(t, {
+    getMyPendingInvitationCount: () => new Promise(resolve => { pending.push(resolve) }),
+  })
+
+  // 1) 启动计数请求（旧值 5），不 await。
+  const inFlight = store.fetchPendingInvitationCount()
+  await waitUntil(() => pending.length === 1, '前置：计数请求应已发出')
+
+  // 2) 模拟接受/拒绝成功后的本地扣减。
+  store.setPendingInvitationCount(0)
+
+  // 3) 旧响应这时才落地：不得覆盖本地扣减。
+  pending[0]({ success: true, data: { pending_count: 5 } })
+  const applied = await inFlight
+
+  assert.equal(store.pendingInvitationCount, 0,
+    `本地扣减后，在途旧计数响应不得复活角标；实际 pendingInvitationCount=${store.pendingInvitationCount}`)
+  assert.equal(applied, false,
+    '旧响应必须被识别为过期并返回 false，而不是报告本次计数成功')
+})
+
+// F7b-2（守卫，预期绿）：setter 之后新发起的 fetch 仍正常应用返回值。
+test('F7b 守卫：本地扣减后新发起的 fetch 正常应用返回值', async t => {
+  const pending: Array<(value: unknown) => void> = []
+  const { store } = loadAuthStore(t, {
+    getMyPendingInvitationCount: () => new Promise(resolve => { pending.push(resolve) }),
+  })
+
+  store.setPendingInvitationCount(0)
+  const inFlight = store.fetchPendingInvitationCount()
+  await waitUntil(() => pending.length === 1, '前置：计数请求应已发出')
+  pending[0]({ success: true, data: { pending_count: 3 } })
+
+  assert.equal(await inFlight, true, '新请求是最新代次，应成功应用')
+  assert.equal(store.pendingInvitationCount, 3)
+})
+
 // F8-1（预期红）：已有更早 /auth/me 在飞行时接受邀请；旧响应不得在新的
 // 接受结果落地前重新完成归一，失败刷新后下一次成功刷新仍须归一到新空间。
 test('F8-1 更早 /auth/me 在飞行时接受邀请，失败刷新后归一保持 pending', async t => {
