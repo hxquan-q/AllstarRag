@@ -675,7 +675,9 @@ export const useAuthStore = defineStore('auth', () => {
     selectedTenantName.value = null
     allTenants.value = []
     memberships.value = []
-    pendingInvitationCount.value = 0
+    // L1：复用 setter 递增计数代次，让登出前发出的在途计数请求失效，
+    // 旧轮询晚到不得把角标复活到已登出会话。
+    setPendingInvitationCount(0)
     canCreateTenant.value = false
     accessRevoked.value = false
     singleTenant.value = false

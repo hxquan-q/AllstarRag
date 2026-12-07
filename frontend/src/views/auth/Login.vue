@@ -343,11 +343,12 @@ const persistLoginResponse = async (response: LoginResponse, skipRedirect = fals
 }
 
 // F11：按兑换失败原因给出可操作的提示。链接/角色失效（含 410）仍用原
-// invalidBody；已属其他空间与成员并发变化都要说明链接仍有效，避免用户误以为
-// 需要重新发送邀请。
+// invalidBody；网络/5xx 用专用网络异常文案（链接仍有效）；已属其他空间与成员
+// 并发变化都要说明链接仍有效，避免用户误以为需要重新发送邀请。
 const invitationFailureMessage = (reason?: string) => {
   if (reason === 'already_in_space') return t('inviteRegister.alreadyInSpace')
   if (reason === 'membership_changed') return t('inviteRegister.membershipChanged')
+  if (reason === 'error') return t('inviteRegister.networkError')
   return t('inviteRegister.invalidBody')
 }
 
@@ -398,14 +399,18 @@ const handleInviteLookupFailure = async (token: string) => {
     router.replace('/platform/knowledge-bases')
     return
   }
-  // 有效会话下兑换仍失败：按原因区分——已属其他空间/成员变化说明链接仍有效，
-  // 其余（含 410）才显示「链接已失效」。服务端英文 message 不直出。
+  // 有效会话下兑换仍失败：按原因区分——已属其他空间/成员变化/网络异常说明链接
+  // 仍有效，其余（含 410）才显示「链接已失效」。服务端英文 message 不直出。
   if (result.reason === 'already_in_space') {
     inviteLookupError.value = t('inviteRegister.alreadyInSpace')
     return
   }
   if (result.reason === 'membership_changed') {
     inviteLookupError.value = t('inviteRegister.membershipChanged')
+    return
+  }
+  if (result.reason === 'error') {
+    inviteLookupError.value = t('inviteRegister.networkError')
     return
   }
   inviteLookupError.value = t('inviteRegister.invalidTitle')

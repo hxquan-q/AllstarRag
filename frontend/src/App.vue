@@ -164,6 +164,9 @@ const persistOIDCLoginResponse = async (response: any) => {
         MessagePlugin.warning(t('inviteRegister.alreadyInSpace'))
       } else if (result.reason === 'membership_changed') {
         MessagePlugin.warning(t('inviteRegister.membershipChanged'))
+      } else if (result.reason === 'error') {
+        // 网络/5xx 不是链接失效：用专用提示，token 已按上方规则保留。
+        MessagePlugin.warning(t('inviteRegister.networkError'))
       } else {
         MessagePlugin.warning(t('inviteRegister.invalidBody'))
       }

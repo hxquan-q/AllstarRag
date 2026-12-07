@@ -6783,6 +6783,7 @@ export default {
     invalidBody: 'Ask your inviter to send a new link, or sign in with an existing account.',
     alreadyInSpace: 'This account already belongs to another space, so it cannot join this one. The invitation link is still valid: switch to the invited account, or leave your current space before opening the link.',
     membershipChanged: 'Your membership changed while joining. Please refresh the page and try again. The invitation link is still valid.',
+    networkError: 'Network error. Please try again later — the invitation link is still valid.',
     backToLogin: 'Back to login',
     title: 'Complete registration',
     subtitle: 'You\'ve been invited to join “{tenant}”',

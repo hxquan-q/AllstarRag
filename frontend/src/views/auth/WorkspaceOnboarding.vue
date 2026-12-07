@@ -160,7 +160,9 @@ const AUTO_SETTINGS_REDIRECT_KEY = 'weknora_onboarding_auto_settings_redirected'
 
 function systemAdminSettingsPath(): string | null {
   if (!authStore.singleTenant) return null
-  if (!authStore.isSystemAdmin && !authStore.canAccessAllTenants) return null
+  // L2：与 manualSettingsPath 对齐——只有系统管理员能进入 system-global 分区；
+  // 仅 canAccessAllTenants 的普通管理员自动跳过去会 403。
+  if (!authStore.isSystemAdmin) return null
   if (authStore.hasValidTenant) return null
   if ((authStore.memberships ?? []).length > 0) return null
   if (authStore.pendingInvitationCount > 0) return null
