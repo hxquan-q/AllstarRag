@@ -354,8 +354,9 @@ const invitationFailureMessage = (reason?: string) => {
 
 // 用 token 加入空间并进入应用。会话此时已有效，故即便 token 失效也照常进入（避免困在登录页）。
 // 失败时保留邀请 banner 与 token（不清理上下文），只提示原因。
-// F11b：membership_changed 是并发时序问题，停留在邀请落地页保留 query token，
-// 让用户能再次提交登录触发兑换；其余失败（已属其他空间/链接失效）按原契约进入平台。
+// F11b：membership_changed 是并发时序问题、error 是网络/5xx 可重试问题，两种都
+// 停留在邀请落地页保留 query token，让用户能再次提交登录触发兑换；其余失败
+// （已属其他空间/链接失效）按原契约进入平台。
 const acceptAndEnter = async (token: string) => {
   loading.value = true
   let stayOnInvitePage = false
@@ -365,7 +366,7 @@ const acceptAndEnter = async (token: string) => {
       MessagePlugin.success(t('inviteRegister.joined'))
     } else {
       MessagePlugin.warning(invitationFailureMessage(result.reason))
-      stayOnInvitePage = result.reason === 'membership_changed'
+      stayOnInvitePage = result.reason === 'membership_changed' || result.reason === 'error'
     }
   } catch {
     MessagePlugin.warning(t('inviteRegister.invalidBody'))
