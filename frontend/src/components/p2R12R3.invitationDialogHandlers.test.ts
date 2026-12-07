@@ -108,13 +108,23 @@ test('L2-2 收件箱拒绝 409 使用本地化 membershipChanged', async () => {
     `409 必须使用本地化 membershipChanged，不得直出英文 err.message；实际=${messages[0]!.text}`)
 })
 
-// L3-1（预期红）：zh-CN membershipChanged 中性措辞，不再说「加入空间时…」。
-test('L3-1 zh-CN membershipChanged 改中性措辞', () => {
+// 按对象块定位 membershipChanged：不能只匹配文件中第一个同名键（收件箱键
+// 通常排在 inviteRegister 之前，会把分享链接键的回归漏掉）。
+function extractMembershipChangedInBlock(source: string, blockName: string): string | undefined {
+  const blockStart = source.indexOf(`${blockName}: {`)
+  if (blockStart < 0) return undefined
+  const matched = source.slice(blockStart).match(/membershipChanged:\s*'([^']*)'/)
+  return matched?.[1]
+}
+
+// L3-1（预期红）：zh-CN 分享链接键 inviteRegister.membershipChanged 改中性措辞，
+// 不再说「加入空间时…」。必须按 inviteRegister 块定位，避免匹配到收件箱键。
+test('L3-1 zh-CN 分享链接 membershipChanged 改中性措辞', () => {
   const source = readFileSync(ZH_CN, 'utf8')
-  const matched = source.match(/membershipChanged:\s*'([^']*)'/)
-  assert.ok(matched, 'zh-CN 应定义 membershipChanged')
-  assert.ok(!matched![1].includes('加入空间'),
-    `membershipChanged 仍写「加入空间时…」，应收敛为中性措辞：${matched![1]}`)
+  const shareCopy = extractMembershipChangedInBlock(source, 'inviteRegister')
+  assert.ok(shareCopy, 'zh-CN 应定义 inviteRegister.membershipChanged')
+  assert.ok(!shareCopy!.includes('加入空间'),
+    `inviteRegister.membershipChanged 仍写「加入空间时…」，应收敛为中性措辞：${shareCopy}`)
 })
 
 // L3-2（预期红）：单租户接受成功提示用本地化系统标签，不用存储的 tenant_name。
@@ -147,13 +157,14 @@ test('L3 守卫：关闭外壳保留存储的空间名', async () => {
 
 const LOGIN = new URL('../views/auth/Login.vue', import.meta.url)
 const INBOX_409_COPY = '邀请状态已变化，请刷新收件箱后重试。'
-const SHARE_LINK_COPY =
-  '加入空间时成员关系刚刚发生变化，请刷新页面后重试。邀请链接仍然有效。'
+// 仅作为测试替身里「分享链接键」的标记，不代表 zh-CN 原文；分享文案按 L3
+// 应为中性措辞，本文件不锁定其原文，只要求它存在且被 Login 使用。
+const SHARE_LINK_MARK = '【分享链接-membershipChanged】'
 
-// 只有分享链接键映射到分享链接文案；收件箱应使用另一个本地化键。
+// 只有分享链接键映射到分享标记；收件箱应使用另一个本地化键。
 function inbox409T() {
   return (key: string) =>
-    key === 'inviteRegister.membershipChanged' ? SHARE_LINK_COPY : INBOX_409_COPY
+    key === 'inviteRegister.membershipChanged' ? SHARE_LINK_MARK : INBOX_409_COPY
 }
 
 // L2b-1（预期红）：接受邀请 409 显示收件箱中性文案，不得承诺链接有效。
@@ -170,7 +181,7 @@ test('L2b-1 收件箱接受 409 使用收件箱中性文案', async () => {
     `收件箱 409 必须使用收件箱专用中性文案；实际=${messages[0]!.text}`)
   assert.ok(!messages[0]!.text.includes('链接仍然有效'),
     `收件箱 409 不得承诺邀请链接仍然有效；实际=${messages[0]!.text}`)
-  assert.notEqual(messages[0]!.text, SHARE_LINK_COPY,
+  assert.notEqual(messages[0]!.text, SHARE_LINK_MARK,
     '收件箱 409 不得复用分享链接文案 inviteRegister.membershipChanged')
 })
 
@@ -188,15 +199,20 @@ test('L2b-2 收件箱拒绝 409 使用收件箱中性文案', async () => {
     `收件箱 409 必须使用收件箱专用中性文案；实际=${messages[0]!.text}`)
   assert.ok(!messages[0]!.text.includes('链接仍然有效'),
     `收件箱 409 不得承诺邀请链接仍然有效；实际=${messages[0]!.text}`)
+  assert.notEqual(messages[0]!.text, SHARE_LINK_MARK,
+    '收件箱 409 不得复用分享链接文案 inviteRegister.membershipChanged')
 })
 
-// L2b-3（预期红）：zh-CN 收件箱中性文案存在，分享链接文案仍保留。
+// L2b-3：zh-CN 收件箱中性文案存在，分享链接键保留且与收件箱文案不同。
 test('L2b-3 zh-CN 提供收件箱 409 中性文案', () => {
   const source = readFileSync(ZH_CN, 'utf8')
   assert.ok(source.includes(INBOX_409_COPY),
     `zh-CN 应提供收件箱 409 中性文案「${INBOX_409_COPY}」`)
-  assert.ok(source.includes(SHARE_LINK_COPY),
-    'zh-CN 分享链接文案 inviteRegister.membershipChanged 应保留')
+  const shareCopy = extractMembershipChangedInBlock(source, 'inviteRegister')
+  assert.ok(shareCopy,
+    'zh-CN 应保留分享链接键 inviteRegister.membershipChanged（原文案由 L3-1 约束）')
+  assert.notEqual(shareCopy, INBOX_409_COPY,
+    '收件箱 409 文案不得与分享链接 membershipChanged 文案相同')
 })
 
 // L2b 守卫（预期绿）：分享链接流程（Login/F11）仍用 inviteRegister.membershipChanged。
@@ -205,8 +221,8 @@ test('L2b 守卫：Login 分享链接 409 仍用 inviteRegister.membershipChange
     LOGIN,
     ['invitationFailureMessage'],
     "invitationFailureMessage('membership_changed')",
-    { t: (key: string) => (key === 'inviteRegister.membershipChanged' ? SHARE_LINK_COPY : key) },
+    { t: (key: string) => (key === 'inviteRegister.membershipChanged' ? SHARE_LINK_MARK : key) },
   ) as string
-  assert.equal(message, SHARE_LINK_COPY,
+  assert.equal(message, SHARE_LINK_MARK,
     `分享链接流程必须继续使用 inviteRegister.membershipChanged；实际=${message}`)
 })
