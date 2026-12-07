@@ -310,3 +310,33 @@ test('OQ2-1 Login 网络/5xx 失败给出专用提示并保留邀请上下文', 
   assert.equal(vm.inviteToken, token, '网络失败应保留待兑换 token')
   assert.ok(vm.inviteLookup, '网络失败应保留邀请 banner')
 })
+
+// R12-R2（用户裁决 A，CP3 三次修复）：reason='error' 与 membership_changed 一样
+// 是「可重试」失败，acceptAndEnter 的 finally 不得无条件跳走，否则丢掉邀请落地页
+// 与 query token、没有实际重试入口。期望：不跳转、保留 banner/token，再次兑换成功。
+test('R12R2-1 reason=error 留在邀请落地页且可再次兑换', async t => {
+  const token = 'r12b-login-token'
+  const { vm, messages, replaces, acceptCalls } = await mountLogin(t, {
+    token,
+    isLoggedIn: false,
+    acceptResults: [
+      { ok: false, reason: 'error' },
+      { ok: true, tenantId: 10024, tenantName: '默认空间' },
+    ],
+  })
+  assert.ok(vm.inviteLookup, '前置：邀请 banner 已加载')
+
+  await vm.acceptAndEnter(token)
+
+  assert.equal(replaces.length, 0,
+    `reason=error 必须留在邀请落地页以便重试，实际已跳转: ${JSON.stringify(replaces)}`)
+  assert.equal(vm.inviteToken, token, '重试需要原 query token，不得清掉')
+  assert.ok(vm.inviteLookup, '重试需要邀请 banner，不得清掉')
+  assert.match(lastWarning(messages), /网络|稍后/,
+    'reason=error 仍需显示网络异常提示')
+
+  // 重试入口仍可触发兑换：第二次成功后才跳转。
+  await vm.acceptAndEnter(token)
+  assert.equal(acceptCalls.length, 2, '失败后必须能再次触发兑换（重试入口存在）')
+  assert.ok(replaces.includes('/platform/knowledge-bases'), '重试成功后应进入平台')
+})
