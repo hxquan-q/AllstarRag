@@ -34,9 +34,11 @@ type p2r12CConditionalRestorer interface {
 	) error
 }
 
-func p2r12CCountRows(t *testing.T, repo interface {
+type p2r12CLister interface {
 	ListByUser(context.Context, string) ([]*types.TenantMember, error)
-}, userID string) int {
+}
+
+func p2r12CCountRows(t *testing.T, repo p2r12CLister, userID string) int {
 	t.Helper()
 	rows, err := repo.ListByUser(context.Background(), userID)
 	require.NoError(t, err)
