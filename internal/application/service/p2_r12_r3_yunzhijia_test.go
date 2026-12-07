@@ -47,16 +47,6 @@ func newP2R12R3MemberService() *p2R12R3MemberService {
 	return &p2R12R3MemberService{rows: map[string]map[uint64]*types.TenantMember{}}
 }
 
-func (m *p2R12R3MemberService) put(row *types.TenantMember) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.rows[row.UserID] == nil {
-		m.rows[row.UserID] = map[uint64]*types.TenantMember{}
-	}
-	cp := *row
-	m.rows[row.UserID][row.TenantID] = &cp
-}
-
 func (m *p2R12R3MemberService) raw(userID string, tenantID uint64) *types.TenantMember {
 	m.mu.Lock()
 	defer m.mu.Unlock()
