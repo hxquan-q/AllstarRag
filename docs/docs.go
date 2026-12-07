@@ -13662,7 +13662,7 @@ const docTemplate = `{
                         }
                     },
                     "409": {
-                        "description": "已属于其他空间（一号一空间），或成员角色并发变化（刷新后重试）",
+                        "description": "409 冲突：error.code=2400 表示账号已属于其他空间（一号一空间），链接仍有效；error.code=1005 表示成员角色并发变化，需刷新后重试",
                         "schema": {
                             "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError"
                         }
@@ -26992,7 +26992,8 @@ const docTemplate = `{
                 2103,
                 2200,
                 2201,
-                2300
+                2300,
+                2400
             ],
             "x-enum-varnames": [
                 "ErrBadRequest",
@@ -27018,7 +27019,8 @@ const docTemplate = `{
                 "ErrAgentInvalidTemperature",
                 "ErrVectorStoreBindingInvalid",
                 "ErrVectorStoreUnavailable",
-                "ErrModelInUse"
+                "ErrModelInUse",
+                "ErrUserAlreadyInSpace"
             ]
         },
         "github_com_Tencent_WeKnora_internal_handler_dto.AuthLoginResponse": {
