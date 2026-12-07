@@ -569,6 +569,7 @@ export default {
       declineButton: '拒絕',
       acceptSuccess: '已加入 "{tenant}"。',
       declineSuccess: '已拒絕邀請。',
+      membershipChanged: '邀請狀態已變化，請重新整理收件匣後重試。',
       from: '邀請人',
       tenantLabel: '空間',
       expiresIn: '到期：{date}',

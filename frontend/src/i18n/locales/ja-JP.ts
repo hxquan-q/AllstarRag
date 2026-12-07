@@ -9227,6 +9227,7 @@ export default {
       declineButton: '辞退',
       acceptSuccess: '「{tenant}」に参加しました。',
       declineSuccess: '招待を辞退しました。',
+      membershipChanged: '招待の状態が変わりました。受信箱を更新して再試行してください。',
       from: '招待者',
       tenantLabel: 'ワークスペース',
       expiresIn: '有効期限: {date}',

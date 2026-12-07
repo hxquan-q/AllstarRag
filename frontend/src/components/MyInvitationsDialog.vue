@@ -201,7 +201,9 @@ async function onAccept(row: TenantInvitation) {
     const status = err?.status
     if (status === 404) MessagePlugin.error(t('tenantInvitation.errors.notFound'))
     else if (status === 403) MessagePlugin.error(t('tenantInvitation.errors.forbidden'))
-    else if (status === 409) MessagePlugin.error(t('inviteRegister.membershipChanged'))
+    // 收件箱 409 可能是邀请过期/已被处理/已属其他空间，不能用分享链接的
+    // 「链接仍然有效」文案；用收件箱专用的中性刷新提示。
+    else if (status === 409) MessagePlugin.error(t('tenantInvitation.myInbox.membershipChanged'))
     else MessagePlugin.error(err?.message || t('tenantInvitation.errors.generic'))
   } finally {
     acting.value = null
@@ -223,7 +225,9 @@ async function onDecline(row: TenantInvitation) {
     const status = err?.status
     if (status === 404) MessagePlugin.error(t('tenantInvitation.errors.notFound'))
     else if (status === 403) MessagePlugin.error(t('tenantInvitation.errors.forbidden'))
-    else if (status === 409) MessagePlugin.error(t('inviteRegister.membershipChanged'))
+    // 收件箱 409 可能是邀请过期/已被处理/已属其他空间，不能用分享链接的
+    // 「链接仍然有效」文案；用收件箱专用的中性刷新提示。
+    else if (status === 409) MessagePlugin.error(t('tenantInvitation.myInbox.membershipChanged'))
     else MessagePlugin.error(err?.message || t('tenantInvitation.errors.generic'))
   } finally {
     acting.value = null

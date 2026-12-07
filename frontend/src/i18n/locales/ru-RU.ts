@@ -569,6 +569,7 @@ export default {
       declineButton: 'Decline',
       acceptSuccess: 'Joined "{tenant}".',
       declineSuccess: 'Invitation declined.',
+      membershipChanged: 'The invitation status changed. Refresh your inbox and try again.',
       from: 'From',
       tenantLabel: 'Workspace',
       expiresIn: 'Expires: {date}',

@@ -569,6 +569,7 @@ export default {
       declineButton: '거절',
       acceptSuccess: '"{tenant}"에 참여했습니다.',
       declineSuccess: '초대를 거절했습니다.',
+      membershipChanged: '초대 상태가 변경되었습니다. 받은편지함을 새로 고친 후 다시 시도하세요.',
       from: '초대자',
       tenantLabel: '워크스페이스',
       expiresIn: '만료: {date}',
