@@ -1520,7 +1520,7 @@ const docTemplate = `{
                         "Bearer": []
                     }
                 ],
-                "description": "获取当前登录用户的详细信息",
+                "description": "获取当前登录用户的详细信息\n单租户外壳开启且为受限会话（未接受邀请/无可用空间）时 tenant=null。",
                 "consumes": [
                     "application/json"
                 ],
@@ -1964,7 +1964,7 @@ const docTemplate = `{
                         "Bearer": []
                     }
                 ],
-                "description": "验证访问令牌是否有效",
+                "description": "验证访问令牌是否有效\n单租户外壳开启且为受限会话时 tenant=null。",
                 "consumes": [
                     "application/json"
                 ],
@@ -13591,7 +13591,7 @@ const docTemplate = `{
                         "Bearer": []
                     }
                 ],
-                "description": "返回当前登录用户的待接受邀请（默认仅 pending），用于头像入口和 /invitations 收件箱页。",
+                "description": "返回当前登录用户的待接受邀请（默认仅 pending），用于头像入口和 /invitations 收件箱页。\n单租户外壳开启时只返回默认空间的邀请；关闭外壳时返回全量多空间邀请。",
                 "produces": [
                     "application/json"
                 ],
@@ -13683,7 +13683,7 @@ const docTemplate = `{
                         "Bearer": []
                     }
                 ],
-                "description": "轻量级 endpoint，返回当前登录用户的 pending 邀请数，用于头像旁的角标轮询。",
+                "description": "轻量级 endpoint，返回当前登录用户的 pending 邀请数，用于头像旁的角标轮询。\n单租户外壳开启时只统计默认空间的待处理邀请；关闭外壳时统计全量多空间邀请。",
                 "produces": [
                     "application/json"
                 ],
@@ -16514,6 +16514,7 @@ const docTemplate = `{
                         "Bearer": []
                     }
                 ],
+                "description": "单租户外壳开启时组织邀请候选不含平台资源空间 10000；关闭外壳时保持全量。",
                 "produces": [
                     "application/json"
                 ],
@@ -22690,7 +22691,7 @@ const docTemplate = `{
                         "Bearer": []
                     }
                 ],
-                "description": "获取当前用户可访问的空间列表",
+                "description": "获取当前用户可访问的空间列表\n单租户外壳开启时隐藏平台资源空间 10000；关闭外壳时保持多空间行为。",
                 "consumes": [
                     "application/json"
                 ],
@@ -22786,7 +22787,7 @@ const docTemplate = `{
                         "Bearer": []
                     }
                 ],
-                "description": "获取系统中所有空间（需要跨空间访问权限）",
+                "description": "获取系统中所有空间（需要跨空间访问权限）\n单租户外壳开启时隐藏平台资源空间 10000；关闭外壳时返回全部空间。",
                 "consumes": [
                     "application/json"
                 ],
@@ -23180,7 +23181,7 @@ const docTemplate = `{
                         "ApiKeyAuth": []
                     }
                 ],
-                "description": "分页搜索空间（需要跨空间访问权限）",
+                "description": "分页搜索空间（需要跨空间访问权限）\n单租户外壳开启时搜索结果不含平台资源空间 10000；关闭外壳时保持全量。",
                 "consumes": [
                     "application/json"
                 ],
