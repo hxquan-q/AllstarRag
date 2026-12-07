@@ -342,7 +342,17 @@ const persistLoginResponse = async (response: LoginResponse, skipRedirect = fals
   router.replace(authStore.hasValidTenant ? '/platform/knowledge-bases' : '/onboarding/workspace')
 }
 
+// F11：按兑换失败原因给出可操作的提示。链接/角色失效（含 410）仍用原
+// invalidBody；已属其他空间与成员并发变化都要说明链接仍有效，避免用户误以为
+// 需要重新发送邀请。
+const invitationFailureMessage = (reason?: string) => {
+  if (reason === 'already_in_space') return t('inviteRegister.alreadyInSpace')
+  if (reason === 'membership_changed') return t('inviteRegister.membershipChanged')
+  return t('inviteRegister.invalidBody')
+}
+
 // 用 token 加入空间并进入应用。会话此时已有效，故即便 token 失效也照常进入（避免困在登录页）。
+// 失败时保留邀请 banner 与 token（不清理上下文），只提示原因。
 const acceptAndEnter = async (token: string) => {
   loading.value = true
   try {
@@ -350,7 +360,7 @@ const acceptAndEnter = async (token: string) => {
     if (result.ok) {
       MessagePlugin.success(t('inviteRegister.joined'))
     } else {
-      MessagePlugin.warning(t('inviteRegister.invalidBody'))
+      MessagePlugin.warning(invitationFailureMessage(result.reason))
     }
   } catch {
     MessagePlugin.warning(t('inviteRegister.invalidBody'))
@@ -384,7 +394,16 @@ const handleInviteLookupFailure = async (token: string) => {
     router.replace('/platform/knowledge-bases')
     return
   }
-  // 有效会话下兑换仍失败：链接真失效（过期/撤销），服务端英文 message 不直出。
+  // 有效会话下兑换仍失败：按原因区分——已属其他空间/成员变化说明链接仍有效，
+  // 其余（含 410）才显示「链接已失效」。服务端英文 message 不直出。
+  if (result.reason === 'already_in_space') {
+    inviteLookupError.value = t('inviteRegister.alreadyInSpace')
+    return
+  }
+  if (result.reason === 'membership_changed') {
+    inviteLookupError.value = t('inviteRegister.membershipChanged')
+    return
+  }
   inviteLookupError.value = t('inviteRegister.invalidTitle')
 }
 

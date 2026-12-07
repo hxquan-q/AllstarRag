@@ -6782,6 +6782,8 @@ export default {
     loading: '正在驗證邀請連結…',
     invalidTitle: '邀請連結已失效',
     invalidBody: '請聯絡邀請人重新傳送連結，或前往登入使用現有帳號。',
+    alreadyInSpace: '該帳號已屬於其他空間，無法加入本空間。邀請連結仍然有效：請換用被邀請的帳號登入，或先離開原空間後再開啟此連結。',
+    membershipChanged: '加入空間時成員關係剛剛發生變化，請重新整理頁面後重試。邀請連結仍然有效。',
     backToLogin: '返回登入',
     title: '完成註冊',
     subtitle: '您被邀請加入「{tenant}」',

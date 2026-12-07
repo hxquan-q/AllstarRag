@@ -49,6 +49,11 @@ const (
 	// parsing the backwards-compatible English error message.
 	ErrModelInUse ErrorCode = 2300
 
+	// Membership conflict errors (2400-2499).
+	// 2400 表示账号已属于其他空间（一号一空间），与通用 409（1005）区分：
+	// 前端据此提示「链接仍有效、请换账号或先离开原空间」，不会误报链接失效。
+	ErrUserAlreadyInSpace ErrorCode = 2400
+
 	// Add more error codes here
 )
 
@@ -122,6 +127,16 @@ func NewNotFoundError(message string) *AppError {
 func NewConflictError(message string) *AppError {
 	return &AppError{
 		Code:     ErrConflict,
+		Message:  message,
+		HTTPCode: http.StatusConflict,
+	}
+}
+
+// NewUserAlreadyInSpaceError 创建「账号已属于其他空间」的 409 冲突错误。
+// 仅 accept-by-token 使用；其余 409 仍走通用 NewConflictError（1005）。
+func NewUserAlreadyInSpaceError(message string) *AppError {
+	return &AppError{
+		Code:     ErrUserAlreadyInSpace,
 		Message:  message,
 		HTTPCode: http.StatusConflict,
 	}

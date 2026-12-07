@@ -682,7 +682,7 @@ type acceptInvitationByTokenRequest struct {
 // @Param        request  body      acceptInvitationByTokenRequest  true  "邀请 token"
 // @Success      200      {object}  map[string]interface{}
 // @Failure      400      {object}  apperrors.AppError  "链接角色已不可分配（历史 owner/contributor）"
-// @Failure      409      {object}  apperrors.AppError  "已属于其他空间（一号一空间），或成员角色并发变化（刷新后重试）"
+// @Failure      409      {object}  apperrors.AppError  "409 冲突：error.code=2400 表示账号已属于其他空间（一号一空间），链接仍有效；error.code=1005 表示成员角色并发变化，需刷新后重试"
 // @Failure      410      {object}  apperrors.AppError  "链接无效或已撤销"
 // @Security     Bearer
 // @Router       /me/invitations/accept-by-token [post]
@@ -716,7 +716,8 @@ func (h *TenantInvitationHandler) AcceptMyInvitationByToken(c *gin.Context) {
 				HTTPCode: http.StatusGone,
 			})
 		case errors.Is(err, service.ErrUserAlreadyInSpace):
-			_ = c.Error(apperrors.NewConflictError(err.Error()))
+			// F11：已属其他空间用独立原因码 2400，前端据此提示链接仍有效。
+			_ = c.Error(apperrors.NewUserAlreadyInSpaceError(err.Error()))
 		case errors.Is(err, service.ErrMembershipChanged):
 			// RED4-3a：成员角色/行在写入期间并发变化（含并发移除）时返回
 			// 409，让客户端刷新重试；分享链接保持 pending/可继续使用。

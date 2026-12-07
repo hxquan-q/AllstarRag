@@ -147,11 +147,27 @@ const persistOIDCLoginResponse = async (response: any) => {
   // OIDC 跳转前暂存的邀请 token：拿到会话后兑换并进入对应空间。
   const pendingInviteToken = sessionStorage.getItem('weknora_pending_invite_token')
   if (pendingInviteToken) {
-    sessionStorage.removeItem('weknora_pending_invite_token')
     const result = await authStore.acceptInvitationByTokenAndRefresh(pendingInviteToken)
     await nextTick()
-    if (result.ok) MessagePlugin.success(t('inviteRegister.joined'))
-    else MessagePlugin.warning(t('inviteRegister.invalidBody'))
+    if (result.ok) {
+      // 只有兑换成功才移除暂存 token。
+      sessionStorage.removeItem('weknora_pending_invite_token')
+      MessagePlugin.success(t('inviteRegister.joined'))
+    } else {
+      // F11：失败时按原因提示。已属其他空间/成员变化说明链接仍有效，保留 token
+      // 供换账号或刷新后重试；只有确认链接失效（invitation_invalid）才清除。
+      // 网络/5xx 同样保留，避免把仍可用的链接丢掉。
+      if (result.reason === 'invitation_invalid') {
+        sessionStorage.removeItem('weknora_pending_invite_token')
+      }
+      if (result.reason === 'already_in_space') {
+        MessagePlugin.warning(t('inviteRegister.alreadyInSpace'))
+      } else if (result.reason === 'membership_changed') {
+        MessagePlugin.warning(t('inviteRegister.membershipChanged'))
+      } else {
+        MessagePlugin.warning(t('inviteRegister.invalidBody'))
+      }
+    }
     // 会话已有效，无论 token 是否兑换成功都进入应用。
     router.replace('/platform/knowledge-bases')
     return

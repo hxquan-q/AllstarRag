@@ -419,6 +419,9 @@ export const useAuthStore = defineStore('auth', () => {
   // matches the pattern of every other piece of auth state and lets
   // future devtools / strict-mode checks intercept the write.
   const setPendingInvitationCount = (n: number) => {
+    // F7b：本地扣减（接受/拒绝成功）也必须递增代次，让此前在途的计数请求
+    // 失效；否则旧轮询晚到会把角标改回旧值、复活已处理邀请。
+    pendingInvitationCountSeq += 1
     pendingInvitationCount.value = Number.isFinite(n) && n >= 0 ? Math.floor(n) : 0
   }
 
@@ -588,16 +591,26 @@ export const useAuthStore = defineStore('auth', () => {
     return true
   }
 
-  // 用 token 加入空间并刷新成员关系、切到新空间。token 无效时返回 ok:false（不抛异常），
-  // 提示与跳转交给调用方（store 不碰 router）。
+  // 用 token 加入空间并刷新成员关系、切到新空间。失败时返回 ok:false 与机器
+  // 可读的 reason（F11），提示与跳转交给调用方（store 不碰 router）：
+  // - already_in_space：409 且 error.code 2400（账号已属其他空间）；
+  // - membership_changed：其他 409（成员关系并发变化，刷新重试）；
+  // - invitation_invalid：400/404/410（链接/角色失效）；
+  // - error：网络错误或 5xx 等其余失败。
   const acceptInvitationByTokenAndRefresh = async (
     token: string,
-  ): Promise<{ ok: boolean; tenantId?: number; tenantName?: string }> => {
+  ): Promise<{
+    ok: boolean
+    reason?: 'already_in_space' | 'membership_changed' | 'invitation_invalid' | 'error'
+    status?: number
+    tenantId?: number
+    tenantName?: string
+  }> => {
     try {
       const { acceptInvitationByToken } = await import('@/api/tenant/invitations')
       const resp = await acceptInvitationByToken(token)
       if (!resp.success || !resp.data?.membership) {
-        return { ok: false }
+        return { ok: false, reason: 'error' }
       }
       const tenantId = resp.data.membership.tenant_id
       const tenantName = resp.data.tenant_name
@@ -617,8 +630,23 @@ export const useAuthStore = defineStore('auth', () => {
       }
       setSelectedTenant(tenantId, tenantName ?? null)
       return { ok: true, tenantId, tenantName }
-    } catch {
-      return { ok: false }
+    } catch (err) {
+      // request.ts 的拒绝体形如 { status, error: { code, message } }；
+      // 网络错误只有 message、没有 status。
+      const failure = err as { status?: unknown; error?: { code?: unknown } } | null
+      const status = typeof failure?.status === 'number' ? failure.status : undefined
+      const code = typeof failure?.error?.code === 'number' ? failure.error.code : undefined
+      if (status === 409) {
+        return {
+          ok: false,
+          reason: code === 2400 ? 'already_in_space' : 'membership_changed',
+          status,
+        }
+      }
+      if (status === 400 || status === 404 || status === 410) {
+        return { ok: false, reason: 'invitation_invalid', status }
+      }
+      return { ok: false, reason: 'error', status }
     }
   }
 
