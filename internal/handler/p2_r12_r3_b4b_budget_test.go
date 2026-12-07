@@ -26,10 +26,10 @@ import (
 type p2R12R3B4bUserService struct {
 	interfaces.UserService
 
-	calls          int
-	firstExhausted bool
+	calls            int
+	firstExhausted   bool
 	secondWithBudget bool
-	success        bool
+	success          bool
 }
 
 func (s *p2R12R3B4bUserService) SetUserActive(
