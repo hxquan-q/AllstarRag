@@ -12,6 +12,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/agent"
 	"github.com/Tencent/WeKnora/internal/agent/collaboration"
 	"github.com/Tencent/WeKnora/internal/agent/tools"
+	"github.com/Tencent/WeKnora/internal/application/access"
 	"github.com/Tencent/WeKnora/internal/event"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
@@ -130,6 +131,10 @@ func collaborationService(
 	ctx = context.WithValue(ctx, types.UserIDContextKey, "u")
 	ctx = types.WithCaller(ctx, types.Caller{TenantID: 7, UserID: "u", Role: types.TenantRoleContributor})
 	ctx = types.WithPrincipal(ctx, types.Principal{Type: types.PrincipalWebUser, ID: "u"})
+	// R7-3：协作委派/worker 每轮都按 agent 读 ACL fail-closed；本夹具的
+	// agent 是测试内自造的同租户 reasoning agent，统一注入 allow-all 解析器，
+	// 保持既有用例语义不变（各用例可再覆盖为更窄的解析器）。
+	ctx = access.WithKBReadACL(ctx, allowAllServiceTestACL{})
 	return s, agents, messages, ctx
 }
 

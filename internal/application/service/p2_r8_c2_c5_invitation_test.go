@@ -119,10 +119,12 @@ func (e *r8InviteEnv) membership(
 	return row
 }
 
-// C2-1（预期红）：非默认空间邀请 + 目标空间已有 invited 行时，接受必须
+// C2-1：非默认空间邀请 + 目标空间已有 invited 行时，接受必须
 // 先被一号一空间守卫拒绝，邀请保持 pending。
+// R7-4 起外壳开启的跨空间邀请统一 404（由 R7-4 用例覆盖）；本用例保留
+// 「一号一空间」守卫覆盖，改用外壳关闭场景（跨空间邀请仍走旧 409）。
 func TestP2R8C2InboxAcceptExistingInvitedRowStillEnforcesSingleSpace(t *testing.T) {
-	env := newR8InviteEnv(t, true)
+	env := newR8InviteEnv(t, false)
 	env.seedUser(t, "u-c2-cross")
 	env.seedMember(t, "u-c2-cross", r8OtherTenant, types.TenantRoleViewer, types.TenantMemberStatusActive)
 	env.seedMember(t, "u-c2-cross", r8ThirdTenant, types.TenantRoleViewer, types.TenantMemberStatusInvited)
