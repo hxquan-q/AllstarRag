@@ -1842,7 +1842,7 @@ const docTemplate = `{
         },
         "/auth/register-by-invite": {
             "post": {
-                "description": "通过共享邀请链接 token 完成注册，仅 self_serve / invite_register 模式允许。\n注册者自填邮箱（与 token 不绑定）；注册成功后自动加入对应空间。\n单租户外壳开启时邀请指向非默认空间会被强制加入默认空间并降为 viewer。\n注册或入组失败时会物理删除刚创建的新账号并解除空间绑定，确保失败账号不可登录。\n分享链接注册成功后即已加入对应空间；实名邀请仍需登录后到收件箱接受邀请，两者状态不同。\n邀请链接在注册完成前失效或被撤销时拒绝完成注册与入组，不创建可登录账号（410）。",
+                "description": "通过共享邀请链接 token 完成注册，仅 self_serve / invite_register 模式允许。\n注册者自填邮箱（与 token 不绑定）；注册成功后自动加入对应空间。\n单租户外壳开启时跨空间邀请链接统一按失效处理（410），不写其他空间成员行。\n注册或入组失败时会物理删除刚创建的新账号并解除空间绑定，确保失败账号不可登录。\n分享链接注册成功后即已加入对应空间；实名邀请仍需登录后到收件箱接受邀请，两者状态不同。\n邀请链接在注册完成前失效或被撤销时拒绝完成注册与入组，不创建可登录账号（410）。",
                 "consumes": [
                     "application/json"
                 ],
@@ -23413,6 +23413,12 @@ const docTemplate = `{
                         "schema": {
                             "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError"
                         }
+                    },
+                    "403": {
+                        "description": "默认空间或平台资源空间不可删除",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError"
+                        }
                     }
                 }
             }
@@ -44782,6 +44788,10 @@ const docTemplate = `{
                 },
                 "role": {
                     "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_types.TenantRole"
+                },
+                "single_tenant": {
+                    "description": "SingleTenant 是匿名落地页唯一能拿到的外壳模式（此时 /auth/me 尚未\n投影）。外壳开启时为 true，前端据此显示「本系统」邀请 banner。",
+                    "type": "boolean"
                 },
                 "tenant_id": {
                     "type": "integer"
