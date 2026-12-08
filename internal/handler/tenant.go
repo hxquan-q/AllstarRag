@@ -1157,6 +1157,7 @@ func validateAPIPrincipalExternalUserID(id string) error {
 // @Param        id   path      int  true  "空间ID"
 // @Success      200  {object}  handler.MessageResponse  "删除成功"
 // @Failure      400  {object}  errors.AppError         "请求参数错误"
+// @Failure      403  {object}  errors.AppError         "默认空间或平台资源空间不可删除"
 // @Security     Bearer
 // @Router       /tenants/{id} [delete]
 func (h *TenantHandler) DeleteTenant(c *gin.Context) {
@@ -1173,16 +1174,19 @@ func (h *TenantHandler) DeleteTenant(c *gin.Context) {
 
 	logger.Infof(ctx, "Deleting tenant, ID: %d", id)
 
-	// A2/INV-2：外壳开启时 10024 与 10000 永不可删，必须在进入 service 前
-	// 拦截。外壳关闭时保持上游多空间删除行为不变。
-	if h.tenantShellEnabled() {
-		defaultID := h.singleTenant.DefaultTenantID()
-		platformID := h.singleTenant.PlatformTenantID()
-		if id == defaultID || id == platformID {
-			_ = c.Error(errors.NewForbiddenError(
-				"default or platform workspace cannot be deleted in single-tenant mode"))
-			return
-		}
+	// A2/R6-3/INV-2：10024 与 10000 永不可删，必须在进入 service 前拦截。
+	// 删除保护与单租户外壳解耦——外壳关闭也不能删主空间/平台资源空间；
+	// 未注入外壳时回落到代码默认 ID。
+	defaultID := config.DefaultSingleTenantTenantID
+	platformID := config.DefaultSingleTenantPlatformTenantID
+	if h.singleTenant != nil {
+		defaultID = h.singleTenant.DefaultTenantID()
+		platformID = h.singleTenant.PlatformTenantID()
+	}
+	if id == defaultID || id == platformID {
+		_ = c.Error(errors.NewForbiddenError(
+			"default or platform workspace cannot be deleted"))
+		return
 	}
 
 	if err := h.service.DeleteTenant(ctx, id); err != nil {

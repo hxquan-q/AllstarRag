@@ -39,6 +39,9 @@ type invitationLookupResponse struct {
 	TenantName string           `json:"tenant_name,omitempty"`
 	Role       types.TenantRole `json:"role"`
 	ExpiresAt  string           `json:"expires_at"`
+	// SingleTenant 是匿名落地页唯一能拿到的外壳模式（此时 /auth/me 尚未
+	// 投影）。外壳开启时为 true，前端据此显示「本系统」邀请 banner。
+	SingleTenant bool `json:"single_tenant,omitempty"`
 }
 
 // invitationLookupRequest carries the token in the request body
@@ -106,9 +109,10 @@ func (h *AuthHandler) LookupInvitationByToken(c *gin.Context) {
 	}
 
 	resp := invitationLookupResponse{
-		TenantID:  inv.TenantID,
-		Role:      inv.Role,
-		ExpiresAt: inv.ExpiresAt.UTC().Format("2006-01-02T15:04:05Z07:00"),
+		TenantID:     inv.TenantID,
+		Role:         inv.Role,
+		ExpiresAt:    inv.ExpiresAt.UTC().Format("2006-01-02T15:04:05Z07:00"),
+		SingleTenant: h.tenantShellEnabled(),
 	}
 	if tenant, terr := h.tenantService.GetTenantByID(ctx, inv.TenantID); terr == nil && tenant != nil {
 		resp.TenantName = tenant.Name
@@ -123,7 +127,7 @@ func (h *AuthHandler) LookupInvitationByToken(c *gin.Context) {
 // @Summary      使用共享链接注册
 // @Description  通过共享邀请链接 token 完成注册，仅 self_serve / invite_register 模式允许。
 // @Description  注册者自填邮箱（与 token 不绑定）；注册成功后自动加入对应空间。
-// @Description  单租户外壳开启时邀请指向非默认空间会被强制加入默认空间并降为 viewer。
+// @Description  单租户外壳开启时跨空间邀请链接统一按失效处理（410），不写其他空间成员行。
 // @Description  注册或入组失败时会物理删除刚创建的新账号并解除空间绑定，确保失败账号不可登录。
 // @Description  分享链接注册成功后即已加入对应空间；实名邀请仍需登录后到收件箱接受邀请，两者状态不同。
 // @Description  邀请链接在注册完成前失效或被撤销时拒绝完成注册与入组，不创建可登录账号（410）。

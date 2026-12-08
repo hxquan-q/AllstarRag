@@ -108,8 +108,10 @@ func (s *PermissionGroupService) EffectiveAccess(
 	// A3/D41：ACL 只对配置中的主空间 ID 生效。其他租户恢复 P2 前的读行为
 	// （allow-all），不因缺全员组而返回空列表；默认空间无论外壳开关如何都
 	// 继续按有效集合判定。access 包不读外壳开关，这里只用注入的主空间 ID，
-	// HTTP/IM/agent/后台路径共用同一口径。
-	if defaultTenantID := s.defaultTenantID(); defaultTenantID != 0 && caller.TenantID != defaultTenantID {
+	// HTTP/IM/agent/后台路径共用同一口径。R6-4：tenant=0 是无租户主体，
+	// 不能因 0 != 主空间 ID 而 allow-all，必须继续走 fail-closed 判定。
+	if defaultTenantID := s.defaultTenantID(); defaultTenantID != 0 &&
+		caller.TenantID != 0 && caller.TenantID != defaultTenantID {
 		return types.EffectiveAccess{AllowAll: true}, nil
 	}
 	if types.IsSystemAdminFromContext(ctx) || caller.Role.HasPermission(types.TenantRoleAdmin) {

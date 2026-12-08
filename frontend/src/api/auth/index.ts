@@ -556,6 +556,9 @@ export interface InviteLookup {
   tenant_name?: string
   role: string
   expires_at: string
+  // 单租户外壳模式；匿名落地页没有 /auth/me 投影，只能由后端随 token
+  // 校验结果带回。外壳关闭时省略。
+  single_tenant?: boolean
 }
 
 export interface InviteLookupResponse {
