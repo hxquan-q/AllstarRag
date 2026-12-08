@@ -79,13 +79,20 @@ function renderFrom(vm: any): VNode[] {
 
 function flatten(vnode: unknown, out: VNode[] = []): VNode[] {
   if (vnode == null || typeof vnode === 'boolean') return out
+  if (typeof vnode === 'string') {
+    out.push({ type: vue.Text, children: vnode, props: null })
+    return out
+  }
   if (Array.isArray(vnode)) { for (const item of vnode) flatten(item, out); return out }
   const node = vnode as VNode
   out.push(node)
   let children: unknown = node.children
   if (typeof children === 'function') children = children()
   if (Array.isArray(children)) flatten(children, out)
-  else if (children && typeof children === 'object') {
+  else if (typeof children === 'string') {
+    // 元素节点的直接字符串子节点（{{ $t(...) }} 编译产物）也要计入文案。
+    out.push({ type: vue.Text, children, props: null })
+  } else if (children && typeof children === 'object') {
     for (const slot of Object.values(children as Record<string, unknown>)) {
       if (typeof slot === 'function') flatten(slot(), out)
     }
@@ -118,5 +125,6 @@ test('B5-R5 守卫：单租户非撤销态仍显示开通提示', async t => {
   const vm = await setup(t, { singleTenant: true, singleTenantProjected: true, accessRevoked: false })
   assert.equal(vm.surfaces.showAccessRevoked, false)
   const text = textOf(renderFrom(vm))
-  assert.ok(text.includes(SINGLE_TITLE_KEY), '正常单租户受限会话应保留原开通提示')
+  assert.ok(text.includes(SINGLE_TITLE_KEY),
+    `正常单租户受限会话应保留原开通提示，实际渲染=${text}`)
 })

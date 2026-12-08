@@ -43,7 +43,7 @@ test('B4-R5 云之家登录成功也先 refreshFromAuthMe', () => {
 
 // B4 守卫（预期绿）：刷新早于首屏成功跳转与 app.mount。
 test('B4-R5 守卫：refreshFromAuthMe 早于首屏挂载/成功跳转', () => {
-  const refresh = indexOfOrFail('refreshFromAuthMe')
+  const refresh = indexOfOrFail('authStore.refreshFromAuthMe(')
   const mount = indexOfOrFail('app.mount("#app")')
   const successLanding = indexOfOrFail('defaultLandingPath(authStore, "/onboarding/workspace")')
   assert.ok(refresh < mount, 'refreshFromAuthMe 必须早于 app.mount("#app")')
@@ -53,6 +53,6 @@ test('B4-R5 守卫：refreshFromAuthMe 早于首屏挂载/成功跳转', () => {
 // B4 守卫（预期绿）：错误分支仍先展示错误页并 return，不得落入刷新。
 test('B4-R5 守卫：错误分支先展示错误页且不刷新', () => {
   const errorBranch = indexOfOrFail('if (yzjBoot.kind === "error")')
-  const refresh = indexOfOrFail('refreshFromAuthMe')
+  const refresh = indexOfOrFail('authStore.refreshFromAuthMe(')
   assert.ok(errorBranch < refresh, 'error 分支必须先于刷新返回错误页')
 })
