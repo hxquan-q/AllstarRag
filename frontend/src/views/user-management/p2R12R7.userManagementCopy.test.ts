@@ -64,7 +64,10 @@ test('R7-6 用户管理门控 tooltip 不含「空间」', () => {
 
 // R7-6-2（预期红）：操作日志动作名与 tooltip 键不得含「空间」。
 test('R7-6 操作日志/其余 tooltip 不含「空间」', () => {
-  assertNoSpace(zhCN.rbac.owner_transferred, 'rbac.owner_transferred')
+  assertNoSpace(
+    zhCN.tenantMember.audit.action['rbac.owner_transferred'],
+    'rbac.owner_transferred',
+  )
   assertNoSpace(zhCN.userManagement.tooltips.switchSpaceRequired, 'switchSpaceRequired')
-  assertNoSpace(zhCN.userManagement.tooltips.transferNoCandidates, 'transferNoCandidates')
+  assertNoSpace(zhCN.userManagement.dialogs.transferNoCandidates, 'transferNoCandidates')
 })
