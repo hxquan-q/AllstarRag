@@ -108,10 +108,7 @@ func (s *YunzhijiaSyncService) Run(
 	run.ActiveCount = len(fetched.active)
 	run.InactiveCount = len(fetched.inactive)
 
-	baseline, err := s.captureSummaryBaseline(ctx, plan.active)
-	if err != nil {
-		return s.failRun(ctx, run, err)
-	}
+	baseline := s.captureSummaryBaseline(ctx, plan.active)
 
 	counters := &yzjRunCounters{}
 	anomalies := append([]types.YunzhijiaSyncAnomaly(nil), plan.anomalies...)

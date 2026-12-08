@@ -54,25 +54,30 @@ type yzjSummaryBaseline struct {
 	existing     map[uint64]map[string]struct{}
 }
 
-// captureSummaryBaseline 在写任何员工/账号之前取快照。读取失败直接返回
-// 错误，避免带着不完整基线继续同步后给出错误摘要。
+// captureSummaryBaseline 在写任何员工/账号之前取快照。摘要只用于展示，
+// 读取失败时记警告并按保守口径继续（对应计数保持 0），不阻断真实同步；
+// 员工基线不可读时组基线一并跳过，避免混用新旧数据算出错误摘要。
 func (s *YunzhijiaSyncService) captureSummaryBaseline(
 	ctx context.Context, active []yunzhijia.Employee,
-) (*yzjSummaryBaseline, error) {
+) *yzjSummaryBaseline {
+	baseline := &yzjSummaryBaseline{}
 	rows, err := s.employeeRepo.ListByStatus(ctx, types.YunzhijiaEmployeeStatusActive)
 	if err != nil {
-		return nil, fmt.Errorf("yunzhijia: 查询本地在职员工失败: %w", err)
+		logger.Warnf(ctx, "[Yunzhijia] 统计摘要基线读取在职员工失败: %v", err)
+		return baseline
 	}
-	baseline := &yzjSummaryBaseline{oldEmployees: indexActiveEmployees(rows)}
+	baseline.oldEmployees = indexActiveEmployees(rows)
 	if s.permissionGroups == nil {
-		return baseline, nil
+		return baseline
 	}
 	baseline.targets = s.targetDepartments(active)
-	baseline.existing, err = s.listDepartmentGroupKeys(ctx, baseline.targets)
+	existing, err := s.listDepartmentGroupKeys(ctx, baseline.targets)
 	if err != nil {
-		return nil, err
+		logger.Warnf(ctx, "[Yunzhijia] 统计摘要基线读取权限组失败: %v", err)
+		return baseline
 	}
-	return baseline, nil
+	baseline.existing = existing
+	return baseline
 }
 
 // previewSummaryCounts 只读计算预检的「待新建组数」与「调岗人数」。
