@@ -418,9 +418,9 @@ func BuildContainer(container *dig.Container) *dig.Container {
 			cfg, userRepo, memberService, employeeRepo, remover,
 		).WithSingleTenantService(singleTenant)
 	}))
-	must(container.Provide(service.NewYunzhijiaLifecycle))
+	must(container.Provide(provideYunzhijiaLifecycle))
 	must(container.Provide(provideYunzhijiaAccountLifecycle))
-	must(container.Provide(service.NewYunzhijiaSyncService))
+	must(container.Provide(provideYunzhijiaSyncService))
 	must(container.Provide(service.NewYunzhijiaAdminService))
 	must(container.Provide(initYunzhijiaScheduler))
 	must(container.Provide(

@@ -41,6 +41,36 @@ func provideUserService(
 	return svc
 }
 
+// provideYunzhijiaLifecycle 构造生命周期服务并注入权限组仓储（T10）。
+// 部门组写入随同步进行，与单租户外壳开关无关（D41）。
+func provideYunzhijiaLifecycle(
+	cfg *config.YunzhijiaSSOConfig,
+	provisioner *service.YunzhijiaProvisioner,
+	userRepo interfaces.UserRepository,
+	memberService interfaces.TenantMemberService,
+	employeeRepo interfaces.YunzhijiaEmployeeRepository,
+	groups interfaces.PermissionGroupRepository,
+) *service.YunzhijiaLifecycle {
+	return service.NewYunzhijiaLifecycle(
+		cfg, provisioner, userRepo, memberService, employeeRepo,
+	).WithPermissionGroups(groups)
+}
+
+// provideYunzhijiaSyncService 构造同步服务并注入单租户外壳开关（T10）。
+// 外壳只影响员工目标租户映射；权限组写入不随它停写。
+func provideYunzhijiaSyncService(
+	cfg *config.YunzhijiaSSOConfig,
+	client ssoyunzhijia.Client,
+	employeeRepo interfaces.YunzhijiaEmployeeRepository,
+	runRepo interfaces.YunzhijiaSyncRunRepository,
+	lifecycle interfaces.YunzhijiaAccountLifecycle,
+	singleTenant interfaces.SingleTenantService,
+) *service.YunzhijiaSyncService {
+	return service.NewYunzhijiaSyncService(
+		cfg, client, employeeRepo, runRepo, lifecycle,
+	).WithSingleTenantService(singleTenant)
+}
+
 // provideYunzhijiaAccountLifecycle 把具体生命周期服务暴露为同步服务需要的
 // 窄接口。具体类型 *service.YunzhijiaLifecycle 仍单独提供：用户管理侧的
 // 封禁/停用/删除钩子注入的是具体类型，不能用 dig.As 顶掉。

@@ -68,6 +68,8 @@ type YunzhijiaSyncService struct {
 	employeeRepo interfaces.YunzhijiaEmployeeRepository
 	runRepo      interfaces.YunzhijiaSyncRunRepository
 	lifecycle    interfaces.YunzhijiaAccountLifecycle
+	// singleTenant 只决定员工的目标租户映射（T10）；nil 时走旧映射。
+	singleTenant interfaces.SingleTenantService
 	running      atomic.Bool
 }
 
@@ -86,6 +88,15 @@ func NewYunzhijiaSyncService(
 		runRepo:      runRepo,
 		lifecycle:    lifecycle,
 	}
+}
+
+// WithSingleTenantService 注入单租户外壳开关（T10）。只影响员工的目标租户
+// 映射；权限组写入与开关无关（D41）。
+func (s *YunzhijiaSyncService) WithSingleTenantService(
+	svc interfaces.SingleTenantService,
+) *YunzhijiaSyncService {
+	s.singleTenant = svc
+	return s
 }
 
 // Run 执行一轮同步并同步返回运行记录。

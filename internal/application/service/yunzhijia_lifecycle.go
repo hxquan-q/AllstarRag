@@ -26,8 +26,10 @@ import (
 type YunzhijiaLifecycle struct {
 	provisioner   *YunzhijiaProvisioner
 	userRepo      interfaces.UserRepository
-	memberService interfaces.TenantMemberService
-	employeeRepo  interfaces.YunzhijiaEmployeeRepository
+	memberService    interfaces.TenantMemberService
+	employeeRepo     interfaces.YunzhijiaEmployeeRepository
+	// permissionGroups 非 nil 时同步部门组（T10）；与外壳开关无关。
+	permissionGroups interfaces.PermissionGroupRepository
 }
 
 // NewYunzhijiaLifecycle 构造生命周期服务。cfg 为红阶段锁定的构造签名
@@ -60,7 +62,15 @@ func (l *YunzhijiaLifecycle) ApplyEmployee(
 		return types.YunzhijiaAccountResultNone, nil
 	}
 	if employee.UserID == nil {
-		if _, err := l.provisioner.EnsureAccount(ctx, employee); err != nil {
+		user, err := l.provisioner.EnsureAccount(ctx, employee)
+		if err != nil {
+			return types.YunzhijiaAccountResultNone, err
+		}
+		// 开号与部门组写入属于同一次 ApplyEmployee 处理单元；组写入失败
+		// 向上传递，由同步记 provision_failed，下一轮幂等重试。
+		if err := l.syncDepartmentGroups(
+			ctx, employee.TenantID, user.ID, employee.Department,
+		); err != nil {
 			return types.YunzhijiaAccountResultNone, err
 		}
 		return types.YunzhijiaAccountResultCreated, nil
@@ -76,6 +86,12 @@ func (l *YunzhijiaLifecycle) ApplyEmployee(
 	}
 	migrated, err := l.applyActiveUser(ctx, user, current)
 	if err != nil {
+		return types.YunzhijiaAccountResultNone, err
+	}
+	// 调岗只改部门组，不碰空间成员关系；Migrated 与 Updated 都要收敛组。
+	if err := l.syncDepartmentGroups(
+		ctx, current.TenantID, user.ID, current.Department,
+	); err != nil {
 		return types.YunzhijiaAccountResultNone, err
 	}
 	if migrated {
@@ -151,6 +167,12 @@ func (l *YunzhijiaLifecycle) ApplyInactive(
 		return types.YunzhijiaAccountResultNone, nil
 	}
 	if err := l.removeAllMemberships(ctx, user.ID); err != nil {
+		return types.YunzhijiaAccountResultNone, err
+	}
+	// 正常离职与移除空间成员同向收权：从该租户所有非全员组移除。
+	if err := l.removeAllDepartmentGroups(
+		ctx, employee.TenantID, user.ID,
+	); err != nil {
 		return types.YunzhijiaAccountResultNone, err
 	}
 	return types.YunzhijiaAccountResultDisabled, nil
