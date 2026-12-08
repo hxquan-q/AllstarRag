@@ -62,12 +62,23 @@ test('R7-6 用户管理门控 tooltip 不含「空间」', () => {
   }
 })
 
-// R7-6-2（预期红）：操作日志动作名与 tooltip 键不得含「空间」。
-test('R7-6 操作日志/其余 tooltip 不含「空间」', () => {
+// R7-6-2：操作日志动作名继续去「空间」；两个多空间共享键恢复原文
+// （允许且应含「空间」）；单租户覆盖键仍为「本系统」口径。
+test('R7-6 操作日志去「空间」；多空间共享键保留原文；单租户覆盖键为本系统', () => {
   assertNoSpace(
     zhCN.tenantMember.audit.action['rbac.owner_transferred'],
     'rbac.owner_transferred',
   )
-  assertNoSpace(zhCN.userManagement.tooltips.switchSpaceRequired, 'switchSpaceRequired')
-  assertNoSpace(zhCN.userManagement.dialogs.transferNoCandidates, 'transferNoCandidates')
+
+  // LCW：这两个键多空间也在用，已恢复多空间原文。
+  assert.ok(zhCN.userManagement.tooltips.switchSpaceRequired.includes('空间'),
+    `switchSpaceRequired 是多空间共享键，应保留原文（含「空间」），实际=${zhCN.userManagement.tooltips.switchSpaceRequired}`)
+  assert.ok(zhCN.userManagement.dialogs.transferNoCandidates.includes('空间'),
+    `dialogs.transferNoCandidates 是多空间共享键，应保留原文（含「空间」），实际=${zhCN.userManagement.dialogs.transferNoCandidates}`)
+
+  // 单租户专用覆盖键：仍是「本系统」且不含「空间」。
+  const singleTenantNoCandidates = zhCN.singleTenant.userManagement.transferNoCandidates
+  assert.ok(singleTenantNoCandidates.includes('本系统'),
+    `singleTenant.userManagement.transferNoCandidates 应为「本系统」口径，实际=${singleTenantNoCandidates}`)
+  assertNoSpace(singleTenantNoCandidates, 'singleTenant.userManagement.transferNoCandidates')
 })
