@@ -79,12 +79,22 @@ func TestP2R12R3SwaggerSingleTenantSemantics(t *testing.T) {
 				t.Errorf("组织邀请候选描述缺少隐藏 10000 语义: %q", candidates.Description)
 			}
 
-			for _, path := range []string{"/auth/me", "/auth/validate"} {
-				op := p2R12R3Operation(t, spec, path, "get")
-				if !strings.Contains(op.Description, "受限") ||
-					!strings.Contains(op.Description, "null") {
-					t.Errorf("%s 描述缺少受限会话 tenant=null 语义: %q", path, op.Description)
-				}
+			// D2：/auth/me 仍是受限会话 tenant=null；/auth/validate 改为实际
+			// 行为——响应不含顶层 tenant 字段（受限会话同样如此）。
+			me := p2R12R3Operation(t, spec, "/auth/me", "get")
+			if !strings.Contains(me.Description, "受限") ||
+				!strings.Contains(me.Description, "null") {
+				t.Errorf("/auth/me 描述缺少受限会话 tenant=null 语义: %q", me.Description)
+			}
+
+			validate := p2R12R3Operation(t, spec, "/auth/validate", "get")
+			if strings.Contains(validate.Description, "tenant=null") {
+				t.Errorf("/auth/validate 描述不应再声称 tenant=null（实际响应无顶层 tenant）: %q",
+					validate.Description)
+			}
+			if !strings.Contains(validate.Description, "不含顶层 tenant") {
+				t.Errorf("/auth/validate 描述缺少「响应不含顶层 tenant 字段」语义: %q",
+					validate.Description)
 			}
 		})
 	}

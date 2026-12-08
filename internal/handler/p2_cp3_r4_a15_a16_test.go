@@ -285,7 +285,8 @@ func TestP2R4A15DisabledShellKeepsSingleSpaceGuard(t *testing.T) {
 		"enabled=false 时必须恢复一号一空间旧语义")
 }
 
-// A15-4（守卫）：非默认空间 token 不享受例外，仍被守卫拒绝。
+// A15-4（守卫）：外壳开启时非默认空间 token 由 B3b 在预览阶段直接判失效，
+// 不再进入一号一空间守卫；默认空间/无外壳守卫由 A15-2/A15-3 覆盖。
 func TestP2R4A15NonDefaultTenantTokenKeepsSingleSpaceGuard(t *testing.T) {
 	ctx := context.Background()
 	env := newP2R4Env(t, true)
@@ -296,8 +297,12 @@ func TestP2R4A15NonDefaultTenantTokenKeepsSingleSpaceGuard(t *testing.T) {
 		p2R4ShareToken, time.Now().Add(time.Hour))
 
 	_, err := env.inviteSvc.AcceptByToken(ctx, p2R4ShareToken, user.ID)
-	require.ErrorIs(t, err, service.ErrUserAlreadyInSpace,
-		"非默认空间邀请不得绕过一号一空间守卫")
+	require.ErrorIs(t, err, service.ErrInvitationTokenInvalid,
+		"外壳开启时非默认空间邀请必须按失效拒绝（B3b 先于一号一空间守卫）")
+
+	row, getErr := env.members.Get(ctx, user.ID, p2R4OtherTenant)
+	require.NoError(t, getErr)
+	require.Nil(t, row, "失效拒绝不得写入非默认空间成员行")
 }
 
 // A15-5（守卫）：默认空间但 token 过期/无效时保留原错误，不因例外放行。
