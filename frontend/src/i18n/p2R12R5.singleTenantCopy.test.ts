@@ -46,8 +46,10 @@ test('B5-R5 资源徽标单租户回退「本系统」', async (t: TestContext) 
     'singleTenant.resourceOrigin.tenantTooltip': '本系统其他成员创建',
     'resourceOrigin.tenantTooltip': '本空间其他成员创建',
   } as Record<string, string>)[key] ?? key
+  // 同一个 test 内复用单个 fixture：fixture(t) 会启用 MockTimers，重复调用会
+  // 触发「MockTimers is already enabled」。多次 mount 共用同一渲染器即可。
+  const f = fixture(t)
   const mount = async (singleTenant: boolean, currentTenantName: string) => {
-    const f = fixture(t)
     const { vm } = f.component(BADGE, {
       'tdesign-vue-next': { Icon: {} },
       'vue-i18n': { useI18n: () => ({ t: tStub }) },
@@ -79,4 +81,16 @@ test('B5-R5 Login 邀请 banner 单租户不再直接拼库内租户名', () => 
   // 守卫：多空间分支仍保留 tenant_name 插值。
   assert.match(source, /inviteRegister\.bannerTitle['"],\s*\{\s*tenant:\s*inviteLookup\.tenant_name/,
     '多空间邀请 banner 应保留库内租户名插值')
+})
+
+// B3b 守卫（预期绿）：邀请预览（GET token）失效时前端显示本地化「链接已失效」。
+// 后端 LookupByToken 对跨空间邀请统一返回 410/ErrInvitationTokenInvalid 后，
+// 匿名访客的登录页必须落到 inviteRegister.invalidTitle，不能直出服务端英文。
+test('B3b-R5 邀请预览失效时前端显示本地化「链接已失效」', () => {
+  const source = readFileSync(LOGIN_VUE, 'utf8')
+  assert.match(
+    source,
+    /if \(!authStore\.isLoggedIn\) \{\s*inviteLookupError\.value = t\('inviteRegister\.invalidTitle'\)/,
+    '匿名访客邀请预览失败必须显示本地化 invalidTitle（链接已失效）',
+  )
 })

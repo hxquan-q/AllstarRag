@@ -36,6 +36,38 @@ func TestP2R12R5B3CrossSpaceShareLinkRejected(t *testing.T) {
 		"拒绝必须发生在写任何成员行之前（目标空间不得出现成员行）")
 }
 
+// B3b（预期红）：GET 邀请预览（LookupByToken）同样不得泄露跨空间邀请。
+// 外壳开启时，邀请 tenant != default_tenant_id 必须统一按失效处理，返回
+// ErrInvitationTokenInvalid 且不返回邀请行（租户名/角色/可用预览）。
+func TestP2R12R5B3bLookupByTokenRejectsCrossSpace(t *testing.T) {
+	env := newR8cE1Env(t)
+
+	_, plain, err := env.inviteSvc.CreateShareLink(
+		context.Background(), r8OtherTenant, types.TenantRoleViewer, nil, "")
+	require.NoError(t, err, "创建跨空间分享链接")
+	require.NotEmpty(t, plain)
+
+	inv, err := env.inviteSvc.LookupByToken(context.Background(), plain)
+	require.ErrorIs(t, err, ErrInvitationTokenInvalid,
+		"外壳开启时跨空间邀请预览（LookupByToken）必须按失效处理，实际 err=%v inv=%+v", err, inv)
+	require.Nil(t, inv, "跨空间预览不得返回邀请行（否则会泄露租户名/角色/可用预览）")
+}
+
+// B3b 守卫（预期绿）：默认空间邀请预览照常返回邀请行。
+func TestP2R12R5B3bGuardDefaultSpaceLookupStillWorks(t *testing.T) {
+	env := newR8cE1Env(t)
+
+	created, plain, err := env.inviteSvc.CreateShareLink(
+		context.Background(), r8DefaultTenant, types.TenantRoleViewer, nil, "")
+	require.NoError(t, err, "创建默认空间分享链接")
+
+	inv, err := env.inviteSvc.LookupByToken(context.Background(), plain)
+	require.NoError(t, err, "默认空间邀请预览必须照常可用")
+	require.NotNil(t, inv)
+	require.Equal(t, created.ID, inv.ID)
+	require.Equal(t, r8DefaultTenant, inv.TenantID)
+}
+
 // B3 守卫（预期绿）：默认空间分享链接照常接受。
 func TestP2R12R5B3GuardDefaultSpaceShareLinkAccepted(t *testing.T) {
 	env := newR8cE1Env(t)
