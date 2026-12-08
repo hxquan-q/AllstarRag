@@ -129,7 +129,8 @@ test('T01-C 其他动作渲染不受 isSelfJoin 影响（AC-3 对照）', async 
   }
   assert.equal(vm.actionLabel('rbac.member_removed'), '移除成员', 'member_removed 显示名不变')
   assert.equal(vm.actionLabel('knowledge.created'), '上传文档', 'knowledge.created 显示名不变')
-  assert.equal(vm.actionLabel('rbac.owner_transferred'), '交接空间所有权', 'owner_transferred 显示名不变')
+  // R7-6：owner_transferred 文案按用户管理去「空间」口径改为「交接所有权」。
+  assert.equal(vm.actionLabel('rbac.owner_transferred'), '交接所有权', 'owner_transferred 显示名与 R7-6 文案一致')
 
   // 既有结构锁（t05:240 同款）仍成立：普通动作单元格绑定 actionLabel 不变。
   assert.match(
