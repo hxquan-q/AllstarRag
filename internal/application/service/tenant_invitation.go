@@ -272,6 +272,11 @@ func (s *tenantInvitationService) Accept(
 	if !IsAssignableMemberRole(inv.Role) {
 		return nil, ErrInvitationRoleNotAssignable
 	}
+	// R7-4：外壳开启时跨空间实名邀请按不存在处理（404），在锁内写入与
+	// MarkStatusIfPending 之前返回；默认空间邀请照常。
+	if s.roleUpgradeEnabled() && inv.TenantID != s.singleTenant.DefaultTenantID() {
+		return nil, ErrInvitationNotFound
+	}
 
 	// 一号一空间（T04 / AC-15/16）：真实会员服务能共享按用户锁时，
 	// 归属校验与邀请状态更新、成员写入必须在同一把锁内完成，且校验
@@ -759,6 +764,11 @@ func (s *tenantInvitationService) AcceptByToken(
 			return nil, ErrInvitationRoleNotAssignable
 		}
 		inv = fresh
+		// R7-5：默认空间已有 suspended/软删成员行的用户不得凭分享链接自行
+		// 恢复访问；必须在任何成员写入/复活之前拒绝。
+		if err := s.rejectDefaultSpaceTokenRevival(ctx, inv, newUserID); err != nil {
+			return nil, err
+		}
 		// A15：与收件箱 Accept 同口径——单租户默认空间的邀请链接/分享链接
 		// 接受绕一号一空间守卫（保留旧空间关系，角色按邀请行写入）；其它
 		// 邀请保持 fail-closed 校验。
@@ -770,8 +780,34 @@ func (s *tenantInvitationService) AcceptByToken(
 		member, addErr := s.addInviteeMembership(ctx, writer, inv, newUserID)
 		return s.finishTokenAccept(ctx, inv, newUserID, member, addErr)
 	}
+	// R7-5：替身/无锁路径同口径，在写入前拒绝 suspended/软删行的自助恢复。
+	if err := s.rejectDefaultSpaceTokenRevival(ctx, inv, newUserID); err != nil {
+		return nil, err
+	}
 	member, err := s.memberSvc.AddMember(ctx, newUserID, inv.TenantID, inv.Role, inv.InvitedBy)
 	return s.finishTokenAccept(ctx, inv, newUserID, member, err)
+}
+
+// rejectDefaultSpaceTokenRevival 阻止默认空间的分享链接复活 suspended 或
+// 软删成员行（R7-5）。只作用于外壳开启的默认空间；其它空间/外壳关闭保持
+// 既有行为。读取失败原样返回（fail-closed），不写成员行。
+func (s *tenantInvitationService) rejectDefaultSpaceTokenRevival(
+	ctx context.Context, inv *types.TenantInvitation, userID string,
+) error {
+	if !s.acceptingDefaultSpaceInvite(inv) {
+		return nil
+	}
+	previous, err := s.membershipSnapshotIncludingDeleted(ctx, userID, inv.TenantID)
+	if err != nil {
+		return err
+	}
+	if previous == nil {
+		return nil
+	}
+	if previous.DeletedAt.Valid || previous.Status == types.TenantMemberStatusSuspended {
+		return ErrInvitationTokenInvalid
+	}
+	return nil
 }
 
 // finishTokenAccept 收敛分享链接加入成功/失败后的簿记：幂等返回已有

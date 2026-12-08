@@ -4733,7 +4733,8 @@ export default {
       confirm: 'Delete workspace',
       nameMismatch: 'Workspace name does not match',
       success: 'Workspace deleted',
-      failed: 'Failed to delete workspace'
+      failed: 'Failed to delete workspace',
+      protected: 'This workspace is protected and cannot be deleted'
     },
     messages: {
       fetchFailed: 'Failed to fetch workspace information',

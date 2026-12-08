@@ -302,6 +302,9 @@ const showLeaveDangerZone = computed(() => {
 
 const showDeleteDangerZone = computed(() => {
   if (loading.value || error.value || !tenantInfo.value) return false
+  // R7-2：单租户只有一个系统，删除入口没有意义，且后端对 10024/10000
+  // 恒返回 403；owner 也不再展示删除危险区。
+  if (authStore.singleTenant) return false
   if (Number(tenantInfo.value.id) !== activeTenantNumericId.value) return false
   return authStore.hasRole('owner')
 })
@@ -417,6 +420,10 @@ async function deleteCurrentTenant() {
       }
       authStore.logout()
       window.location.href = '/login'
+    } else if (resp.status === 403) {
+      // R7-2：10024/10000 删除保护（后端 403）统一显示本地化文案，
+      // 不直出服务端英文 message。
+      MessagePlugin.error(t('tenant.deleteDangerZone.protected'))
     } else {
       MessagePlugin.error(resp.message || t('tenant.deleteDangerZone.failed'))
     }

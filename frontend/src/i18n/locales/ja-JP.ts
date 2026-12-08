@@ -4733,7 +4733,8 @@ export default {
       confirm: 'ワークスペースを削除',
       nameMismatch: 'ワークスペース名が一致しません',
       success: 'ワークスペースを削除しました',
-      failed: 'ワークスペースの削除に失敗しました'
+      failed: 'ワークスペースの削除に失敗しました',
+      protected: 'このワークスペースは保護されているため削除できません'
     },
     messages: {
       fetchFailed: 'ワークスペース情報の取得に失敗しました',

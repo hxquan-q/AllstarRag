@@ -5077,7 +5077,8 @@ export default {
       confirm: 'Delete workspace',
       nameMismatch: 'Workspace name does not match',
       success: 'Workspace deleted',
-      failed: 'Failed to delete workspace'
+      failed: 'Failed to delete workspace',
+      protected: '이 작업 공간은 보호되어 삭제할 수 없습니다'
     },
     leaveDangerZone: {
       title: '이 스페이스 나가기',

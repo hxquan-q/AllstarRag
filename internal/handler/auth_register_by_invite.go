@@ -44,6 +44,13 @@ type invitationLookupResponse struct {
 	SingleTenant bool `json:"single_tenant,omitempty"`
 }
 
+// invitationLookupEnvelope is the JSON body written by the lookup handler
+// ({success, data}); Swagger 200 must point here, not at the flat data model.
+type invitationLookupEnvelope struct {
+	Success bool                     `json:"success" example:"true"`
+	Data    invitationLookupResponse `json:"data"`
+}
+
 // invitationLookupRequest carries the token in the request body
 // instead of the URL path: GET /auth/invitations/:token would have
 // landed the plaintext token in access logs, browser history, and
@@ -73,8 +80,8 @@ func replyInvitationGone(c *gin.Context) {
 // @Accept       json
 // @Produce      json
 // @Param        request  body      invitationLookupRequest  true  "邀请 token"
-// @Success      200      {object}  invitationLookupResponse
-// @Failure      410      {object}  apperrors.AppError  "链接无效或已撤销"
+// @Success      200      {object}  invitationLookupEnvelope
+// @Failure      410      {object}  apperrors.AppError  "链接无效、已撤销或跨空间（单租户）"
 // @Router       /auth/invitations/lookup [post]
 func (h *AuthHandler) LookupInvitationByToken(c *gin.Context) {
 	ctx := c.Request.Context()

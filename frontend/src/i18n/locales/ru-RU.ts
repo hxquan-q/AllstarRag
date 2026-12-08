@@ -5077,7 +5077,8 @@ export default {
       confirm: 'Delete workspace',
       nameMismatch: 'Workspace name does not match',
       success: 'Workspace deleted',
-      failed: 'Failed to delete workspace'
+      failed: 'Failed to delete workspace',
+      protected: 'Это рабочее пространство защищено и не может быть удалено'
     },
     leaveDangerZone: {
       title: 'Покинуть это рабочее пространство',

@@ -5079,7 +5079,8 @@ export default {
       confirm: '刪除',
       nameMismatch: '空間名稱不比對',
       success: '空間已刪除',
-      failed: '刪除空間失敗'
+      failed: '刪除空間失敗',
+      protected: '該空間受保護，無法刪除'
     },
     leaveDangerZone: {
       title: '退出當前空間',

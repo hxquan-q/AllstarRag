@@ -290,10 +290,12 @@ export async function updateTenant(
 
 /**
  * 删除当前工作区。权限：owner。
+ * 保留 HTTP status，让调用方把 403（默认空间/平台资源空间受保护）
+ * 映射成本地化文案，而不是直出服务端英文。
  */
 export async function deleteTenant(
   tenantId: number,
-): Promise<{ success: boolean; message?: string }> {
+): Promise<{ success: boolean; message?: string; status?: number }> {
   try {
     const response = await del(`/api/v1/tenants/${tenantId}`)
     return response as unknown as { success: boolean; message?: string }
@@ -301,6 +303,7 @@ export async function deleteTenant(
     return {
       success: false,
       message: error.message || t('error.tenant.deleteFailed'),
+      status: typeof error?.status === 'number' ? error.status : undefined,
     }
   }
 }

@@ -590,6 +590,7 @@ func (h *TenantInvitationHandler) CountMyPendingInvitations(c *gin.Context) {
 // @Summary      接受邀请
 // @Description  当前登录用户接受一条 pending 邀请；服务端会同时写入 tenant_members 行。
 // @Description  非超管账号已属于其他空间时返回 409（一号一空间）；单租户外壳开启且邀请指向默认空间时豁免该限制（保留旧空间关系）。
+// @Description  单租户外壳开启时跨空间邀请按不存在处理（404），不写目标空间成员行。
 // @Description  历史 owner/contributor 邀请角色不可分配时返回 400。
 // @Tags         我的邀请
 // @Produce      json
@@ -597,7 +598,7 @@ func (h *TenantInvitationHandler) CountMyPendingInvitations(c *gin.Context) {
 // @Success      200  {object}  map[string]interface{}
 // @Failure      400  {object}  map[string]interface{}  "邀请角色已不可分配（历史 owner/contributor）"
 // @Failure      403  {object}  map[string]interface{}  "不是邀请接收人"
-// @Failure      404  {object}  map[string]interface{}  "邀请不存在"
+// @Failure      404  {object}  map[string]interface{}  "邀请不存在（含单租户下的跨空间邀请）"
 // @Failure      409  {object}  map[string]interface{}  "已属于其他空间（一号一空间）、邀请已失效/已处理，或成员角色并发变化（刷新后重试）"
 // @Failure      500  {object}  map[string]interface{}  "内部错误"
 // @Security     Bearer
@@ -677,6 +678,7 @@ type acceptInvitationByTokenRequest struct {
 // @Summary      通过共享链接加入空间
 // @Description  已登录用户用共享邀请链接 token 加入空间，不创建新账号；对已是成员的用户幂等（只升不降）。
 // @Description  非超管账号已属于其他空间时返回 409（一号一空间）；单租户外壳开启且链接指向默认空间时豁免该限制，按邀请角色生效。
+// @Description  单租户外壳开启时跨空间链接统一返回 410（链接失效），不写目标空间成员行；默认空间已有 suspended/软删成员行时同样 410，不复活。
 // @Description  链接角色为历史 owner/contributor 时返回 400。
 // @Tags         我的邀请
 // @Accept       json
@@ -685,7 +687,7 @@ type acceptInvitationByTokenRequest struct {
 // @Success      200      {object}  map[string]interface{}
 // @Failure      400      {object}  apperrors.AppError  "链接角色已不可分配（历史 owner/contributor）"
 // @Failure      409      {object}  apperrors.AppError  "409 冲突：error.code=2400 表示账号已属于其他空间（一号一空间），链接仍有效；error.code=1005 表示成员角色并发变化，需刷新后重试"
-// @Failure      410      {object}  apperrors.AppError  "链接无效或已撤销"
+// @Failure      410      {object}  apperrors.AppError  "链接无效、已撤销、跨空间（单租户）或默认空间成员已 suspended/软删"
 // @Security     Bearer
 // @Router       /me/invitations/accept-by-token [post]
 func (h *TenantInvitationHandler) AcceptMyInvitationByToken(c *gin.Context) {
