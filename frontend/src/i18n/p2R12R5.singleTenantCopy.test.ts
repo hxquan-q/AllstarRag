@@ -1,0 +1,82 @@
+/**
+ * P2 fix_round 12 CP3 修复红阶段（R12-R5 / B5）。
+ *
+ * 来源：06-review-fixes.md「P2 R12-R5」B5；REVIEW-ALLSTARRAG-FULL-FEATURE
+ * ★ low（FE-L6 / FE-L7 / FE-L8 / BIZ-L3）。单租户中文不再出现「空间」的
+ * 指定位置；被移除用户文案改为「已无访问权限，请联系管理员」。
+ *
+ * 覆盖：
+ *   - zh-CN `inviteRegister.alreadyInSpace` 去掉「空间」措辞；
+ *   - zh-CN `auth.workspaceOnboarding.accessRevoked` 改为权限口径；
+ *   - ResourceOriginBadge 在 singleTenant=true 时不再优先展示库内租户名
+ *     （可能含「空间」），回退「本系统」；
+ *   - Login.vue 邀请 banner 标题在单租户下走单租户口径，不再直接拼库内
+ *     租户名。
+ *
+ * 红阶段预期：前四项当前均不满足 → RED；多空间原文案守卫绿。
+ */
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import test, { type TestContext } from 'node:test'
+import { fixture } from '../test-utils/vueFixture.ts'
+import zhCN from './locales/zh-CN.ts'
+
+const LOGIN_VUE = new URL('../views/auth/Login.vue', import.meta.url)
+
+// B5-1（预期红）：分享链接已属其他空间文案不再出现「空间」。
+test('B5-R5 inviteRegister.alreadyInSpace 去掉「空间」措辞', () => {
+  const text = zhCN.inviteRegister.alreadyInSpace
+  assert.equal(text.includes('空间'), false,
+    `单租户中文不再出现「空间」，实际=${text}`)
+})
+
+// B5-2（预期红）：被移除用户文案改为权限口径。
+test('B5-R5 被移除用户文案为「已无访问权限，请联系管理员」', () => {
+  const text = zhCN.auth.workspaceOnboarding.accessRevoked
+  assert.match(text, /已无访问权限/, `被移除用户文案应表达「已无访问权限」，实际=${text}`)
+  assert.match(text, /请联系管理员/, `被移除用户文案应提示联系管理员，实际=${text}`)
+})
+
+// B5-3（预期红）：单租户资源徽标不优先显示可能含「空间」的库内租户名。
+test('B5-R5 资源徽标单租户回退「本系统」', async (t: TestContext) => {
+  const BADGE = new URL('../components/ResourceOriginBadge.vue', import.meta.url)
+  const tStub = (key: string) => ({
+    'singleTenant.resourceOrigin.tenant': '本系统',
+    'resourceOrigin.tenant': '本空间',
+    'singleTenant.resourceOrigin.tenantTooltip': '本系统其他成员创建',
+    'resourceOrigin.tenantTooltip': '本空间其他成员创建',
+  } as Record<string, string>)[key] ?? key
+  const mount = async (singleTenant: boolean, currentTenantName: string) => {
+    const f = fixture(t)
+    const { vm } = f.component(BADGE, {
+      'tdesign-vue-next': { Icon: {} },
+      'vue-i18n': { useI18n: () => ({ t: tStub }) },
+      '@/stores/auth': { useAuthStore: () => ({ singleTenant, currentTenantName }) },
+    }, { variant: 'tenant' })
+    await new Promise<void>(resolve => setImmediate(resolve))
+    return vm
+  }
+
+  const on = await mount(true, '产品空间')
+  assert.equal(on.displayText, '本系统',
+    `单租户徽标不得显示可能含「空间」的库内租户名，实际=${on.displayText}`)
+  const onEmpty = await mount(true, '')
+  assert.equal(onEmpty.displayText, '本系统')
+
+  // 守卫：多空间仍优先展示租户名（原行为不变）。
+  const off = await mount(false, '产品空间')
+  assert.equal(off.displayText, '产品空间')
+})
+
+// B5-4（预期红）：Login 邀请 banner 标题在单租户下走单租户口径。
+test('B5-R5 Login 邀请 banner 单租户不再直接拼库内租户名', () => {
+  const source = readFileSync(LOGIN_VUE, 'utf8')
+  const bannerStart = source.indexOf('invite-banner__title')
+  assert.ok(bannerStart >= 0, 'Login.vue 应包含邀请 banner 标题')
+  const bannerBlock = source.slice(bannerStart, bannerStart + 400)
+  assert.match(bannerBlock, /singleTenant/i,
+    `单租户下邀请 banner 标题必须走单租户文案分支，不得直接展示库内租户名；片段=${bannerBlock}`)
+  // 守卫：多空间分支仍保留 tenant_name 插值。
+  assert.match(source, /inviteRegister\.bannerTitle['"],\s*\{\s*tenant:\s*inviteLookup\.tenant_name/,
+    '多空间邀请 banner 应保留库内租户名插值')
+})
