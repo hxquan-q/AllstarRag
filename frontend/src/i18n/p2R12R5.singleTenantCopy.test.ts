@@ -6,28 +6,41 @@
  * 指定位置；被移除用户文案改为「已无访问权限，请联系管理员」。
  *
  * 覆盖：
- *   - zh-CN `inviteRegister.alreadyInSpace` 去掉「空间」措辞；
+ *   - `inviteRegister.alreadyInSpace` 为多空间共享键，保留原文（含「空间」）；
+ *     单租户跨空间链接由后端 410 拦为 invalidTitle（「链接已失效」）；
  *   - zh-CN `auth.workspaceOnboarding.accessRevoked` 改为权限口径；
  *   - ResourceOriginBadge 在 singleTenant=true 时不再优先展示库内租户名
  *     （可能含「空间」），回退「本系统」；
  *   - Login.vue 邀请 banner 标题在单租户下走单租户口径，不再直接拼库内
  *     租户名。
- *
- * 红阶段预期：前四项当前均不满足 → RED；多空间原文案守卫绿。
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test, { type TestContext } from 'node:test'
 import { fixture } from '../test-utils/vueFixture.ts'
 import zhCN from './locales/zh-CN.ts'
+import zhTW from './locales/zh-TW.ts'
 
 const LOGIN_VUE = new URL('../views/auth/Login.vue', import.meta.url)
 
-// B5-1（预期红）：分享链接已属其他空间文案不再出现「空间」。
-test('B5-R5 inviteRegister.alreadyInSpace 去掉「空间」措辞', () => {
-  const text = zhCN.inviteRegister.alreadyInSpace
-  assert.equal(text.includes('空间'), false,
-    `单租户中文不再出现「空间」，实际=${text}`)
+// B5-9（守卫）：alreadyInSpace 是多空间共享键，保留多空间原文（含「空间」）；
+// 单租户跨空间链接现在由 B3/B3b 在后端拦为 410，前端落到 invalidTitle。
+test('B5-R5 alreadyInSpace 保留多空间原文；单租户跨空间走 invalidTitle', () => {
+  assert.match(zhCN.inviteRegister.alreadyInSpace, /空间/,
+    `zh-CN alreadyInSpace 是多空间共享键，应保留原文（含「空间」），实际=${zhCN.inviteRegister.alreadyInSpace}`)
+  assert.match(zhTW.inviteRegister.alreadyInSpace, /空間/,
+    `zh-TW alreadyInSpace 是多空间共享键，应保留原文（含「空間」），实际=${zhTW.inviteRegister.alreadyInSpace}`)
+
+  // 单租户跨空间分享链接：后端 LookupByToken 统一 410，匿名访客显示
+  // invalidTitle（链接已失效），而不是 alreadyInSpace。
+  assert.match(zhCN.inviteRegister.invalidTitle, /失效/,
+    `失效提示应为「链接已失效」，实际=${zhCN.inviteRegister.invalidTitle}`)
+  const source = readFileSync(LOGIN_VUE, 'utf8')
+  assert.match(
+    source,
+    /if \(!authStore\.isLoggedIn\) \{\s*inviteLookupError\.value = t\('inviteRegister\.invalidTitle'\)/,
+    '匿名访客跨空间邀请预览失败必须显示 invalidTitle（链接已失效），而不是 alreadyInSpace',
+  )
 })
 
 // B5-2（预期红）：被移除用户文案改为权限口径。
