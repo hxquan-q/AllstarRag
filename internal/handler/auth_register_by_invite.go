@@ -124,10 +124,9 @@ func (h *AuthHandler) LookupInvitationByToken(c *gin.Context) {
 	if tenant, terr := h.tenantService.GetTenantByID(ctx, inv.TenantID); terr == nil && tenant != nil {
 		resp.TenantName = tenant.Name
 	}
-	c.JSON(http.StatusOK, gin.H{
-		"success": true,
-		"data":    resp,
-	})
+	// 运行时 JSON 与 envelope 模型一致（success + data），使用具名类型让
+	// Swagger 200 注解与实现同源，避免再次出现「文档扁平、实际 envelope」。
+	c.JSON(http.StatusOK, invitationLookupEnvelope{Success: true, Data: resp})
 }
 
 // RegisterByInvite godoc
