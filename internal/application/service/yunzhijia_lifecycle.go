@@ -26,8 +26,8 @@ import (
 type YunzhijiaLifecycle struct {
 	provisioner   *YunzhijiaProvisioner
 	userRepo      interfaces.UserRepository
-	memberService    interfaces.TenantMemberService
-	employeeRepo     interfaces.YunzhijiaEmployeeRepository
+	memberService interfaces.TenantMemberService
+	employeeRepo  interfaces.YunzhijiaEmployeeRepository
 	// permissionGroups 非 nil 时同步部门组（T10）；与外壳开关无关。
 	permissionGroups interfaces.PermissionGroupRepository
 }
