@@ -17,9 +17,9 @@ import (
 )
 
 type r7Schema struct {
-	Ref        string               `json:"$ref" yaml:"$ref"`
-	Type       string               `json:"type" yaml:"type"`
-	Properties map[string]r7Schema  `json:"properties" yaml:"properties"`
+	Ref        string              `json:"$ref" yaml:"$ref"`
+	Type       string              `json:"type" yaml:"type"`
+	Properties map[string]r7Schema `json:"properties" yaml:"properties"`
 }
 
 type r7Response struct {
