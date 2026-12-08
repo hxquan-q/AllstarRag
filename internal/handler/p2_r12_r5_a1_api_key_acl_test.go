@@ -73,7 +73,7 @@ type r12r5KnowledgeService struct {
 	calls      int
 }
 
-func (s *r12r5KnowledgeService) SearchKnowledgeForScopes(	_ context.Context,
+func (s *r12r5KnowledgeService) SearchKnowledgeForScopes(_ context.Context,
 	scopes []types.KnowledgeSearchScope,
 	_ string,
 	_, _ int,

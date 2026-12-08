@@ -23,9 +23,9 @@ import (
 
 // r12r5Shell 是单租户外壳替身。
 type r12r5Shell struct {
-	enabled     bool
-	defaultID   uint64
-	platformID  uint64
+	enabled    bool
+	defaultID  uint64
+	platformID uint64
 }
 
 func (s r12r5Shell) IsEnabled() bool          { return s.enabled }
