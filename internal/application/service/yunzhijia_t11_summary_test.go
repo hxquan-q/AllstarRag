@@ -68,7 +68,11 @@ func (r *yzjT11AdminRepo) ListGroups(
 // t11SharedGroupRepo 同时满足基础仓储与 AdminRepository，并共享
 // yzjT10GroupRepo 的存储：生命周期建组后，同步摘要能读到同一批组。
 type t11SharedGroupRepo struct {
-	*yzjT10GroupRepo
+	// T11 只通过同步摘要调用 ListGroups；其余管理端方法由本替身显式保留
+	// 未实现（nil 时调用即 panic），避免替身假装完成未覆盖的契约。
+	interfaces.PermissionGroupAdminRepository
+
+	base *yzjT10GroupRepo
 
 	mu        sync.Mutex
 	failFirst bool
@@ -91,10 +95,10 @@ func (r *t11SharedGroupRepo) ListGroups(
 		return nil, errors.New("t11 fake: 摘要基线读取失败")
 	}
 
-	r.yzjT10GroupRepo.mu.Lock()
-	defer r.yzjT10GroupRepo.mu.Unlock()
+	r.base.mu.Lock()
+	defer r.base.mu.Unlock()
 	var out []*types.PermissionGroup
-	for _, group := range r.yzjT10GroupRepo.groups {
+	for _, group := range r.base.groups {
 		if group.TenantID == tenantID {
 			out = append(out, group)
 		}
@@ -442,7 +446,7 @@ func yzjT11NewRunFixture(t *testing.T) *yzjT11RunFixture {
 	groups := newYZJT10GroupRepo()
 	// 运行前已有部门A组，用来验证 created_group_count 只统计新增组。
 	yzjT10SeedGroup(t, groups, yzjT10TenantDefault, "部门A")
-	admin := &t11SharedGroupRepo{yzjT10GroupRepo: groups}
+	admin := &t11SharedGroupRepo{base: groups}
 	t11 := &yzjT11RunFixture{
 		store: store, groups: groups, admin: admin,
 		users: newYZJT06UserRepo(), members: newYZJT06MemberService(),
@@ -555,7 +559,7 @@ func TestYunzhijiaT11SummaryBaselineFailureDoesNotAbort(t *testing.T) {
 	t.Run("组列表基线失败仍开号与收敛部门组", func(t *testing.T) {
 		store := newT11EmployeeStore(yzjT11ActiveRow("oid-a", "部门A", "u-a"))
 		groups := newYZJT10GroupRepo()
-		admin := &t11SharedGroupRepo{yzjT10GroupRepo: groups, failFirst: true}
+		admin := &t11SharedGroupRepo{base: groups, failFirst: true}
 		users := newYZJT06UserRepo()
 		members := newYZJT06MemberService()
 		user := yzjT06SeedActiveUser(users, "u-a")
@@ -611,7 +615,7 @@ func TestYunzhijiaT11SummaryBaselineFailureDoesNotAbort(t *testing.T) {
 		client.setPage(yunzhijia.StatusInactive, 1, yzjT05Page(1, 50, 0))
 		svc := NewYunzhijiaSyncService(
 			yzjT05Config(50, true), client, flaky, &yzjT05RunRepo{}, lifecycle,
-		).WithPermissionGroups(&t11SharedGroupRepo{yzjT10GroupRepo: groups})
+		).WithPermissionGroups(&t11SharedGroupRepo{base: groups})
 
 		run, err := svc.Run(context.Background(), types.YunzhijiaSyncTriggerManual)
 		require.NoError(t, err, "摘要基线读取失败不得中止整轮同步")
