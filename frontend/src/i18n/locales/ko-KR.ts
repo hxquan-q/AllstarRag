@@ -6767,6 +6767,7 @@ export default {
   },
   inviteRegister: {
     bannerTitle: '「{tenant}」에 초대되었습니다',
+    bannerTitleSingleTenant: '이 시스템 참여에 초대되었습니다',
     bannerHint: '아래 정보를 입력해 가입을 완료하세요. 공유 링크 가입은 곧바로 팀에 합류합니다. 실명 초대는 로그인 후 이 시스템의 받은편지함에서 초대를 수락해야 합니다.',
     bannerHintLogin: '로그인하면 자동으로 팀에 합류됩니다.',
     bannerHintAfterLogin: '로그인 후 이 초대 링크의 참여 절차를 계속 진행할 수 있습니다.',

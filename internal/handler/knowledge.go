@@ -3018,6 +3018,27 @@ func (h *KnowledgeHandler) SearchKnowledge(c *gin.Context) {
 			})
 			return
 		}
+		// A1：受限 key 自带的 KB 范围只是「能访问哪些库」，不等于当前
+		// caller 有读权；检索前必须按 caller 的 ACL 收窄，未授权库的文档
+		// 名/元数据不得返回。解析器缺失或报错一律失败（fail-closed）。
+		var aclErr error
+		scopes, aclErr = h.filterSearchScopesByReadACL(ctx, scopes)
+		if aclErr != nil {
+			logger.ErrorWithFields(ctx, aclErr, map[string]interface{}{
+				"stage": "api_key_search_acl",
+			})
+			c.Error(errors.NewInternalServerError("Failed to search knowledge").WithDetails(aclErr.Error()))
+			return
+		}
+		if len(scopes) == 0 {
+			c.JSON(http.StatusOK, gin.H{
+				"success":  true,
+				"data":     []interface{}{},
+				"has_more": false,
+				"total":    0,
+			})
+			return
+		}
 		knowledges, hasMore, total, err := h.kgService.SearchKnowledgeForScopes(ctx, scopes, keyword, offset, limit, fileTypes)
 		if err != nil {
 			logger.ErrorWithFields(ctx, err, nil)
@@ -3668,4 +3689,37 @@ func tenantAPIKeySearchScopes(ctx context.Context) ([]types.KnowledgeSearchScope
 		scopes = append(scopes, types.KnowledgeSearchScope{TenantID: tenantID, KBID: kbID})
 	}
 	return scopes, true
+}
+
+// filterSearchScopesByReadACL 按请求身份收窄检索范围（A1）。受限 API key
+// 的 KB 列表只是访问面，实际可读集合还要过 caller 的 ACL；同租户 KB 逐个
+// 用有效集合判定，未授权库不进 SearchKnowledgeForScopes。解析器缺失或报错
+// 原样返回错误，由调用方 fail-closed。
+func (h *KnowledgeHandler) filterSearchScopesByReadACL(
+	ctx context.Context, scopes []types.KnowledgeSearchScope,
+) ([]types.KnowledgeSearchScope, error) {
+	if len(scopes) == 0 {
+		return scopes, nil
+	}
+	kbs, err := h.kbService.ListKnowledgeBasesByTenantID(ctx, scopes[0].TenantID)
+	if err != nil {
+		return nil, err
+	}
+	visible, err := access.FilterReadableKBs(ctx, kbs)
+	if err != nil {
+		return nil, err
+	}
+	allowed := make(map[string]struct{}, len(visible))
+	for _, kb := range visible {
+		if kb != nil {
+			allowed[kb.ID] = struct{}{}
+		}
+	}
+	filtered := make([]types.KnowledgeSearchScope, 0, len(scopes))
+	for _, scope := range scopes {
+		if _, ok := allowed[scope.KBID]; ok {
+			filtered = append(filtered, scope)
+		}
+	}
+	return filtered, nil
 }

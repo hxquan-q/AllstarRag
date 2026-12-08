@@ -6762,12 +6762,13 @@ export default {
       inviteOnlyNotice: '此帳戶只能透過邀請加入已有空間',
       help: '你現在可以建立空間，也可以稍後回來接受邀請。',
       inviteOnlyHelp: '還沒有邀請？請把你的註冊電子信箱提供給空間管理員，由管理員向你傳送邀請。',
-      accessRevoked: '對不起，您目前已被移出空間，沒有存取權限',
-      accessRevokedRejoin: '若空間擁有者重新邀請您，可在此查看並接受邀請以恢復存取。'
+      accessRevoked: '已無存取權限，請聯繫管理員',
+      accessRevokedRejoin: '若管理員重新邀請您，可在此查看並接受邀請以恢復存取。'
     }
   },
   inviteRegister: {
     bannerTitle: '您被邀請加入「{tenant}」',
+    bannerTitleSingleTenant: '您被邀請加入本系統',
     bannerHint: '填寫下方資訊完成註冊；註冊成功後將直接加入該團隊。實名邀請需先登入，再到本系統的收件匣中接受邀請。',
     bannerHintLogin: '登入後將自動加入該團隊。',
     bannerHintAfterLogin: '登入後可繼續完成此邀請連結的加入流程。',
@@ -6783,7 +6784,7 @@ export default {
     loading: '正在驗證邀請連結…',
     invalidTitle: '邀請連結已失效',
     invalidBody: '請聯絡邀請人重新傳送連結，或前往登入使用現有帳號。',
-    alreadyInSpace: '該帳號已屬於其他空間，無法加入本空間。邀請連結仍然有效：請換用被邀請的帳號登入，或先離開原空間後再開啟此連結。',
+    alreadyInSpace: '該帳號已屬於其他系統，無法加入本系統。邀請連結仍然有效：請換用被邀請的帳號登入，或先離開原系統後再開啟此連結。',
     membershipChanged: '加入空間時成員關係剛剛發生變化，請重新整理頁面後重試。邀請連結仍然有效。',
     networkError: '網路異常，請稍後重試，邀請連結仍然有效。',
     backToLogin: '返回登入',

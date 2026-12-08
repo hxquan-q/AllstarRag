@@ -154,7 +154,9 @@ import { persistLoginResponseToStore, useAuthStore } from '@/stores/auth'
             <t-icon name="link" class="invite-banner__icon" />
             <div class="invite-banner__text">
               <div class="invite-banner__title">
-                {{ $t('inviteRegister.bannerTitle', { tenant: inviteLookup.tenant_name || '' }) }}
+                {{ authStore.singleTenant
+                  ? $t('inviteRegister.bannerTitleSingleTenant')
+                  : $t('inviteRegister.bannerTitle', { tenant: inviteLookup.tenant_name || '' }) }}
               </div>
               <div class="invite-banner__hint">
                 {{ $t(inviteRegisterVisible ? 'inviteRegister.bannerHint' : 'inviteRegister.bannerHintAfterLogin') }}

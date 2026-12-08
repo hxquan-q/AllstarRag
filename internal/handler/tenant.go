@@ -1173,6 +1173,18 @@ func (h *TenantHandler) DeleteTenant(c *gin.Context) {
 
 	logger.Infof(ctx, "Deleting tenant, ID: %d", id)
 
+	// A2/INV-2：外壳开启时 10024 与 10000 永不可删，必须在进入 service 前
+	// 拦截。外壳关闭时保持上游多空间删除行为不变。
+	if h.tenantShellEnabled() {
+		defaultID := h.singleTenant.DefaultTenantID()
+		platformID := h.singleTenant.PlatformTenantID()
+		if id == defaultID || id == platformID {
+			c.Error(errors.NewForbiddenError(
+				"default or platform workspace cannot be deleted in single-tenant mode"))
+			return
+		}
+	}
+
 	if err := h.service.DeleteTenant(ctx, id); err != nil {
 		if appErr, ok := errors.IsAppError(err); ok {
 			logger.Error(ctx, "Failed to delete workspace: application error", appErr)

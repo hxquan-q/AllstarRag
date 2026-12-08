@@ -87,7 +87,10 @@ async function bootstrap() {
 
   // Capabilities (can_create_tenant, auto_accept_invitation) are not cached
   // in localStorage — reconcile once before first paint when a session exists.
-  if (yzjBoot.kind === "none" && localStorage.getItem("weknora_token")) {
+  // B4：云之家登录成功（kind === "success"）同样要先对账 /auth/me，否则首屏
+  // 会闪多空间外壳；error 分支已在上方展示错误页返回，只剩 none/success。
+  if ((yzjBoot.kind === "none" || yzjBoot.kind === "success")
+    && localStorage.getItem("weknora_token")) {
     try {
       await authStore.refreshFromAuthMe();
     } catch {

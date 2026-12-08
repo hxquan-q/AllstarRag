@@ -2976,6 +2976,7 @@ export default {
   },
   inviteRegister: {
     bannerTitle: 'You have been invited to join "{tenant}"',
+    bannerTitleSingleTenant: 'You have been invited to join this system',
     bannerHint: 'Fill in the details below to register. Share-link registration joins the team directly. Real-name invitations require you to log in and accept them from your inbox in this system.',
     bannerHintLogin: 'Log in to join this team automatically.',
     bannerHintAfterLogin: 'Sign in to continue the join process from this invitation link.',

@@ -329,8 +329,18 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(service.NewKnowledgeBaseService))
 	// T03：权限组服务作为 KB 读 ACL 解析器。创建者查询器必须非 nil，
 	// 否则 EffectiveAccess 会 fail-closed 导致全站读不可用（接线红线）。
+	// A3：注入单租户外壳只为取 default_tenant_id——ACL 只对该空间生效，
+	// 其它租户恢复 P2 前读行为；外壳关闭时默认空间仍按 ACL（D41）。
 	must(container.Provide(service.NewPermissionCreatedResourceLister))
-	must(container.Provide(service.NewPermissionGroupService))
+	must(container.Provide(func(
+		repo interfaces.PermissionGroupRepository,
+		created interfaces.PermissionCreatedResourceLister,
+		singleTenant interfaces.SingleTenantService,
+	) *service.PermissionGroupService {
+		svc := service.NewPermissionGroupService(repo, created)
+		svc.WithSingleTenantService(singleTenant)
+		return svc
+	}))
 	// T05：管理端权限组服务（CRUD + 批量覆盖 + 审计）。
 	must(container.Provide(service.NewPermissionGroupAdminService))
 	must(container.Provide(func(svc *service.PermissionGroupService) access.KBReadACL {

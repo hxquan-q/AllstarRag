@@ -2976,6 +2976,7 @@ export default {
   },
   inviteRegister: {
     bannerTitle: '「{tenant}」への参加に招待されています',
+    bannerTitleSingleTenant: 'このシステムへの参加に招待されています',
     bannerHint: '以下の項目を入力して登録してください。共有リンクからの登録はそのままチームに参加します。実名招待は、ログイン後にこのシステムの受信箱で招待を承認してください。',
     bannerHintLogin: 'ログインすると、このチームに自動的に参加します。',
     bannerHintAfterLogin: 'ログイン後、この招待リンクからの参加手続きを続行できます。',

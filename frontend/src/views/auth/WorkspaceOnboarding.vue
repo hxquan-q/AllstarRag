@@ -146,9 +146,11 @@ const policyLoadFailed = ref(false)
 // 被移出所有空间时保留退出登录与「查看邀请」恢复入口;正常用户的创建/邀请分支与之前完全一致。
 // 单租户（A11）：受限会话（invited 未接受）被送到这里，必须保留邀请入口，
 // 只锁死「创建空间」；收件箱由同一页挂载并可接受邀请。
+// B5-5：已无访问权限的账号（accessRevoked）单租户下同样要看到撤销提示与
+// 邀请入口，不能显示「正在开通」。
 const surfaces = computed(() =>
   authStore.singleTenant
-    ? { showCreate: false, showInvitations: true, showAccessRevoked: false }
+    ? { showCreate: false, showInvitations: true, showAccessRevoked: authStore.accessRevoked }
     : resolveOnboardingSurfaces(authStore.canCreateTenant, authStore.accessRevoked)
 )
 

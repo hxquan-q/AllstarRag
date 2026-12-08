@@ -6762,12 +6762,13 @@ export default {
       inviteOnlyNotice: '此账户只能通过邀请加入已有空间',
       help: '你现在可以创建空间，也可以稍后回来接受邀请。',
       inviteOnlyHelp: '还没有邀请？请把你的注册邮箱提供给空间管理员，由管理员向你发送邀请。',
-      accessRevoked: '对不起，您当前已经被移除空间，没有访问权限',
-      accessRevokedRejoin: '若空间所有者重新邀请您，可在此查看并接受邀请以恢复访问。'
+      accessRevoked: '已无访问权限，请联系管理员',
+      accessRevokedRejoin: '若管理员重新邀请您，可在此查看并接受邀请以恢复访问。'
     }
   },
   inviteRegister: {
     bannerTitle: '您被邀请加入「{tenant}」',
+    bannerTitleSingleTenant: '您被邀请加入本系统',
     bannerHint: '填写下方信息完成注册；注册成功后将直接加入该团队。实名邀请需先登录，再到本系统的收件箱中接受邀请。',
     bannerHintLogin: '登录后将自动加入该团队。',
     bannerHintAfterLogin: '登录后可继续完成该邀请链接的加入流程。',
@@ -6783,7 +6784,7 @@ export default {
     loading: '正在校验邀请链接…',
     invalidTitle: '邀请链接已失效',
     invalidBody: '请联系邀请人重新发送链接，或前往登录使用现有账号。',
-    alreadyInSpace: '该账号已属于其他空间，无法加入本空间。邀请链接仍然有效：请换用被邀请的账号登录，或先离开原空间后再打开此链接。',
+    alreadyInSpace: '该账号已属于其他系统，无法加入本系统。邀请链接仍然有效：请换用被邀请的账号登录，或先离开原系统后再打开此链接。',
     membershipChanged: '成员关系刚刚发生变化，请刷新页面后重试。邀请链接仍然有效。',
     networkError: '网络异常，请稍后重试，邀请链接仍然有效。',
     backToLogin: '返回登录',

@@ -1210,8 +1210,7 @@ func tenantNameOrEmpty(t *types.Tenant) string {
 
 // ValidateToken godoc
 // @Summary      验证令牌
-// @Description  验证访问令牌是否有效
-// @Description  单租户外壳开启且为受限会话时 tenant=null。
+// @Description  验证访问令牌是否有效并返回用户信息；响应不含顶层 tenant 字段（受限会话同样如此）。
 // @Tags         认证
 // @Accept       json
 // @Produce      json

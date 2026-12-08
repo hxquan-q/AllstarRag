@@ -80,8 +80,10 @@ const displayText = computed(() => {
     case 'tenant':
       // Prefer the tenant name when known so the badge says where the
       // resource lives, not a vague "tenant" label. Falls back to i18n.
-      return authStore.currentTenantName
-        || (authStore.singleTenant ? t('singleTenant.resourceOrigin.tenant') : t('resourceOrigin.tenant'))
+      // B5：单租户下库内租户名可能仍叫「XX空间」，不再优先展示，统一「本系统」。
+      return authStore.singleTenant
+        ? t('singleTenant.resourceOrigin.tenant')
+        : (authStore.currentTenantName || t('resourceOrigin.tenant'))
     case 'creator':
       // Section header already provides the「本空间」context, so we just
       // show who created it. 只有后端明确标记 creator_deleted 时才显示

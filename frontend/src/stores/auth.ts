@@ -567,12 +567,14 @@ export const useAuthStore = defineStore('auth', () => {
     // 相同时 JWT 已指向 home，不写冗余覆盖。
     // M2：只在用户还没手动选择空间（selected 为 null）时对账；迟到/过期的
     // /auth/me 不得覆盖用户已经手动切换的空间。
+    // B1：多空间模式下没有 home（tenant_id=0）但 /auth/me 确认了有效 active
+    // 时也要补写覆盖，否则刷新令牌轮换会按服务端 last-active 漂到别的空间。
     if (tenantSnapshot && singleTenantProjected.value && !singleTenant.value
       && selectedTenantId.value === null) {
       const activeId = Number(tenantSnapshot.id)
       const homeId = Number(user.value?.tenant_id)
-      if (Number.isFinite(activeId) && Number.isFinite(homeId)
-        && activeId > 0 && homeId > 0 && activeId !== homeId) {
+      const noHome = !Number.isFinite(homeId) || homeId <= 0
+      if (Number.isFinite(activeId) && activeId > 0 && (noHome || activeId !== homeId)) {
         setSelectedTenant(activeId, tenantSnapshot.name ?? null)
       }
     }

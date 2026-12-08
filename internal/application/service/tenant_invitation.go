@@ -725,6 +725,11 @@ func (s *tenantInvitationService) AcceptByToken(
 	if !IsAssignableMemberRole(inv.Role) {
 		return nil, ErrInvitationRoleNotAssignable
 	}
+	// B3/OQ3：单租户外壳开启时跨空间分享链接直接按失效处理，且必须在
+	// 写任何成员行之前返回（handler 映射为 410，前端显示「链接已失效」）。
+	if s.roleUpgradeEnabled() && inv.TenantID != s.singleTenant.DefaultTenantID() {
+		return nil, ErrInvitationTokenInvalid
+	}
 	// 一号一空间（T04 / AC-15/16）：分享链接加入同样在按用户锁内做归属
 	// 校验再写成员行；拒绝时不产生成员关系。
 	if writer, ok := s.memberSvc.(singleSpaceMemberWriter); ok {

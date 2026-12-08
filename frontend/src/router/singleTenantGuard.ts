@@ -42,7 +42,12 @@ export function installSingleTenantRouteGuard(router: Router): void {
     await capabilitiesStore.refresh()
     // D5：能力请求失败/尚未返回时沿用 /auth/me 已确认的单租户状态，
     // 不能因为 capabilities store 瞬时 false 放行隐藏深链。
-    if (capabilitiesStore.singleTenant === true || authStore.singleTenant === true) {
+    // B2：/auth/me 已显式投影时以它为准（权威优先）；只有未投影、模式未知
+    // 时才回落到能力缓存，避免旧能力 true 把显式关闭外壳的深链踢回首页。
+    const singleTenant = authStore.singleTenantProjected
+      ? authStore.singleTenant
+      : capabilitiesStore.singleTenant === true || authStore.singleTenant === true
+    if (singleTenant) {
       next(defaultLandingPath(authStore, '/platform/knowledge-bases'))
       return
     }

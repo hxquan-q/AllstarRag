@@ -16,11 +16,18 @@ var ErrPermissionResolverUnavailable = errors.New("permission resolver unavailab
 // ErrInvalidPermissionResourceType 表示个人例外的资源类型非法（只允许 kb / agent）。
 var ErrInvalidPermissionResourceType = errors.New("invalid permission resource type")
 
+// defaultTenantProvider 是只读主空间 ID 的窄接口。ACL 收窄只需要知道
+// default_tenant_id，不读取外壳是否开启（D41：默认空间恒按 ACL）。
+type defaultTenantProvider interface {
+	DefaultTenantID() uint64
+}
+
 // PermissionGroupService 负责建组、成员/绑定/个人例外写入与有效集合计算。
-// 它不读取任何外壳开关：ACL 始终生效。
+// 它不读取外壳开关：ACL 收窄只看 default_tenant_id（A3）。
 type PermissionGroupService struct {
-	repo    interfaces.PermissionGroupRepository
-	created interfaces.PermissionCreatedResourceLister
+	repo          interfaces.PermissionGroupRepository
+	created       interfaces.PermissionCreatedResourceLister
+	defaultTenant defaultTenantProvider
 }
 
 // NewPermissionGroupService 创建权限组服务。
@@ -29,6 +36,21 @@ func NewPermissionGroupService(
 	created interfaces.PermissionCreatedResourceLister,
 ) *PermissionGroupService {
 	return &PermissionGroupService{repo: repo, created: created}
+}
+
+// WithSingleTenantService 注入主空间 ID 来源（A3）。这里只取
+// DefaultTenantID，不看 IsEnabled：外壳关闭时默认空间仍按 ACL。
+// 未接线时保持既有行为（所有租户都按有效集合）。
+func (s *PermissionGroupService) WithSingleTenantService(svc interfaces.SingleTenantService) {
+	s.defaultTenant = svc
+}
+
+// defaultTenantID 返回主空间 ID；未接线时返回 0，调用方保持原有 ACL 行为。
+func (s *PermissionGroupService) defaultTenantID() uint64 {
+	if s.defaultTenant == nil {
+		return 0
+	}
+	return s.defaultTenant.DefaultTenantID()
 }
 
 // EnsureDepartmentGroup 幂等创建部门组。
@@ -86,6 +108,13 @@ func (s *PermissionGroupService) EffectiveAccess(
 ) (types.EffectiveAccess, error) {
 	if s.repo == nil || s.created == nil {
 		return types.EffectiveAccess{}, ErrPermissionResolverUnavailable
+	}
+	// A3/D41：ACL 只对 single_tenant.default_tenant_id 生效。其他租户恢复
+	// P2 前的读行为（allow-all），不因缺全员组而返回空列表；默认空间无论
+	// 外壳开关如何都继续按有效集合判定。access 包不读外壳开关，这里只
+	// 用注入的主空间 ID，HTTP/IM/agent/后台路径共用同一口径。
+	if defaultTenantID := s.defaultTenantID(); defaultTenantID != 0 && caller.TenantID != defaultTenantID {
+		return types.EffectiveAccess{AllowAll: true}, nil
 	}
 	if types.IsSystemAdminFromContext(ctx) || caller.Role.HasPermission(types.TenantRoleAdmin) {
 		return types.EffectiveAccess{AllowAll: true}, nil
