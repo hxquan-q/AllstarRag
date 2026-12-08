@@ -1414,11 +1414,11 @@
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/internal_handler.invitationLookupResponse"
+                            "$ref": "#/definitions/internal_handler.invitationLookupEnvelope"
                         }
                     },
                     "410": {
-                        "description": "链接无效或已撤销",
+                        "description": "链接无效、已撤销或跨空间（单租户）",
                         "schema": {
                             "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError"
                         }
@@ -13618,7 +13618,7 @@
                         "Bearer": []
                     }
                 ],
-                "description": "已登录用户用共享邀请链接 token 加入空间，不创建新账号；对已是成员的用户幂等（只升不降）。\n非超管账号已属于其他空间时返回 409（一号一空间）；单租户外壳开启且链接指向默认空间时豁免该限制，按邀请角色生效。\n链接角色为历史 owner/contributor 时返回 400。",
+                "description": "已登录用户用共享邀请链接 token 加入空间，不创建新账号；对已是成员的用户幂等（只升不降）。\n非超管账号已属于其他空间时返回 409（一号一空间）；单租户外壳开启且链接指向默认空间时豁免该限制，按邀请角色生效。\n单租户外壳开启时跨空间链接统一返回 410（链接失效），不写目标空间成员行；默认空间已有 suspended/软删成员行时同样 410，不复活。\n链接角色为历史 owner/contributor 时返回 400。",
                 "consumes": [
                     "application/json"
                 ],
@@ -13661,7 +13661,7 @@
                         }
                     },
                     "410": {
-                        "description": "链接无效或已撤销",
+                        "description": "链接无效、已撤销、跨空间（单租户）或默认空间成员已 suspended/软删",
                         "schema": {
                             "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError"
                         }
@@ -13702,7 +13702,7 @@
                         "Bearer": []
                     }
                 ],
-                "description": "当前登录用户接受一条 pending 邀请；服务端会同时写入 tenant_members 行。\n非超管账号已属于其他空间时返回 409（一号一空间）；单租户外壳开启且邀请指向默认空间时豁免该限制（保留旧空间关系）。\n历史 owner/contributor 邀请角色不可分配时返回 400。",
+                "description": "当前登录用户接受一条 pending 邀请；服务端会同时写入 tenant_members 行。\n非超管账号已属于其他空间时返回 409（一号一空间）；单租户外壳开启且邀请指向默认空间时豁免该限制（保留旧空间关系）。\n单租户外壳开启时跨空间邀请按不存在处理（404），不写目标空间成员行。\n历史 owner/contributor 邀请角色不可分配时返回 400。",
                 "produces": [
                     "application/json"
                 ],
@@ -13742,7 +13742,7 @@
                         }
                     },
                     "404": {
-                        "description": "邀请不存在",
+                        "description": "邀请不存在（含单租户下的跨空间邀请）",
                         "schema": {
                             "type": "object",
                             "additionalProperties": true
@@ -44759,6 +44759,18 @@
                 },
                 "sort_order": {
                     "type": "string"
+                }
+            }
+        },
+        "internal_handler.invitationLookupEnvelope": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/internal_handler.invitationLookupResponse"
+                },
+                "success": {
+                    "type": "boolean",
+                    "example": true
                 }
             }
         },
