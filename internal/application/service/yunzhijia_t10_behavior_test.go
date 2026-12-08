@@ -283,11 +283,12 @@ func TestYunzhijiaT10EmptyDepartmentRemovesDepartmentGroups(t *testing.T) {
 	employee := yzjT10SeedActiveEmployee(
 		t, users, members, employees, "u-t10-empty", "open-t10-empty", "")
 	oldGroup := yzjT10SeedGroup(t, groups, yzjT10TenantDefault, "旧部门", "u-t10-empty")
+	before := groups.ensureCallsSafe()
 
 	_, err := lifecycle.ApplyEmployee(context.Background(), employee)
 	require.NoError(t, err)
 
-	require.Equal(t, 0, groups.ensureCallsSafe(), "空部门不得创建部门组")
+	require.Equal(t, before, groups.ensureCallsSafe(), "空部门不得新建部门组")
 	require.False(t, groups.hasMember(oldGroup.ID, "u-t10-empty"),
 		"空部门员工必须从原部门组移除")
 	require.Len(t, groups.departmentGroups(), 1, "空部门不得新增组")
