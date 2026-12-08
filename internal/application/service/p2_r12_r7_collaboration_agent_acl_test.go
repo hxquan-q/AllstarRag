@@ -120,7 +120,7 @@ func TestP2R12R7InheritedWorkerRechecksAgentRead(t *testing.T) {
 	))
 
 	_, err = r.ExecuteTool(restricted, "safe_tool", json.RawMessage(`{}`))
-	require.ErrorContains(t, err, "agent is not readable by the delegating user",
+	require.ErrorContains(t, err, "no longer readable by the delegating user",
 		"继承模式 worker 每轮必须复核 agent 读权限")
 	require.False(t, tool.called, "未授权时不得执行工具")
 }
