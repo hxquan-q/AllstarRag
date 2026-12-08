@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test, { type TestContext } from 'node:test'
 import { parse } from '@vue/compiler-sfc'
+import { compile } from '@vue/compiler-dom'
+import * as vue from 'vue'
 import { createSSRApp, ref } from 'vue'
 import { renderToString } from '@vue/server-renderer'
 import zhCN from '../../i18n/locales/zh-CN'
@@ -762,4 +764,115 @@ test('6 语言邀请文案：密码提示带特殊字符占位符，韩语敬语
   assert.ok(!jaJP.inviteRegister.passwordPolicyHint.includes('～'))
   assert.ok(jaJP.inviteRegister.passwordPolicyHintSimple.includes('〜'))
   assert.ok(!jaJP.inviteRegister.passwordPolicyHintSimple.includes('～'))
+})
+
+// ---------- R12-R6-1：匿名邀请落地页 banner 单租户分支（真实模板渲染） ----------
+//
+// 匿名落地页没有 /auth/me 投影，authStore.singleTenant 为 false/未知；
+// 外壳模式只能来自 inviteLookup.single_tenant。这里用真实 Login.vue 模板 +
+// 真实 setup 状态渲染，断言 banner 标题文案，而不是 grep 源码。
+
+const LOGIN_VUE = new URL('./Login.vue', import.meta.url)
+const loginDescriptor = parse(readFileSync(LOGIN_VUE, 'utf8'), { filename: 'Login.vue' })
+assert.ok(loginDescriptor.descriptor.template, 'Login.vue 应包含模板')
+const loginRenderCode = compile(loginDescriptor.descriptor.template.content, {
+  mode: 'function',
+  prefixIdentifiers: true,
+  filename: 'Login.vue',
+}).code
+const renderLoginTemplate = new Function('Vue', loginRenderCode)(vue) as (
+  ctx: any,
+  cache: unknown[],
+) => unknown
+
+type LoginVNode = { type: unknown; props?: Record<string, any> | null; children: unknown }
+
+function flattenLoginVNode(vnode: unknown, out: LoginVNode[] = []): LoginVNode[] {
+  if (vnode == null || typeof vnode === 'boolean') return out
+  if (typeof vnode === 'string') {
+    out.push({ type: vue.Text, props: null, children: vnode })
+    return out
+  }
+  if (Array.isArray(vnode)) {
+    for (const item of vnode) flattenLoginVNode(item, out)
+    return out
+  }
+  const node = vnode as LoginVNode
+  out.push(node)
+  let children: unknown = node.children
+  if (typeof children === 'function') children = children()
+  if (Array.isArray(children)) flattenLoginVNode(children, out)
+  else if (typeof children === 'string') {
+    out.push({ type: vue.Text, props: null, children })
+  } else if (children && typeof children === 'object') {
+    for (const slot of Object.values(children as Record<string, unknown>)) {
+      if (typeof slot === 'function') flattenLoginVNode(slot(), out)
+    }
+  }
+  return out
+}
+
+function renderLoginText(vm: any): string {
+  const ctx = new Proxy(vm, {
+    get(target, key: string | symbol) {
+      if (key === '$t') {
+        return (keyName: string, params?: Record<string, unknown>) => {
+          try {
+            return translate(zhCN, keyName, params)
+          } catch {
+            // 模板其它区域的 key 缺失不应影响 banner 断言；回退 key 本身。
+            return keyName
+          }
+        }
+      }
+      return (target as any)[key]
+    },
+  })
+  const originalWarn = console.warn
+  console.warn = () => {}
+  try {
+    return flattenLoginVNode(renderLoginTemplate(ctx, []))
+      .filter(node => node.type === vue.Text && typeof node.children === 'string')
+      .map(node => node.children)
+      .join(' ')
+  } finally {
+    console.warn = originalWarn
+  }
+}
+
+// R6-1（预期红）：lookup.single_tenant=true + authStore.singleTenant=false 时
+// 匿名落地页必须显示单租户 banner，而不是拼接库内租户名。
+test('R6-1 匿名邀请落地页按 lookup.single_tenant 显示单租户 banner（真实挂载）', async (t: TestContext) => {
+  const f = await loginFixture(t, {
+    token: 'tok',
+    lookup: {
+      success: true,
+      data: { tenant_id: 7, tenant_name: '团队', role: 'viewer', single_tenant: true },
+    },
+  })
+  assert.equal((f.vm.inviteLookup as any)?.single_tenant, true,
+    '前置：lookup 响应应带回 single_tenant=true')
+  assert.ok(!f.auth.singleTenant,
+    '前置：匿名落地页 authStore.singleTenant 尚未投影（false/未知）')
+
+  const text = renderLoginText(f.vm)
+  assert.ok(text.includes(zhCN.inviteRegister.bannerTitleSingleTenant),
+    `匿名单租户邀请 banner 必须显示「${zhCN.inviteRegister.bannerTitleSingleTenant}」，实际=${text}`)
+  assert.equal(text.includes('「团队」'), false,
+    '单租户 banner 不得再拼库内租户名')
+})
+
+// R6-1 守卫（预期绿）：非单租户（lookup 未声明 single_tenant + authStore 未投影）
+// 仍按多空间原文拼接租户名。
+test('R6-1 守卫：非单租户邀请 banner 保留库内租户名', async (t: TestContext) => {
+  const f = await loginFixture(t, {
+    token: 'tok',
+    lookup: {
+      success: true,
+      data: { tenant_id: 7, tenant_name: '团队', role: 'viewer' },
+    },
+  })
+  const text = renderLoginText(f.vm)
+  assert.ok(text.includes('您被邀请加入「团队」'),
+    `非单租户邀请 banner 仍应拼接库内租户名，实际=${text}`)
 })

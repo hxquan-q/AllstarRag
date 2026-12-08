@@ -90,12 +90,19 @@ func TestP2R12R5A2GuardOtherTenantDeletionUnchanged(t *testing.T) {
 	require.Equal(t, []uint64{20000}, svc.calls)
 }
 
-// A2 守卫（预期绿）：外壳关闭时 10024 仍走原删除路径。
-func TestP2R12R5A2GuardShellDisabledUnchanged(t *testing.T) {
-	svc := &r12r5DeleteTenantService{}
-	r := r12r5DeleteRouter(svc, r12r5Shell{enabled: false, defaultID: 10024, platformID: 10000})
+// R6-3（预期红，原 A2-4 行为变更）：10024/10000 无条件 403，不看外壳开关。
+// 用户 2026-12-08 拍板：删除保护与单租户外壳解耦，避免关开关即可删主空间。
+func TestP2R12R6DeleteProtectedTenantsForbiddenWhenShellDisabled(t *testing.T) {
+	for _, id := range []string{"10024", "10000"} {
+		t.Run(id, func(t *testing.T) {
+			svc := &r12r5DeleteTenantService{}
+			r := r12r5DeleteRouter(svc, r12r5Shell{
+				enabled: false, defaultID: 10024, platformID: 10000,
+			})
 
-	w := r12r5Delete(t, r, "10024")
-	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-	require.Equal(t, []uint64{10024}, svc.calls)
+			w := r12r5Delete(t, r, id)
+			require.Equal(t, http.StatusForbidden, w.Code, w.Body.String())
+			require.Empty(t, svc.calls, "无条件拒绝必须在进入 service 之前发生")
+		})
+	}
 }
