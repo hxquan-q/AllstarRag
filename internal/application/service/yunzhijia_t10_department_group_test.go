@@ -89,8 +89,8 @@ type yzjT10SingleTenant struct {
 	defaultID uint64
 }
 
-func (s *yzjT10SingleTenant) IsEnabled() bool     { return s.enabled }
-func (s *yzjT10SingleTenant) DefaultTenantID() uint64 { return s.defaultID }
+func (s *yzjT10SingleTenant) IsEnabled() bool          { return s.enabled }
+func (s *yzjT10SingleTenant) DefaultTenantID() uint64  { return s.defaultID }
 func (s *yzjT10SingleTenant) PlatformTenantID() uint64 { return 10000 }
 func (s *yzjT10SingleTenant) DefaultRole() string      { return "viewer" }
 
