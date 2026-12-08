@@ -1,0 +1,325 @@
+<template>
+  <section class="pg-grant">
+    <header class="pg-grant__header">
+      <h3>{{ t('userManagement.permissionGroups.grants.title') }}</h3>
+      <p class="pg-grant__muted">{{ t('userManagement.permissionGroups.grants.description') }}</p>
+    </header>
+
+    <div class="pg-grant__search">
+      <t-input
+        v-model="keyword"
+        :placeholder="t('userManagement.permissionGroups.grants.searchPlaceholder')"
+        clearable
+        @enter="searchUsers"
+      >
+        <template #prefix-icon><t-icon name="search" size="16px" /></template>
+      </t-input>
+      <t-button :loading="searching" @click="searchUsers">
+        {{ t('userManagement.permissionGroups.grants.search') }}
+      </t-button>
+    </div>
+
+    <t-alert v-if="searchError" theme="error" :message="searchError" />
+    <div v-if="userResults.length > 0" class="pg-grant__results">
+      <button
+        v-for="user in userResults"
+        :key="user.user_id"
+        type="button"
+        class="pg-grant__user"
+        :class="{ 'is-active': selectedUser?.id === user.user_id }"
+        @click="selectUser(user)"
+      >
+        <span>{{ user.username || user.email || user.user_id }}</span>
+        <span class="pg-grant__email">{{ user.email }}</span>
+      </button>
+    </div>
+
+    <template v-if="selectedUser">
+      <div class="pg-grant__picked">
+        <span>
+          {{ t('userManagement.permissionGroups.grants.selectedUser') }}：
+          {{ selectedUser.label }}
+        </span>
+        <t-button variant="text" size="small" @click="clearSelectedUser">
+          {{ t('userManagement.permissionGroups.grants.clearUser') }}
+        </t-button>
+      </div>
+
+      <t-alert v-if="loadError" theme="error" :message="loadError">
+        <template #operation>
+          <t-button size="small" @click="loadGrants">{{ t('userManagement.permissionGroups.retry') }}</t-button>
+        </template>
+      </t-alert>
+      <div v-else-if="loading" class="pg-grant__state">
+        <t-loading size="small" />
+        <span>{{ t('userManagement.permissionGroups.loading') }}</span>
+      </div>
+      <template v-else>
+        <div class="pg-grant__bindings">
+          <div>
+            <h4>{{ t('userManagement.permissionGroups.grants.agentsTitle') }}</h4>
+            <ResourceMultiSelect
+              v-model="agentIds"
+              :options="agentOptions"
+              :search-placeholder="t('userManagement.permissionGroups.bindings.searchPlaceholder')"
+              :empty-text="t('userManagement.permissionGroups.bindings.empty')"
+            />
+          </div>
+          <div>
+            <h4>{{ t('userManagement.permissionGroups.grants.knowledgeBasesTitle') }}</h4>
+            <ResourceMultiSelect
+              v-model="knowledgeBaseIds"
+              :options="knowledgeBaseOptions"
+              :search-placeholder="t('userManagement.permissionGroups.bindings.searchPlaceholder')"
+              :empty-text="t('userManagement.permissionGroups.bindings.empty')"
+            />
+          </div>
+        </div>
+
+        <p class="pg-grant__summary">
+          {{ t('userManagement.permissionGroups.grants.summary', {
+            agents: agentIds.length,
+            knowledgeBases: knowledgeBaseIds.length,
+          }) }}
+        </p>
+        <p v-if="agentIds.length === 0 && knowledgeBaseIds.length === 0" class="pg-grant__empty">
+          {{ t('userManagement.permissionGroups.grants.empty') }}
+        </p>
+
+        <div class="pg-grant__footer">
+          <t-button theme="primary" :loading="saving" @click="saveGrants">
+            {{ t('userManagement.permissionGroups.grants.save') }}
+          </t-button>
+        </div>
+      </template>
+    </template>
+    <p v-else class="pg-grant__empty">
+      {{ t('userManagement.permissionGroups.grants.selectUserHint') }}
+    </p>
+  </section>
+</template>
+
+<script setup lang="ts">
+import { ref } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { MessagePlugin } from 'tdesign-vue-next'
+import { getUserGrants, replaceUserGrants, type PermissionGrantRef } from '@/api/system/permissionGroups'
+import { listUsers, type UserManagementItem } from '@/api/user-management'
+import ResourceMultiSelect, { type ResourceOption } from './ResourceMultiSelect.vue'
+import { resolvePermissionGroupError } from './permissionGroupErrors'
+
+interface SelectedUser {
+  id: string
+  label: string
+}
+
+const props = defineProps<{
+  tenantId: number | null
+  agentOptions: ResourceOption[]
+  knowledgeBaseOptions: ResourceOption[]
+}>()
+
+const { t } = useI18n()
+
+const keyword = ref('')
+const userResults = ref<UserManagementItem[]>([])
+const searching = ref(false)
+const searchError = ref('')
+const selectedUser = ref<SelectedUser | null>(null)
+const agentIds = ref<string[]>([])
+const knowledgeBaseIds = ref<string[]>([])
+const loading = ref(false)
+const loadError = ref('')
+const saving = ref(false)
+
+async function searchUsers() {
+  if (props.tenantId == null || searching.value) return
+  searching.value = true
+  searchError.value = ''
+  try {
+    const response = await listUsers(props.tenantId, {
+      page: 1,
+      page_size: 20,
+      q: keyword.value.trim() || undefined,
+    })
+    userResults.value = response.data?.items ?? []
+  } catch (error) {
+    userResults.value = []
+    searchError.value = resolvePermissionGroupError(error)
+  } finally {
+    searching.value = false
+  }
+}
+
+async function selectUser(user: UserManagementItem) {
+  selectedUser.value = {
+    id: user.user_id,
+    label: user.username || user.email || user.user_id,
+  }
+  userResults.value = []
+  keyword.value = ''
+  await loadGrants()
+}
+
+function clearSelectedUser() {
+  selectedUser.value = null
+  userResults.value = []
+  agentIds.value = []
+  knowledgeBaseIds.value = []
+  loadError.value = ''
+}
+
+async function loadGrants() {
+  const user = selectedUser.value
+  if (!user || props.tenantId == null) return
+  loading.value = true
+  loadError.value = ''
+  try {
+    const response = await getUserGrants(props.tenantId, user.id)
+    agentIds.value = response.grants
+      .filter((grant) => grant.resource_type === 'agent')
+      .map((grant) => grant.resource_id)
+    knowledgeBaseIds.value = response.grants
+      .filter((grant) => grant.resource_type === 'kb')
+      .map((grant) => grant.resource_id)
+  } catch (error) {
+    agentIds.value = []
+    knowledgeBaseIds.value = []
+    loadError.value = resolvePermissionGroupError(error)
+  } finally {
+    loading.value = false
+  }
+}
+
+async function saveGrants() {
+  const user = selectedUser.value
+  if (!user || saving.value) return
+  saving.value = true
+  try {
+    const grants: PermissionGrantRef[] = [
+      ...agentIds.value.map((id) => ({ resource_type: 'agent' as const, resource_id: id })),
+      ...knowledgeBaseIds.value.map((id) => ({ resource_type: 'kb' as const, resource_id: id })),
+    ]
+    await replaceUserGrants(props.tenantId, user.id, grants)
+    MessagePlugin.success(t('userManagement.permissionGroups.grants.saveSuccess'))
+    await loadGrants()
+  } catch (error) {
+    MessagePlugin.error(resolvePermissionGroupError(error))
+  } finally {
+    saving.value = false
+  }
+}
+</script>
+
+<style scoped lang="less">
+.pg-grant {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid var(--td-component-stroke);
+  border-radius: 8px;
+  background: var(--td-bg-color-container);
+}
+
+.pg-grant__header {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+
+  h3 {
+    margin: 0;
+    font-size: var(--app-text-lg);
+  }
+}
+
+.pg-grant__muted,
+.pg-grant__summary,
+.pg-grant__empty {
+  margin: 0;
+  color: var(--td-text-color-secondary);
+  font-size: var(--app-text-sm);
+}
+
+.pg-grant__search {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+
+  :deep(.t-input__wrap) {
+    flex: 1;
+    min-width: 240px;
+  }
+}
+
+.pg-grant__results {
+  display: flex;
+  flex-direction: column;
+  max-height: 200px;
+  overflow-y: auto;
+  border: 1px solid var(--td-component-stroke);
+  border-radius: 6px;
+}
+
+.pg-grant__user {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-bottom: 1px solid var(--td-component-stroke);
+  background: transparent;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+
+  &:last-child {
+    border-bottom: 0;
+  }
+
+  &:hover,
+  &.is-active {
+    background: var(--td-brand-color-light);
+  }
+}
+
+.pg-grant__email {
+  color: var(--td-text-color-secondary);
+  font-size: var(--app-text-sm);
+}
+
+.pg-grant__picked {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: var(--app-text-sm);
+}
+
+.pg-grant__state {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 24px 0;
+  color: var(--td-text-color-secondary);
+}
+
+.pg-grant__bindings {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 16px;
+
+  h4 {
+    margin: 0 0 8px;
+    font-size: var(--app-text-base);
+  }
+}
+
+.pg-grant__footer {
+  display: flex;
+  justify-content: flex-end;
+}
+</style>

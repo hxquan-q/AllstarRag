@@ -1,0 +1,233 @@
+<template>
+  <div class="pg-tab">
+    <div class="pg-tab__toolbar">
+      <div class="pg-tab__intro">
+        <h3>{{ t('userManagement.permissionGroups.title') }}</h3>
+        <p class="pg-tab__muted">{{ t('userManagement.permissionGroups.description') }}</p>
+      </div>
+      <t-button theme="primary" @click="openCreate">
+        {{ t('userManagement.permissionGroups.actions.create') }}
+      </t-button>
+    </div>
+
+    <t-alert
+      v-if="hasAllMembersGroup"
+      theme="info"
+      :message="t('userManagement.permissionGroups.allMembersExistsHint')"
+    />
+
+    <t-alert v-if="loadError" theme="error" :message="loadError">
+      <template #operation>
+        <t-button size="small" @click="load">{{ t('userManagement.permissionGroups.retry') }}</t-button>
+      </template>
+    </t-alert>
+    <t-alert v-if="resourcesError" theme="warning" :message="t('userManagement.permissionGroups.resourcesFailed')">
+      <template #operation>
+        <t-button size="small" @click="loadResources">{{ t('userManagement.permissionGroups.retry') }}</t-button>
+      </template>
+    </t-alert>
+
+    <div v-if="loading && groups.length === 0" class="pg-tab__state">
+      <t-loading size="small" />
+      <span>{{ t('userManagement.permissionGroups.loading') }}</span>
+    </div>
+    <t-empty v-else-if="groups.length === 0" :description="t('userManagement.permissionGroups.empty')" />
+    <template v-else>
+      <PermissionGroupList
+        :groups="groups"
+        :selected-id="selectedId"
+        @select="selectGroup"
+        @rename="openRename"
+        @delete="removeGroup"
+      />
+      <PermissionGroupEditor
+        v-if="selectedGroup"
+        :group="selectedGroup"
+        :tenant-id="tenantId"
+        :agent-options="agentOptions"
+        :knowledge-base-options="knowledgeBaseOptions"
+        @saved="load"
+      />
+    </template>
+
+    <t-divider>{{ t('userManagement.permissionGroups.grants.title') }}</t-divider>
+    <UserGrantEditor
+      :tenant-id="tenantId"
+      :agent-options="agentOptions"
+      :knowledge-base-options="knowledgeBaseOptions"
+    />
+
+    <PermissionGroupFormDialog
+      :visible="formVisible"
+      :mode="formMode"
+      :tenant-id="tenantId"
+      :group="formTarget"
+      :all-members-exists="hasAllMembersGroup"
+      @close="closeForm"
+      @completed="load"
+    />
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { MessagePlugin } from 'tdesign-vue-next'
+import {
+  deletePermissionGroup,
+  listPermissionGroups,
+  type PermissionGroupDetail,
+} from '@/api/system/permissionGroups'
+import { listAgents } from '@/api/agent'
+import { listKnowledgeBases } from '@/api/knowledge-base'
+import PermissionGroupList from './PermissionGroupList.vue'
+import PermissionGroupEditor from './PermissionGroupEditor.vue'
+import PermissionGroupFormDialog from './PermissionGroupFormDialog.vue'
+import UserGrantEditor from './UserGrantEditor.vue'
+import { resolvePermissionGroupError } from './permissionGroupErrors'
+import type { ResourceOption } from './ResourceMultiSelect.vue'
+
+const props = defineProps<{ tenantId: number | null }>()
+
+const { t } = useI18n()
+
+const groups = ref<PermissionGroupDetail[]>([])
+const loading = ref(false)
+const loadError = ref('')
+const selectedId = ref<string | null>(null)
+const agentOptions = ref<ResourceOption[]>([])
+const knowledgeBaseOptions = ref<ResourceOption[]>([])
+const resourcesError = ref(false)
+
+const formVisible = ref(false)
+const formMode = ref<'create' | 'rename'>('create')
+const formTarget = ref<PermissionGroupDetail | null>(null)
+
+const hasAllMembersGroup = computed(() => groups.value.some((group) => group.is_all_members))
+const selectedGroup = computed(
+  () => groups.value.find((group) => group.id === selectedId.value) ?? null,
+)
+
+async function load() {
+  loading.value = true
+  loadError.value = ''
+  try {
+    groups.value = await listPermissionGroups(props.tenantId)
+    if (selectedId.value && !groups.value.some((group) => group.id === selectedId.value)) {
+      selectedId.value = null
+    }
+  } catch (error) {
+    groups.value = []
+    loadError.value = resolvePermissionGroupError(error)
+  } finally {
+    loading.value = false
+  }
+}
+
+async function loadResources() {
+  resourcesError.value = false
+  try {
+    const [agents, knowledgeBases] = await Promise.all([listAgents(), listKnowledgeBases()])
+    agentOptions.value = (agents?.data ?? []).map((agent) => ({
+      id: agent.id,
+      label: agent.name || agent.id,
+    }))
+    const kbData = (knowledgeBases as { data?: Array<{ id: string; name: string }> }).data
+    knowledgeBaseOptions.value = Array.isArray(kbData)
+      ? kbData.map((kb) => ({ id: kb.id, label: kb.name || kb.id }))
+      : []
+  } catch {
+    agentOptions.value = []
+    knowledgeBaseOptions.value = []
+    resourcesError.value = true
+  }
+}
+
+function selectGroup(group: PermissionGroupDetail) {
+  selectedId.value = group.id
+}
+
+function openCreate() {
+  formMode.value = 'create'
+  formTarget.value = null
+  formVisible.value = true
+}
+
+function openRename(group: PermissionGroupDetail) {
+  formMode.value = 'rename'
+  formTarget.value = group
+  formVisible.value = true
+}
+
+function closeForm() {
+  formVisible.value = false
+  formTarget.value = null
+}
+
+async function removeGroup(group: PermissionGroupDetail) {
+  try {
+    await deletePermissionGroup(props.tenantId, group.id)
+    MessagePlugin.success(t('userManagement.permissionGroups.toasts.deleted'))
+  } catch (error) {
+    MessagePlugin.error(resolvePermissionGroupError(error))
+  } finally {
+    await load()
+  }
+}
+
+watch(
+  () => props.tenantId,
+  () => {
+    selectedId.value = null
+    void load()
+    void loadResources()
+  },
+  { immediate: true },
+)
+</script>
+
+<style scoped lang="less">
+.pg-tab {
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 auto;
+  gap: 12px;
+  padding-bottom: 12px;
+  min-width: 0;
+}
+
+.pg-tab__toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.pg-tab__intro {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+
+  h3 {
+    margin: 0;
+    font-size: var(--app-text-lg);
+  }
+}
+
+.pg-tab__muted {
+  margin: 0;
+  color: var(--td-text-color-secondary);
+  font-size: var(--app-text-sm);
+}
+
+.pg-tab__state {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 32px 0;
+  color: var(--td-text-color-secondary);
+}
+</style>

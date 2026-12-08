@@ -1,0 +1,169 @@
+<template>
+  <t-dialog
+    :visible="visible"
+    width="480px"
+    :header="mode === 'create'
+      ? t('userManagement.permissionGroups.createDialog.createTitle')
+      : t('userManagement.permissionGroups.createDialog.renameTitle')"
+    :confirm-btn="{ content: t('userManagement.permissionGroups.createDialog.submit'), loading: submitting }"
+    :cancel-btn="{ content: t('userManagement.permissionGroups.createDialog.cancel') }"
+    :close-on-overlay-click="!submitting"
+    :close-on-esc-keydown="!submitting"
+    @update:visible="onVisibleUpdate"
+    @confirm="submit"
+  >
+    <t-form ref="formRef" :data="form" :rules="rules" label-align="top" @submit.prevent>
+      <t-form-item :label="t('userManagement.permissionGroups.createDialog.name')" name="name">
+        <t-input
+          v-model="form.name"
+          maxlength="255"
+          :placeholder="t('userManagement.permissionGroups.createDialog.namePlaceholder')"
+        />
+      </t-form-item>
+
+      <t-form-item
+        v-if="mode === 'create'"
+        :label="t('userManagement.permissionGroups.createDialog.type')"
+        name="type"
+      >
+        <t-radio-group v-model="form.type">
+          <t-radio value="department">
+            {{ t('userManagement.permissionGroups.createDialog.department') }}
+          </t-radio>
+          <t-radio value="all" :disabled="allMembersExists">
+            {{ t('userManagement.permissionGroups.createDialog.allMembers') }}
+          </t-radio>
+        </t-radio-group>
+        <p v-if="allMembersExists" class="pg-form__hint">
+          {{ t('userManagement.permissionGroups.createDialog.allMembersDisabled') }}
+        </p>
+      </t-form-item>
+
+      <t-form-item
+        v-if="mode === 'create' && form.type === 'department'"
+        :label="t('userManagement.permissionGroups.createDialog.departmentKey')"
+        name="departmentKey"
+      >
+        <t-input
+          v-model="form.departmentKey"
+          maxlength="500"
+          :placeholder="t('userManagement.permissionGroups.createDialog.departmentKeyPlaceholder')"
+        />
+      </t-form-item>
+    </t-form>
+  </t-dialog>
+</template>
+
+<script setup lang="ts">
+import { computed, reactive, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { MessagePlugin, type FormInstanceFunctions, type FormRule } from 'tdesign-vue-next'
+import {
+  createPermissionGroup,
+  renamePermissionGroup,
+  type PermissionGroupDetail,
+} from '@/api/system/permissionGroups'
+import { resolvePermissionGroupError } from './permissionGroupErrors'
+
+type FormMode = 'create' | 'rename'
+
+const props = defineProps<{
+  visible: boolean
+  mode: FormMode
+  tenantId: number | null
+  group: PermissionGroupDetail | null
+  allMembersExists: boolean
+}>()
+
+const emit = defineEmits<{ close: []; completed: [] }>()
+
+const { t } = useI18n()
+const formRef = ref<FormInstanceFunctions | null>(null)
+const submitting = ref(false)
+
+const form = reactive({
+  name: '',
+  type: 'department' as 'department' | 'all',
+  departmentKey: '',
+})
+
+const rules = computed<Record<string, FormRule[]>>(() => ({
+  name: [
+    {
+      required: true,
+      message: t('userManagement.permissionGroups.createDialog.nameRequired'),
+      trigger: 'blur',
+    },
+    {
+      max: 255,
+      message: t('userManagement.permissionGroups.createDialog.nameTooLong'),
+      trigger: 'blur',
+    },
+  ],
+  departmentKey:
+    props.mode === 'create' && form.type === 'department'
+      ? [
+          {
+            required: true,
+            message: t('userManagement.permissionGroups.createDialog.departmentKeyRequired'),
+            trigger: 'blur',
+          },
+          {
+            max: 500,
+            message: t('userManagement.permissionGroups.createDialog.departmentKeyTooLong'),
+            trigger: 'blur',
+          },
+        ]
+      : [],
+}))
+
+watch(
+  () => props.visible,
+  (visible) => {
+    if (!visible) return
+    form.name = props.mode === 'rename' ? (props.group?.name ?? '') : ''
+    form.type = 'department'
+    form.departmentKey = ''
+  },
+)
+
+function onVisibleUpdate(visible: boolean) {
+  if (!visible && !submitting.value) emit('close')
+}
+
+async function submit() {
+  if (submitting.value) return
+  const valid = await formRef.value?.validate?.()
+  if (valid !== true) return
+  submitting.value = true
+  try {
+    if (props.mode === 'rename') {
+      if (!props.group) throw new Error('missing group')
+      await renamePermissionGroup(props.tenantId, props.group.id, form.name.trim())
+      MessagePlugin.success(t('userManagement.permissionGroups.toasts.renamed'))
+    } else {
+      await createPermissionGroup(props.tenantId, {
+        name: form.name.trim(),
+        ...(form.type === 'department'
+          ? { department_key: form.departmentKey.trim(), is_all_members: false }
+          : { is_all_members: true }),
+      })
+      MessagePlugin.success(t('userManagement.permissionGroups.toasts.created'))
+    }
+    emit('completed')
+    emit('close')
+  } catch (error) {
+    MessagePlugin.error(resolvePermissionGroupError(error))
+  } finally {
+    submitting.value = false
+  }
+}
+</script>
+
+<style scoped lang="less">
+.pg-form__hint {
+  margin: 6px 0 0;
+  color: var(--td-text-color-secondary);
+  font-size: var(--app-text-sm);
+}
+</style>

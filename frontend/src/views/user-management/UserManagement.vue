@@ -27,6 +27,12 @@
             value="sync"
             :label="t('system.globalSettings.yunzhijiaSync.title')"
           />
+          <!-- 权限组：仅系统管理员可见；后端逐接口校验（C4）。 -->
+          <t-tab-panel
+            v-if="isSystemAdmin"
+            value="permission-groups"
+            :label="t('userManagement.permissionGroups.tab')"
+          />
         </t-tabs>
 
         <div v-show="activeTab === 'members'" class="user-management__toolbar">
@@ -110,6 +116,13 @@
         :tenant-id="tenantId"
         class="user-management__sync"
       />
+
+      <!-- 权限组 Tab：仅系统管理员；每次进入重新拉取列表，变更后由面板自行刷新。 -->
+      <PermissionGroupsTab
+        v-if="isSystemAdmin && activeTab === 'permission-groups'"
+        :tenant-id="tenantId"
+        class="user-management__permission-groups"
+      />
     </template>
 
     <UserActionDialogs
@@ -159,6 +172,7 @@ import ResetPasswordDialog from './ResetPasswordDialog.vue'
 import InviteManagement from './InviteManagement.vue'
 import OperationLog from './OperationLog.vue'
 import YunzhijiaSyncPanel from '@/views/system/YunzhijiaSyncPanel.vue'
+import PermissionGroupsTab from './permission-groups/PermissionGroupsTab.vue'
 import { useUserManagement } from './useUserManagement'
 import {
   usesPlatformAccountActions,
@@ -217,7 +231,7 @@ const canAddUser = computed(() => canCreateUser.value || canInviteUser.value)
 const canSeeInvites = computed(() => can('user.invite'))
 // 操作记录 Tab 与用户管理同门槛（user.view 能力）；数据仍由后端按空间过滤。
 const canSeeOperations = computed(() => can('user.view'))
-type ManagementTab = 'members' | 'invites' | 'operations' | 'sync'
+type ManagementTab = 'members' | 'invites' | 'operations' | 'sync' | 'permission-groups'
 const activeTab = ref<ManagementTab>('members')
 
 const actionMode = ref<UserActionMode | null>(null)
@@ -357,6 +371,11 @@ async function onRevokeSystemAdmin(row: UserRow) {
 .user-management__sync {
   flex: 0 0 auto;
   padding-bottom: 8px;
+}
+
+// 权限组面板同样按自然高度展开，由面板内部自行滚动/换行。
+.user-management__permission-groups {
+  flex: 0 0 auto;
 }
 
 .user-management__tabs {
