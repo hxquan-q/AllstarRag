@@ -116,7 +116,11 @@ type YunzhijiaSyncRun struct {
 	UpdatedCount  int `json:"updated_count" gorm:"not null;default:0"`
 	DisabledCount int `json:"disabled_count" gorm:"not null;default:0"`
 	MigratedCount int `json:"migrated_count" gorm:"not null;default:0"`
-	AnomalyCount  int `json:"anomaly_count" gorm:"not null;default:0"`
+	// CreatedGroupCount / TransferredCount 只在手动同步响应里即时展示，
+	// 不落库（gorm:"-"）；状态页从数据库读回时为 0，不作为历史摘要。
+	CreatedGroupCount int `json:"created_group_count" gorm:"-"`
+	TransferredCount  int `json:"transferred_count" gorm:"-"`
+	AnomalyCount      int `json:"anomaly_count" gorm:"not null;default:0"`
 	// Anomalies 是 []YunzhijiaSyncAnomaly 的 JSON 文本。
 	// Postgres 用 JSONB，SQLite 存 TEXT。
 	Anomalies JSON `json:"anomalies,omitempty"`

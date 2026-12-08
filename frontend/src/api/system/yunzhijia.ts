@@ -1,5 +1,8 @@
 import { get, post } from '@/utils/request'
 
+export { listPermissionGroups } from './permissionGroups'
+export type { PermissionGroupSummary } from './permissionGroups'
+
 /**
  * 云之家同步管理端接口（T08 后端，T10 前端消费）。
  *
@@ -60,6 +63,10 @@ export interface YunzhijiaPreviewResult {
   inactive_count: number
   tenant_default_count: number
   tenant_hr_count: number
+  /** 本次同步预计新建的部门组数（只读计算，不落库）。 */
+  new_group_count: number
+  /** 已有本地账号且部门发生变化的人数（只读计算，不落库）。 */
+  transferred_count: number
   anomalies: YunzhijiaSyncAnomaly[]
 }
 
@@ -76,6 +83,10 @@ export interface YunzhijiaSyncRun {
   updated_count: number
   disabled_count: number
   migrated_count: number
+  /** 本次同步新建的部门组数；只在手动同步响应里有值，不落库。 */
+  created_group_count: number
+  /** 本次同步的调岗人数；只在手动同步响应里有值，不落库。 */
+  transferred_count: number
   anomaly_count: number
   error_summary?: string
 }

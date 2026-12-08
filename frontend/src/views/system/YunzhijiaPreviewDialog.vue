@@ -66,6 +66,8 @@ const stats = [
   { key: 'inactive_count', labelKey: 'system.globalSettings.yunzhijiaSync.previewInactive' },
   { key: 'tenant_default_count', labelKey: 'system.globalSettings.yunzhijiaSync.previewTenantDefault' },
   { key: 'tenant_hr_count', labelKey: 'system.globalSettings.yunzhijiaSync.previewTenantHR' },
+  { key: 'new_group_count', labelKey: 'system.globalSettings.yunzhijiaSync.previewNewGroups' },
+  { key: 'transferred_count', labelKey: 'system.globalSettings.yunzhijiaSync.previewTransferred' },
 ] as const
 
 const columns = computed(() => [

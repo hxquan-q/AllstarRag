@@ -56,8 +56,8 @@ func provideYunzhijiaLifecycle(
 	).WithPermissionGroups(groups)
 }
 
-// provideYunzhijiaSyncService 构造同步服务并注入单租户外壳开关（T10）。
-// 外壳只影响员工目标租户映射；权限组写入不随它停写。
+// provideYunzhijiaSyncService 构造同步服务并注入单租户外壳开关与权限组
+// 只读统计仓储（T10/T11）。外壳只影响员工目标租户映射；权限组写入不随它停写。
 func provideYunzhijiaSyncService(
 	cfg *config.YunzhijiaSSOConfig,
 	client ssoyunzhijia.Client,
@@ -65,10 +65,11 @@ func provideYunzhijiaSyncService(
 	runRepo interfaces.YunzhijiaSyncRunRepository,
 	lifecycle interfaces.YunzhijiaAccountLifecycle,
 	singleTenant interfaces.SingleTenantService,
+	groups interfaces.PermissionGroupAdminRepository,
 ) *service.YunzhijiaSyncService {
 	return service.NewYunzhijiaSyncService(
 		cfg, client, employeeRepo, runRepo, lifecycle,
-	).WithSingleTenantService(singleTenant)
+	).WithSingleTenantService(singleTenant).WithPermissionGroups(groups)
 }
 
 // provideYunzhijiaAccountLifecycle 把具体生命周期服务暴露为同步服务需要的

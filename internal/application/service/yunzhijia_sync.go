@@ -31,34 +31,15 @@ var (
 )
 
 // YunzhijiaPreviewResult 是管理员预检的只读结果。
+// NewGroupCount / TransferredCount 是本次同步预计会新建的部门组数与调岗人数。
 type YunzhijiaPreviewResult struct {
 	ActiveCount        int                          `json:"active_count"`
 	InactiveCount      int                          `json:"inactive_count"`
 	TenantDefaultCount int                          `json:"tenant_default_count"`
 	TenantHRCount      int                          `json:"tenant_hr_count"`
+	NewGroupCount      int                          `json:"new_group_count"`
+	TransferredCount   int                          `json:"transferred_count"`
 	Anomalies          []types.YunzhijiaSyncAnomaly `json:"anomalies"`
-}
-
-// yzjRunCounters 累计一轮同步的账号动作计数（AC-14）。
-type yzjRunCounters struct {
-	created  int
-	updated  int
-	disabled int
-	migrated int
-}
-
-// add 按生命周期结果累加对应计数，none 不计。
-func (c *yzjRunCounters) add(result types.YunzhijiaAccountResult) {
-	switch result {
-	case types.YunzhijiaAccountResultCreated:
-		c.created++
-	case types.YunzhijiaAccountResultUpdated:
-		c.updated++
-	case types.YunzhijiaAccountResultDisabled:
-		c.disabled++
-	case types.YunzhijiaAccountResultMigrated:
-		c.migrated++
-	}
 }
 
 // YunzhijiaSyncService 编排一轮员工同步或预检。
@@ -70,7 +51,9 @@ type YunzhijiaSyncService struct {
 	lifecycle    interfaces.YunzhijiaAccountLifecycle
 	// singleTenant 只决定员工的目标租户映射（T10）；nil 时走旧映射。
 	singleTenant interfaces.SingleTenantService
-	running      atomic.Bool
+	// permissionGroups 用于只读统计新建组数；nil 时计数为 0（T11）。
+	permissionGroups interfaces.PermissionGroupAdminRepository
+	running          atomic.Bool
 }
 
 // NewYunzhijiaSyncService 构造同步服务。
@@ -125,6 +108,11 @@ func (s *YunzhijiaSyncService) Run(
 	run.ActiveCount = len(fetched.active)
 	run.InactiveCount = len(fetched.inactive)
 
+	baseline, err := s.captureSummaryBaseline(ctx, plan.active)
+	if err != nil {
+		return s.failRun(ctx, run, err)
+	}
+
 	counters := &yzjRunCounters{}
 	anomalies := append([]types.YunzhijiaSyncAnomaly(nil), plan.anomalies...)
 	for _, employee := range plan.active {
@@ -144,6 +132,7 @@ func (s *YunzhijiaSyncService) Run(
 		return s.failRun(ctx, run, err)
 	}
 	anomalies = append(anomalies, missingAnomalies...)
+	s.fillSummaryCounts(ctx, run, baseline, plan.active)
 
 	encoded, err := marshalAnomalies(anomalies)
 	if err != nil {
@@ -195,6 +184,13 @@ func (s *YunzhijiaSyncService) Preview(
 			result.TenantDefaultCount++
 		}
 	}
+	newGroups, transferred, err := s.previewSummaryCounts(ctx, plan.active)
+	if err != nil {
+		_, retErr := s.failRun(ctx, run, err)
+		return nil, retErr
+	}
+	result.NewGroupCount = newGroups
+	result.TransferredCount = transferred
 
 	encoded, err := marshalAnomalies(plan.anomalies)
 	if err != nil {
