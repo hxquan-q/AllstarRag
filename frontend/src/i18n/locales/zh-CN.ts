@@ -9558,7 +9558,7 @@ export default {
       reasonPlaceholder: '备注（可选）',
       purgeEmailMismatch: '邮箱与目标账号不一致，请重新输入',
       transferTargetRequired: '请选择新的拥有者',
-      transferNoCandidates: '本系统暂无可交接的普通管理员，请先把目标提升为普通管理员',
+      transferNoCandidates: '本空间暂无可交接的普通管理员，请先把目标提升为普通管理员',
       confirm: '确认',
       cancel: '取消',
     },
@@ -9569,7 +9569,7 @@ export default {
       systemAdminProtected: '请先撤销系统管理员身份',
       transferRequired: '请先完成所有权交接',
       transferOwnerOnly: '只有拥有者需要交接',
-      switchSpaceRequired: '请先切换到该账号所在系统，再修改角色或交接',
+      switchSpaceRequired: '请先切换到该账号所在空间，再修改角色或交接空间',
       noPermission: '你没有权限执行该操作',
     },
     addOwner: {
