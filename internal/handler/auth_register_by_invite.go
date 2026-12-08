@@ -181,7 +181,9 @@ func (h *AuthHandler) RegisterByInvite(c *gin.Context) {
 		return
 	}
 
-	// 单租户外壳：邀请指向非默认空间时改投默认空间并降为 viewer（T08）。
+	// 单租户外壳：forcedDefault 分支（T08 的「改投默认空间并降 viewer」）已
+	// 被 B3b 的 LookupByToken 统一 410 收口，真实入口不可达；按 R6-2 裁决
+	// 只登记 P5、不删代码，这里保留原调用以减小改动面。
 	targetTenantID, targetRole, forcedDefault := h.singleTenantInviteTarget(inv)
 
 	// If the email already has an account we shouldn't quietly succeed
