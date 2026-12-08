@@ -92,8 +92,12 @@ func TestP2R12R7InheritedWorkerRechecksAgentRead(t *testing.T) {
 			ID: "a", TenantID: 7,
 			Config: types.CustomAgentConfig{AgentMode: types.AgentModeSmartReasoning},
 		},
-		Access:    types.AssistantAccessAutoWrite,
-		Inherited: &inheritedAgentConfig{Config: types.AgentConfig{}, ModelID: "model"},
+		Access: types.AssistantAccessAutoWrite,
+		Inherited: &inheritedAgentConfig{
+			Config:    types.AgentConfig{},
+			ModelID:   "model",
+			ToolNames: []string{"safe_tool"},
+		},
 	}
 	data, err := json.Marshal(cfg)
 	require.NoError(t, err)
