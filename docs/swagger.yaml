@@ -16414,9 +16414,7 @@ paths:
     get:
       consumes:
       - application/json
-      description: |-
-        验证访问令牌是否有效
-        单租户外壳开启且为受限会话时 tenant=null。
+      description: 验证访问令牌是否有效并返回用户信息；响应不含顶层 tenant 字段（受限会话同样如此）。
       produces:
       - application/json
       responses:
