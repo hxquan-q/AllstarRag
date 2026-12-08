@@ -26755,10 +26755,16 @@ const docTemplate = `{
                 "inactive_count": {
                     "type": "integer"
                 },
+                "new_group_count": {
+                    "type": "integer"
+                },
                 "tenant_default_count": {
                     "type": "integer"
                 },
                 "tenant_hr_count": {
+                    "type": "integer"
+                },
+                "transferred_count": {
                     "type": "integer"
                 }
             }
@@ -39834,6 +39840,10 @@ const docTemplate = `{
                     "description": "收敛计数",
                     "type": "integer"
                 },
+                "created_group_count": {
+                    "description": "CreatedGroupCount / TransferredCount 只在手动同步响应里即时展示，\n不落库（gorm:\"-\"）；状态页从数据库读回时为 0，不作为历史摘要。",
+                    "type": "integer"
+                },
                 "disabled_count": {
                     "type": "integer"
                 },
@@ -39859,6 +39869,9 @@ const docTemplate = `{
                 },
                 "status": {
                     "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_types.YunzhijiaSyncStatus"
+                },
+                "transferred_count": {
+                    "type": "integer"
                 },
                 "trigger": {
                     "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_types.YunzhijiaSyncTrigger"
