@@ -38,12 +38,8 @@ func NewPermissionGroupService(
 	return &PermissionGroupService{repo: repo, created: created}
 }
 
-// WithSingleTenantService 注入主空间 ID 来源（A3）。这里只取
-// DefaultTenantID，不看 IsEnabled：外壳关闭时默认空间仍按 ACL。
-// 未接线时保持既有行为（所有租户都按有效集合）。
-func (s *PermissionGroupService) WithSingleTenantService(svc interfaces.SingleTenantService) {
-	s.defaultTenant = svc
-}
+// 主空间 ID 的注入 setter 在 permission_group_default_tenant.go；本文件只
+// 消费 defaultTenantProvider，保持不出现外壳开关标识（T02 AC-6）。
 
 // defaultTenantID 返回主空间 ID；未接线时返回 0，调用方保持原有 ACL 行为。
 func (s *PermissionGroupService) defaultTenantID() uint64 {
@@ -109,10 +105,10 @@ func (s *PermissionGroupService) EffectiveAccess(
 	if s.repo == nil || s.created == nil {
 		return types.EffectiveAccess{}, ErrPermissionResolverUnavailable
 	}
-	// A3/D41：ACL 只对 single_tenant.default_tenant_id 生效。其他租户恢复
-	// P2 前的读行为（allow-all），不因缺全员组而返回空列表；默认空间无论
-	// 外壳开关如何都继续按有效集合判定。access 包不读外壳开关，这里只
-	// 用注入的主空间 ID，HTTP/IM/agent/后台路径共用同一口径。
+	// A3/D41：ACL 只对配置中的主空间 ID 生效。其他租户恢复 P2 前的读行为
+	// （allow-all），不因缺全员组而返回空列表；默认空间无论外壳开关如何都
+	// 继续按有效集合判定。access 包不读外壳开关，这里只用注入的主空间 ID，
+	// HTTP/IM/agent/后台路径共用同一口径。
 	if defaultTenantID := s.defaultTenantID(); defaultTenantID != 0 && caller.TenantID != defaultTenantID {
 		return types.EffectiveAccess{AllowAll: true}, nil
 	}
