@@ -1179,7 +1179,7 @@ func (h *TenantHandler) DeleteTenant(c *gin.Context) {
 		defaultID := h.singleTenant.DefaultTenantID()
 		platformID := h.singleTenant.PlatformTenantID()
 		if id == defaultID || id == platformID {
-			c.Error(errors.NewForbiddenError(
+			_ = c.Error(errors.NewForbiddenError(
 				"default or platform workspace cannot be deleted in single-tenant mode"))
 			return
 		}

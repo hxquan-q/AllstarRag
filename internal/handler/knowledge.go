@@ -3027,7 +3027,7 @@ func (h *KnowledgeHandler) SearchKnowledge(c *gin.Context) {
 			logger.ErrorWithFields(ctx, aclErr, map[string]interface{}{
 				"stage": "api_key_search_acl",
 			})
-			c.Error(errors.NewInternalServerError("Failed to search knowledge").WithDetails(aclErr.Error()))
+			_ = c.Error(errors.NewInternalServerError("Failed to search knowledge").WithDetails(aclErr.Error()))
 			return
 		}
 		if len(scopes) == 0 {
