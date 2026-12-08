@@ -6784,7 +6784,7 @@ export default {
     loading: '正在校验邀请链接…',
     invalidTitle: '邀请链接已失效',
     invalidBody: '请联系邀请人重新发送链接，或前往登录使用现有账号。',
-    alreadyInSpace: '该账号已属于其他系统，无法加入本系统。邀请链接仍然有效：请换用被邀请的账号登录，或先离开原系统后再打开此链接。',
+    alreadyInSpace: '该账号已属于其他空间，无法加入本空间。邀请链接仍然有效：请换用被邀请的账号登录，或先离开原空间后再打开此链接。',
     membershipChanged: '成员关系刚刚发生变化，请刷新页面后重试。邀请链接仍然有效。',
     networkError: '网络异常，请稍后重试，邀请链接仍然有效。',
     backToLogin: '返回登录',

@@ -3030,15 +3030,6 @@ func (h *KnowledgeHandler) SearchKnowledge(c *gin.Context) {
 			_ = c.Error(errors.NewInternalServerError("Failed to search knowledge").WithDetails(aclErr.Error()))
 			return
 		}
-		if len(scopes) == 0 {
-			c.JSON(http.StatusOK, gin.H{
-				"success":  true,
-				"data":     []interface{}{},
-				"has_more": false,
-				"total":    0,
-			})
-			return
-		}
 		knowledges, hasMore, total, err := h.kgService.SearchKnowledgeForScopes(ctx, scopes, keyword, offset, limit, fileTypes)
 		if err != nil {
 			logger.ErrorWithFields(ctx, err, nil)

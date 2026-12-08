@@ -701,6 +701,11 @@ func (s *tenantInvitationService) LookupByToken(
 	if inv.IsExpired(s.now()) {
 		return nil, ErrInvitationTokenInvalid
 	}
+	// B3b/OQ3：外壳开启时跨空间邀请预览与接受同口径按失效处理，避免
+	// 在登录页泄露租户名/角色/可用预览；默认空间邀请照常返回。
+	if s.roleUpgradeEnabled() && inv.TenantID != s.singleTenant.DefaultTenantID() {
+		return nil, ErrInvitationTokenInvalid
+	}
 	return inv, nil
 }
 
