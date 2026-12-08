@@ -262,7 +262,9 @@ func TestCollaborationResultPublishedAfterTranscriptAndCapturesEventErrors(t *te
 			_, err = s.Runtime.Spawn(ctx, scope, "spawn", "one", "a", snapshot, "q")
 			require.NoError(t, err)
 			s.Runtime.Poll = 5 * time.Millisecond
-			s.Runtime.Start(context.Background())
+			// R7-3：后台 worker 从进程基 ctx 启动，ACL 解析器必须随基 ctx 注入；
+			// 本夹具的 agent 是测试内自造的同租户 reasoning agent，用 allow-all。
+			s.Runtime.Start(access.WithKBReadACL(context.Background(), allowAllServiceTestACL{}))
 			t.Cleanup(func() {
 				stop, cancel := context.WithTimeout(context.Background(), time.Second)
 				defer cancel()
