@@ -179,12 +179,23 @@ test('搜索用户 → GET user-grants → 勾选后 PUT 全量 grants（AC-9）
  */
 test('T12 红用例：A 的迟到 grants 不得覆盖后选的 B（AC-9）', async (t) => {
   const pending = new Map<string, (value: unknown) => void>()
+  // 每个用户首次载入（uA、uB）用可控 pending 模拟迟到响应；保存后的同用户
+  // 回读（后续调用）立即返回当前界面的 grants，使 await loadGrants() 能自然完成。
+  const loadedUsers = new Set<string>()
   const USER_A = { ...USER, user_id: 'uA', email: 'a@example.com', username: '甲' }
   const USER_B = { ...USER, user_id: 'uB', email: 'b@example.com', username: '乙' }
   const { deps, calls } = makeDeps({
     api: {
-      getUserGrants: (_tenantId: number | null, userId: string) =>
-        new Promise((resolve) => pending.set(userId, resolve)),
+      getUserGrants: (_tenantId: number | null, userId: string) => {
+        if (loadedUsers.has(userId)) {
+          return Promise.resolve({ user_id: userId, grants: [
+            { resource_type: 'agent', resource_id: 'b-agent' },
+            { resource_type: 'kb', resource_id: 'b-kb' },
+          ] })
+        }
+        loadedUsers.add(userId)
+        return new Promise((resolve) => pending.set(userId, resolve))
+      },
     },
   })
   const vm = await mountGrants(t, deps)
