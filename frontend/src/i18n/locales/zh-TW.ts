@@ -9502,7 +9502,7 @@ export default {
       resourcesFailed: 'agent 或知識庫清單載入失敗，綁定選擇暫不可用。',
       allMembersDynamic: '全部成員',
       allMembersExistsHint: '已存在全員組；全員組成員固定為所有在職 viewer（active viewer），不能重複建立。',
-      deleteConfirm: '確定刪除權限組「{name}」？部門組會被雲之家同步重建，僅綁定（agent/知識庫）會遺失。',
+      deleteConfirm: '確定刪除權限組「{name}」？若雲之家仍有該部門，同步會重建該組；綁定（agent/知識庫）不會恢復。',
       deleteConfirmButton: '刪除',
       columns: {
         name: '組名',
@@ -9542,7 +9542,7 @@ export default {
         cancel: '取消',
       },
       warnings: {
-        departmentMembers: '雲之家員工以同步為準：部門組成員隨雲之家同步覆蓋，手動增刪無效；非雲之家帳號不受影響，個別人請使用個人例外。',
+        departmentMembers: '雲之家員工以同步為準：部門組成員會在下一次同步時被覆蓋（手動增刪在同步前生效）；非雲之家帳號不受同步影響；個別人請使用個人例外。',
         allMembersMembers: '全員組成員由系統動態展開，不能手動增刪；可編輯 agent 與知識庫綁定。',
       },
       members: {

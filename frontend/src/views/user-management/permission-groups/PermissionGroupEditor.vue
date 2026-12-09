@@ -118,6 +118,15 @@ watch(
   { immediate: true },
 )
 
+// 列表重拉回来（member_ids 变化）后丢弃旧快照，改用最新成员；
+// 重拉完成前重开弹窗仍用刚保存的快照（L3）。
+watch(
+  () => props.group.member_ids,
+  () => {
+    lastSavedMemberIds.value = null
+  },
+)
+
 async function saveBindings() {
   if (saving.value) return
   // 首个 await 前快照：保存中切组时，两次 PUT 都必须落在开始时选中的组与
@@ -137,7 +146,8 @@ async function saveBindings() {
     emit('saved')
   } catch (error) {
     MessagePlugin.error(resolvePermissionGroupError(error))
-    // 第一个请求可能已生效；刷新列表让界面如实反映部分保存结果。
+    // 第一个请求可能已生效；本地勾选保留，方便用户核对后重试。
+    // emit('saved') 只刷新列表数据，同组重拉不会覆盖未保存的勾选（L4）。
     emit('saved')
   } finally {
     saving.value = false
