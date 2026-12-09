@@ -275,7 +275,7 @@ test('成员弹窗错误态显示提示并可重试（AC-9）', async (t) => {
   assert.equal(vm.loadError, '')
 })
 
-test('agent/KB 绑定保存 PUT 全量数组；全员组同样可编辑绑定（AC-9 / F12）', async (t) => {
+test('agent/KB 绑定保存 PUT 改动类别；全员组同样可编辑绑定（AC-9 / F12）', async (t) => {
   const f = fixture(t)
   const calls: Record<string, any[]> = { agents: [], kbs: [] }
   const saved: number[] = []
@@ -302,8 +302,10 @@ test('agent/KB 绑定保存 PUT 全量数组；全员组同样可编辑绑定（
     const nodes = renderFrom(EDITOR_RENDER, vm)
     const selects = findAll(nodes, 'ResourceMultiSelect')
     assert.equal(selects.length, 2)
-    // 勾选新 agent（保留原有 a1）→ 全量数组。
+    // 勾选新 agent（保留原有 a1）→ 全量数组；同时改动 KB。
+    // C-L2 起只提交改动过的类别，本用例两类都改，验证两类都能落库。
     selects[0]!.props!['onUpdate:modelValue'](['a1', 'a2'])
+    vm.localKnowledgeBaseIds = ['kb1', 'kb-new']
     await flush()
     assert.deepEqual([...vm.localAgentIds], ['a1', 'a2'])
 
@@ -312,7 +314,7 @@ test('agent/KB 绑定保存 PUT 全量数组；全员组同样可编辑绑定（
     save.props!.onClick()
     await flush(); await flush()
     assert.deepEqual(plain(calls.agents), [[7, group.id, ['a1', 'a2']]], `${group.id} 保存 agent 全量`)
-    assert.deepEqual(plain(calls.kbs), [[7, group.id, group.knowledge_base_ids]], `${group.id} 保存 KB 全量`)
+    assert.deepEqual(plain(calls.kbs), [[7, group.id, ['kb1', 'kb-new']]], `${group.id} 保存 KB 全量`)
   }
   assert.ok(saved.length >= 2)
 })

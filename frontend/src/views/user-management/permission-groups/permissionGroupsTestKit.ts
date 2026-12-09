@@ -16,6 +16,7 @@ export const EDITOR = new URL('./PermissionGroupEditor.vue', import.meta.url)
 export const FORM = new URL('./PermissionGroupFormDialog.vue', import.meta.url)
 export const MEMBERS = new URL('./MemberSelectDialog.vue', import.meta.url)
 export const RESOURCE = new URL('./ResourceMultiSelect.vue', import.meta.url)
+export const GRANTS = new URL('./UserGrantEditor.vue', import.meta.url)
 export const USER_MANAGEMENT = new URL('../UserManagement.vue', import.meta.url)
 
 export type VNode = { type: unknown; props?: Record<string, any> | null; children: unknown }
@@ -36,6 +37,7 @@ export const EDITOR_RENDER = compileTemplate(EDITOR)
 export const FORM_RENDER = compileTemplate(FORM)
 export const MEMBERS_RENDER = compileTemplate(MEMBERS)
 export const RESOURCE_RENDER = compileTemplate(RESOURCE)
+export const GRANTS_RENDER = compileTemplate(GRANTS)
 export const USER_MANAGEMENT_RENDER = compileTemplate(USER_MANAGEMENT)
 
 export function flatten(vnode: unknown, out: VNode[] = []): VNode[] {

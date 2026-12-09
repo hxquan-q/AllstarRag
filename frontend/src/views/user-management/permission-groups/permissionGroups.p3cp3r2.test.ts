@@ -78,7 +78,9 @@ test('M1 保存绑定中切组：两个 PUT 都用 A 的 group id 与 A 的勾�
     knowledgeBaseOptions: [{ id: 'kb1', label: 'KB1' }, { id: 'kb-b', label: 'KB-B' }],
   })
 
-  // A 的未保存 KB 勾选：只留 kb1。
+  // A 的未保存勾选：agent 留 a1、KB 只留 kb1。C-L2 起只提交改动类别，
+  // 这里两类都改，确保 M1 仍能观察两个 PUT 的快照。
+  vm.localAgentIds = ['a1']
   vm.localKnowledgeBaseIds = ['kb1']
   await flush()
 
@@ -96,7 +98,7 @@ test('M1 保存绑定中切组：两个 PUT 都用 A 的 group id 与 A 的勾�
   agents.resolve({})
   await flush(); await flush()
 
-  assert.deepEqual(plain(agentCalls), [[7, 'g-dept', ['a1', 'a2']]],
+  assert.deepEqual(plain(agentCalls), [[7, 'g-dept', ['a1']]],
     '第一个 PUT 用 A 的 group id 与 A 的 agent 快照')
   assert.deepEqual(plain(kbCalls), [[7, 'g-dept', ['kb1']]],
     '第二个 PUT 必须用 A 的 group id 与 A 的 KB 快照，而不是切换后的 B（M1）')
