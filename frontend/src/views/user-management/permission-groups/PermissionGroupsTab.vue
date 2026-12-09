@@ -161,7 +161,8 @@ function openCreate() {
 }
 
 function openRename(group: PermissionGroupDetail) {
-  // 全员组只能编辑 agent/KB 绑定，后端也拒绝改名（D54 / A1）。
+  // 全员组只能编辑 agent/KB 绑定（D54 / A1），本界面不提供改名。
+  // 后端 RenameGroup 目前未做类型限制，接口级改名能力登记 P5。
   if (group.is_all_members) return
   formMode.value = 'rename'
   formTarget.value = group
