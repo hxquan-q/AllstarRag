@@ -180,6 +180,10 @@ test('L5 列表加载失败只显示错误，不显示「暂无权限组」空�
   const nodes = renderFrom(TAB_RENDER, vm)
   assert.ok(nodes.some((node) => node.type === 't-alert' && node.props?.message === vm.loadError),
     '必须显示错误提示')
+  assert.equal(find(nodes, 'PermissionGroupList'), undefined,
+    '加载失败时不得渲染列表：t-table 内置空态会与错误提示同屏（L5）')
+  assert.equal(find(nodes, 't-table'), undefined,
+    '加载失败时不得渲染表格（L5）')
   assert.equal(find(nodes, 't-empty'), undefined,
     '加载失败时不得同时显示空态（L5）')
 })
