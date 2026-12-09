@@ -20,6 +20,9 @@
     </div>
 
     <t-alert v-if="searchError" theme="error" :message="searchError" />
+    <p v-else-if="showNoMatch" class="pg-grant__empty">
+      {{ t('userManagement.permissionGroups.grants.noMatch') }}
+    </p>
     <div v-if="userResults.length > 0" class="pg-grant__results">
       <button
         v-for="user in userResults"
@@ -100,7 +103,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { getUserGrants, replaceUserGrants, type PermissionGrantRef } from '@/api/system/permissionGroups'
@@ -125,12 +128,21 @@ const keyword = ref('')
 const userResults = ref<UserManagementItem[]>([])
 const searching = ref(false)
 const searchError = ref('')
+const searchCompleted = ref(false)
 const selectedUser = ref<SelectedUser | null>(null)
 const agentIds = ref<string[]>([])
 const knowledgeBaseIds = ref<string[]>([])
 const loading = ref(false)
 const loadError = ref('')
 const saving = ref(false)
+
+// 一次成功搜索返回 0 条时的无匹配提示：初始未搜索与网络错误都不显示
+// （C-B3）。
+const showNoMatch = computed(() =>
+  searchCompleted.value
+  && !searchError.value
+  && userResults.value.length === 0
+  && keyword.value.trim() !== '')
 
 // 每次载入个人例外递增序号；迟到的旧响应按序号与当前选中用户双重校验后丢弃。
 let grantRequestSeq = 0
@@ -139,6 +151,7 @@ async function searchUsers() {
   if (props.tenantId == null || searching.value) return
   searching.value = true
   searchError.value = ''
+  searchCompleted.value = false
   try {
     const response = await listUsers(props.tenantId, {
       page: 1,
@@ -146,6 +159,7 @@ async function searchUsers() {
       q: keyword.value.trim() || undefined,
     })
     userResults.value = response.data?.items ?? []
+    searchCompleted.value = true
   } catch (error) {
     userResults.value = []
     searchError.value = resolvePermissionGroupError(error)
@@ -171,6 +185,7 @@ function clearSelectedUser() {
   knowledgeBaseIds.value = []
   loadError.value = ''
   loading.value = false
+  searchCompleted.value = false
   grantRequestSeq += 1
 }
 
@@ -205,6 +220,8 @@ async function loadGrants() {
 async function saveGrants() {
   const user = selectedUser.value
   if (!user || saving.value) return
+  // 保存开始时记住用户：PUT 期间可能切到别人，回读只能作用于原用户（C-L3）。
+  const saveUserId = user.id
   saving.value = true
   try {
     const grants: PermissionGrantRef[] = [
@@ -213,8 +230,11 @@ async function saveGrants() {
     ]
     await replaceUserGrants(props.tenantId, user.id, grants)
     MessagePlugin.success(t('userManagement.permissionGroups.grants.saveSuccess'))
-    // 保存后等待回读服务端结果完成，保持界面与保存状态一致。
-    await loadGrants()
+    // 保存后等待回读服务端结果完成；当前选中已切换时不得回读，否则会
+    // 冲掉新用户尚未保存的勾选。
+    if (selectedUser.value?.id === saveUserId) {
+      await loadGrants()
+    }
   } catch (error) {
     MessagePlugin.error(resolvePermissionGroupError(error))
   } finally {

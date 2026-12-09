@@ -55,8 +55,8 @@
         v-if="selectedGroup"
         :group="selectedGroup"
         :tenant-id="tenantId"
-        :agent-options="agentOptions"
-        :knowledge-base-options="knowledgeBaseOptions"
+        :agentOptions="agentOptions"
+        :knowledgeBaseOptions="knowledgeBaseOptions"
         @saved="load"
       />
     </template>
@@ -64,8 +64,8 @@
     <t-divider>{{ t('userManagement.permissionGroups.grants.title') }}</t-divider>
     <UserGrantEditor
       :tenant-id="tenantId"
-      :agent-options="agentOptions"
-      :knowledge-base-options="knowledgeBaseOptions"
+      :agentOptions="agentOptions"
+      :knowledgeBaseOptions="knowledgeBaseOptions"
     />
 
     <PermissionGroupFormDialog
@@ -161,6 +161,11 @@ async function loadResources() {
     agentOptions.value = (agents?.data ?? []).map((agent) => ({
       id: agent.id,
       label: agent.name || agent.id,
+      // 内置 agent 恒可用，界面提示不能在此收权（C-B2）；非内置项不写该键，
+      // 保持既有选项形状。
+      ...(agent.is_builtin === true || agent.id.startsWith('builtin-')
+        ? { builtin: true }
+        : {}),
     }))
     const kbData = (knowledgeBases as { data?: Array<{ id: string; name: string }> }).data
     knowledgeBaseOptions.value = Array.isArray(kbData)

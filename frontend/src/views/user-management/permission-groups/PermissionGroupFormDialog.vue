@@ -12,7 +12,7 @@
     @update:visible="onVisibleUpdate"
     @confirm="submit"
   >
-    <t-form ref="formRef" :data="form" :rules="rules" label-align="top" @submit.prevent>
+    <t-form ref="formRef" :data="form" :rules="rules" label-align="top" @submit="onSubmit">
       <t-form-item :label="t('userManagement.permissionGroups.createDialog.name')" name="name">
         <t-input
           v-model="form.name"
@@ -129,6 +129,13 @@ watch(
 
 function onVisibleUpdate(visible: boolean) {
   if (!visible && !submitting.value) emit('close')
+}
+
+// TDesign 的 submit 回调参数是 { validateResult, firstError, e }，不是原生
+// Event；忽略该对象，回车提交与点击确认走同一条 submit 路径（C-L6）。
+function onSubmit() {
+  if (submitting.value) return
+  void submit()
 }
 
 async function submit() {

@@ -9507,7 +9507,7 @@ export default {
       resourcesFailed: 'agent 或知识库列表加载失败，绑定选择暂不可用。',
       allMembersDynamic: '全部成员',
       allMembersExistsHint: '已存在全员组；全员组成员固定为所有正常状态的游客账号（含非云之家账号），不能重复创建。',
-      deleteConfirm: '确定删除权限组「{name}」？若云之家仍有该部门，同步会重建该组；绑定（agent/知识库）不会恢复。',
+      deleteConfirm: '确定删除权限组「{name}」？绑定（agent/知识库）与手工成员关系都会丢失；若云之家仍有该部门，下一轮同步会重建该组，但只按云之家员工的实际部门恢复成员。',
       deleteConfirmButton: '删除',
       columns: {
         name: '组名',
@@ -9563,6 +9563,7 @@ export default {
       },
       bindings: {
         agentsTitle: '绑定的 agent',
+        builtinUnavailable: '默认可用，不能在这里收权。',
         knowledgeBasesTitle: '绑定的知识库',
         searchPlaceholder: '搜索',
         empty: '暂无可选资源',
@@ -9581,6 +9582,7 @@ export default {
         empty: '该用户暂无个人例外。',
         summary: '当前例外：agent {agents} 项，知识库 {knowledgeBases} 项。',
         selectUserHint: '请先搜索并选择用户，再维护个人例外。',
+        noMatch: '没有匹配的成员。',
         save: '保存个人例外',
         saveSuccess: '个人例外已保存',
       },

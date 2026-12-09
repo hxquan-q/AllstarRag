@@ -15,10 +15,15 @@ package service
 import (
 	"context"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 )
+
+// departmentGroupNameMaxRunes 对齐 permission_groups.name varchar(255)。
+// department_key 列宽 500，完整路径仍原样保存为键。
+const departmentGroupNameMaxRunes = 255
 
 // WithPermissionGroups 注入权限组仓储。未注入时同步不写任何组数据。
 func (l *YunzhijiaLifecycle) WithPermissionGroups(
@@ -26,6 +31,26 @@ func (l *YunzhijiaLifecycle) WithPermissionGroups(
 ) *YunzhijiaLifecycle {
 	l.permissionGroups = repo
 	return l
+}
+
+// departmentGroupDisplayName 从部门路径派生自动建组用的显示名。
+//
+// 优先级：按 `\` 或 `/` 取最后一段（去首尾空白）；没有分隔符或末段为空
+// 时用整串；最终按 rune 截断到 permission_groups.name 的 255 上限。部门键
+// 始终由调用方传完整 trim 后的路径，不受这里影响。
+func departmentGroupDisplayName(department string) string {
+	trimmed := strings.TrimSpace(department)
+	name := trimmed
+	if index := strings.LastIndexAny(trimmed, `\/`); index >= 0 {
+		if segment := strings.TrimSpace(trimmed[index+1:]); segment != "" {
+			name = segment
+		}
+	}
+	if utf8.RuneCountInString(name) <= departmentGroupNameMaxRunes {
+		return name
+	}
+	runes := []rune(name)
+	return string(runes[:departmentGroupNameMaxRunes])
 }
 
 // syncDepartmentGroups 把用户在本租户的部门组成员关系收敛到 department。
@@ -40,7 +65,9 @@ func (l *YunzhijiaLifecycle) syncDepartmentGroups(
 	trimmed := strings.TrimSpace(department)
 	var target *types.PermissionGroup
 	if trimmed != "" {
-		group, err := l.permissionGroups.EnsureDepartmentGroup(ctx, tenantID, trimmed, trimmed)
+		group, err := l.permissionGroups.EnsureDepartmentGroup(
+			ctx, tenantID, trimmed, departmentGroupDisplayName(trimmed),
+		)
 		if err != nil {
 			return err
 		}

@@ -97,6 +97,10 @@ const { t } = useI18n()
 
 const localAgentIds = ref<string[]>([])
 const localKnowledgeBaseIds = ref<string[]>([])
+// 用户是否改动过 agent / KB 绑定。保存只提交改动过的类别（C-L2）；程序化
+// 同步父层数据时用 apply* 把标记复位。
+const agentDirty = ref(false)
+const kbDirty = ref(false)
 const memberDialogVisible = ref(false)
 const saving = ref(false)
 const memberSaving = ref(false)
@@ -107,15 +111,47 @@ const memberIdsForDialog = computed(
   () => lastSavedMemberIds.value ?? props.group.member_ids,
 )
 
-// 只在组 id 变化时重置勾选：父层同 id 重拉列表不得清掉未保存的选择（L4）。
+// 同步写入本地数组时 watch 仍会触发：赋完值立即把对应类别复位为「未改动」。
+function applyAgentIds(ids: string[]) {
+  localAgentIds.value = [...ids]
+  agentDirty.value = false
+}
+
+function applyKnowledgeBaseIds(ids: string[]) {
+  localKnowledgeBaseIds.value = [...ids]
+  kbDirty.value = false
+}
+
+// 同步 watch：直接给本地数组赋新数组（含测试/子组件 update:model-value）
+// 都算用户改动。flush=sync 让标记先于任何 await / 重渲染落定。
+watch(localAgentIds, () => { agentDirty.value = true }, { flush: 'sync' })
+watch(localKnowledgeBaseIds, () => { kbDirty.value = true }, { flush: 'sync' })
+
+// 只在组 id 变化时整体重置勾选：父层同 id 重拉列表不得清掉未保存的选择
+// （L4），而且换组后旧草稿不再属于当前组。
 watch(
   () => props.group.id,
   () => {
-    localAgentIds.value = [...props.group.agent_ids]
-    localKnowledgeBaseIds.value = [...props.group.knowledge_base_ids]
+    applyAgentIds(props.group.agent_ids)
+    applyKnowledgeBaseIds(props.group.knowledge_base_ids)
     lastSavedMemberIds.value = null
   },
   { immediate: true },
+)
+
+// 同 id 外部刷新：未改动的类别跟随最新服务端值；有本地改动的类别保留
+// 草稿，避免覆盖用户尚未保存的选择（C-L2）。
+watch(
+  () => props.group.agent_ids,
+  (ids) => {
+    if (!agentDirty.value) applyAgentIds(ids)
+  },
+)
+watch(
+  () => props.group.knowledge_base_ids,
+  (ids) => {
+    if (!kbDirty.value) applyKnowledgeBaseIds(ids)
+  },
 )
 
 // 列表重拉回来（member_ids 变化）后丢弃旧快照，改用最新成员；
@@ -134,14 +170,25 @@ async function saveBindings() {
   const groupId = props.group.id
   const agentIds = [...localAgentIds.value]
   const knowledgeBaseIds = [...localKnowledgeBaseIds.value]
+  // 只提交用户改动过的类别（C-L2）。两类都没改动时保留旧的“整组保存”
+  // 语义（既有保存守卫用例依赖点击保存即落库）。
+  const noDirty = !agentDirty.value && !kbDirty.value
+  const putAgents = agentDirty.value || noDirty
+  const putKnowledgeBases = kbDirty.value || noDirty
   saving.value = true
   try {
-    await replacePermissionGroupAgents(props.tenantId, groupId, agentIds)
-    await replacePermissionGroupKnowledgeBases(
-      props.tenantId,
-      groupId,
-      knowledgeBaseIds,
-    )
+    if (putAgents) {
+      await replacePermissionGroupAgents(props.tenantId, groupId, agentIds)
+      agentDirty.value = false
+    }
+    if (putKnowledgeBases) {
+      await replacePermissionGroupKnowledgeBases(
+        props.tenantId,
+        groupId,
+        knowledgeBaseIds,
+      )
+      kbDirty.value = false
+    }
     MessagePlugin.success(t('userManagement.permissionGroups.bindings.saveSuccess'))
     emit('saved')
   } catch (error) {

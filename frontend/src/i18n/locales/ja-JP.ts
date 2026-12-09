@@ -9508,7 +9508,7 @@ export default {
       resourcesFailed: 'agent またはナレッジベースの一覧を読み込めませんでした。バインド選択は利用できません。',
       allMembersDynamic: '全メンバー',
       allMembersExistsHint: '全メンバーグループは既に存在します。メンバーはすべての有効な viewer（active viewer）で固定のため、重複作成できません。',
-      deleteConfirm: '権限グループ「{name}」を削除しますか？部門グループは雲之家同期で再作成されるため、バインド（agent・ナレッジベース）のみ失われます。',
+      deleteConfirm: '権限グループ「{name}」を削除しますか？バインド（agent・ナレッジベース）と手動で追加したメンバー関係は失われます。雲之家に部門が残っていれば次回同期でグループは再作成されますが、メンバーは雲之家での実際の部門に基づいてのみ復元されます。',
       deleteConfirmButton: '削除',
       columns: {
         name: 'グループ名',
@@ -9564,6 +9564,7 @@ export default {
       },
       bindings: {
         agentsTitle: 'バインド済み agent',
+        builtinUnavailable: '既定で利用可能です。ここでは権限を取り消せません。',
         knowledgeBasesTitle: 'バインド済みナレッジベース',
         searchPlaceholder: '検索',
         empty: '選択できるリソースがありません',
@@ -9582,6 +9583,7 @@ export default {
         empty: 'このユーザーに個人例外はありません。',
         summary: '現在の例外：agent {agents} 件、ナレッジベース {knowledgeBases} 件。',
         selectUserHint: '先にユーザーを検索して選択してください。',
+        noMatch: '一致するメンバーはいません。',
         save: '個人例外を保存',
         saveSuccess: '個人例外を保存しました',
       },

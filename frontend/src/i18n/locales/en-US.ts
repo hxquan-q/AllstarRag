@@ -9514,7 +9514,7 @@ export default {
       resourcesFailed: 'Failed to load agents or knowledge bases; binding pickers are unavailable.',
       allMembersDynamic: 'All members',
       allMembersExistsHint: 'An all-members group already exists. Its members are all active viewers, so it cannot be created twice.',
-      deleteConfirm: 'Delete permission group "{name}"? Department groups are recreated by Yunzhijia sync; only bindings (agents and knowledge bases) will be lost.',
+      deleteConfirm: 'Delete permission group "{name}"? Bindings (agents and knowledge bases) and manual member relationships will be lost. If Yunzhijia still has this department, the next sync recreates the group but restores members only by their actual department in Yunzhijia.',
       deleteConfirmButton: 'Delete',
       columns: {
         name: 'Group name',
@@ -9570,6 +9570,7 @@ export default {
       },
       bindings: {
         agentsTitle: 'Bound agents',
+        builtinUnavailable: 'Available by default; access cannot be revoked here.',
         knowledgeBasesTitle: 'Bound knowledge bases',
         searchPlaceholder: 'Search',
         empty: 'No selectable resources',
@@ -9588,6 +9589,7 @@ export default {
         empty: 'This user has no personal exceptions.',
         summary: 'Current exceptions: {agents} agents, {knowledgeBases} knowledge bases.',
         selectUserHint: 'Search and select a user first, then maintain personal exceptions.',
+        noMatch: 'No matching members.',
         save: 'Save personal exceptions',
         saveSuccess: 'Personal exceptions saved',
       },

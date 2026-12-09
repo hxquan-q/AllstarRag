@@ -66,6 +66,12 @@ func (l *YunzhijiaLifecycle) ApplyEmployee(
 		if err != nil {
 			return types.YunzhijiaAccountResultNone, err
 		}
+		// 开号可能按合成邮箱命中管理员已封禁的账号（provisioner 原样返回、
+		// 不报错）。这类账号不得写部门组，也不得计作新开号：交给同步按
+		// banned_skipped 记录，与已有账号分支的封禁语义一致（L4）。
+		if user == nil || !user.IsActive {
+			return types.YunzhijiaAccountResultNone, ErrYunzhijiaAccountBanned
+		}
 		// 开号与部门组写入属于同一次 ApplyEmployee 处理单元；账号已经创建，
 		// 组写入失败也要返回 Created，让同步如实计入开号数，并记录
 		// 「账号已开、组写入失败」的异常，下一轮幂等重试组写入。
@@ -92,10 +98,15 @@ func (l *YunzhijiaLifecycle) ApplyEmployee(
 		return types.YunzhijiaAccountResultNone, err
 	}
 	// 调岗只改部门组，不碰空间成员关系；Migrated 与 Updated 都要收敛组。
+	// 空间迁移/更新此时已生效，组写失败也按实际动作返回（+错误），让同步
+	// 如实计数并记异常；不回滚会员关系，也不额外加重试（L5）。
 	if err := l.syncDepartmentGroups(
 		ctx, current.TenantID, user.ID, current.Department,
 	); err != nil {
-		return types.YunzhijiaAccountResultNone, err
+		if migrated {
+			return types.YunzhijiaAccountResultMigrated, err
+		}
+		return types.YunzhijiaAccountResultUpdated, err
 	}
 	if migrated {
 		return types.YunzhijiaAccountResultMigrated, nil

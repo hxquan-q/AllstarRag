@@ -9508,7 +9508,7 @@ export default {
       resourcesFailed: 'agent 또는 지식베이스 목록을 불러오지 못했습니다. 바인딩 선택을 사용할 수 없습니다.',
       allMembersDynamic: '전체 구성원',
       allMembersExistsHint: '전체 구성원 그룹이 이미 있습니다. 구성원은 모든 활성 viewer(active viewer)로 고정되어 중복 생성할 수 없습니다.',
-      deleteConfirm: '권한 그룹 "{name}"을(를) 삭제할까요? 부서 그룹은 Yunzhijia 동기화로 다시 생성되며, 바인딩(agent/지식베이스)만 사라집니다.',
+      deleteConfirm: '권한 그룹 "{name}"을(를) 삭제할까요? 바인딩(agent/지식베이스)과 수동으로 추가한 멤버 관계가 사라집니다. Yunzhijia에 해당 부서가 남아 있으면 다음 동기화에서 그룹이 다시 생성되지만, 멤버는 Yunzhijia의 실제 부서에 따라서만 복원됩니다.',
       deleteConfirmButton: '삭제',
       columns: {
         name: '그룹 이름',
@@ -9564,6 +9564,7 @@ export default {
       },
       bindings: {
         agentsTitle: '바인딩된 agent',
+        builtinUnavailable: '기본적으로 사용 가능하며, 여기서 권한을 회수할 수 없습니다.',
         knowledgeBasesTitle: '바인딩된 지식베이스',
         searchPlaceholder: '검색',
         empty: '선택할 리소스가 없습니다',
@@ -9582,6 +9583,7 @@ export default {
         empty: '이 사용자에게 개인 예외가 없습니다.',
         summary: '현재 예외: agent {agents}개, 지식베이스 {knowledgeBases}개.',
         selectUserHint: '먼저 사용자를 검색해 선택하세요.',
+        noMatch: '일치하는 멤버가 없습니다.',
         save: '개인 예외 저장',
         saveSuccess: '개인 예외가 저장되었습니다',
       },

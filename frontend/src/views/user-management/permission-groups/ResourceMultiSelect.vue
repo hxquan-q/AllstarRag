@@ -20,9 +20,13 @@
           v-for="option in filteredOptions"
           :key="option.id"
           :value="option.id"
+          :disabled="option.builtin === true"
           class="pg-resource__option"
         >
           <span class="pg-resource__label" :title="option.label">{{ option.label }}</span>
+          <span v-if="option.builtin" class="pg-resource__hint">
+            {{ $t('userManagement.permissionGroups.bindings.builtinUnavailable') }}
+          </span>
         </t-checkbox>
       </t-checkbox-group>
       <p v-else class="pg-resource__empty">{{ emptyText }}</p>
@@ -36,6 +40,8 @@ import { computed, ref } from 'vue'
 export interface ResourceOption {
   id: string
   label: string
+  // 内置 agent 恒可用，不能通过权限组/个人例外收权（C-B2）。
+  builtin?: boolean
 }
 
 const props = defineProps<{
@@ -109,5 +115,11 @@ function onChange(value: Array<string | number>) {
   margin: 0;
   color: var(--td-text-color-secondary);
   font-size: var(--app-text-sm);
+}
+
+.pg-resource__hint {
+  margin-left: 6px;
+  color: var(--td-text-color-secondary);
+  font-size: var(--app-text-xs);
 }
 </style>

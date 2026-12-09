@@ -9504,7 +9504,7 @@ export default {
       resourcesFailed: 'agent 或知識庫清單載入失敗，綁定選擇暫不可用。',
       allMembersDynamic: '全部成員',
       allMembersExistsHint: '已存在全員組；全員組成員固定為所有正常狀態的遊客帳號（含非雲之家帳號），不能重複建立。',
-      deleteConfirm: '確定刪除權限組「{name}」？若雲之家仍有該部門，同步會重建該組；綁定（agent/知識庫）不會恢復。',
+      deleteConfirm: '確定刪除權限組「{name}」？綁定（agent/知識庫）與手動新增的成員關係都會遺失；若雲之家仍有該部門，下一輪同步會重建該組，但只按雲之家員工的實際部門恢復成員。',
       deleteConfirmButton: '刪除',
       columns: {
         name: '組名',
@@ -9560,6 +9560,7 @@ export default {
       },
       bindings: {
         agentsTitle: '綁定的 agent',
+        builtinUnavailable: '預設可用，不能在這裡收權。',
         knowledgeBasesTitle: '綁定的知識庫',
         searchPlaceholder: '搜尋',
         empty: '暫無可選資源',
@@ -9578,6 +9579,7 @@ export default {
         empty: '該使用者暫無個人例外。',
         summary: '目前例外：agent {agents} 項，知識庫 {knowledgeBases} 項。',
         selectUserHint: '請先搜尋並選擇使用者，再維護個人例外。',
+        noMatch: '沒有符合條件的成員。',
         save: '儲存個人例外',
         saveSuccess: '個人例外已儲存',
       },
