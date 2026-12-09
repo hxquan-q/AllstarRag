@@ -11,13 +11,13 @@
 
     <div class="pg-resource__list">
       <t-checkbox-group
-        v-if="mergedOptions.length > 0"
+        v-if="filteredOptions.length > 0"
         :value="modelValue"
         class="pg-resource__group"
         @change="onChange"
       >
         <t-checkbox
-          v-for="option in mergedOptions"
+          v-for="option in filteredOptions"
           :key="option.id"
           :value="option.id"
           class="pg-resource__option"
@@ -26,9 +26,6 @@
         </t-checkbox>
       </t-checkbox-group>
       <p v-else class="pg-resource__empty">{{ emptyText }}</p>
-      <p v-if="mergedOptions.length > 0 && filteredOptions.length === 0" class="pg-resource__empty">
-        {{ emptyText }}
-      </p>
     </div>
   </div>
 </template>

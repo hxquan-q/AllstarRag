@@ -31,7 +31,8 @@
           <t-button variant="text" size="small" @click="$emit('select', row)">
             {{ t('userManagement.permissionGroups.actions.edit') }}
           </t-button>
-          <t-button variant="text" size="small" @click="$emit('rename', row)">
+          <!-- 全员组只能编辑 agent/KB 绑定，不提供改名入口（D54 / A1）。 -->
+          <t-button v-if="!row.is_all_members" variant="text" size="small" @click="$emit('rename', row)">
             {{ t('userManagement.permissionGroups.actions.rename') }}
           </t-button>
           <!-- 全员组不提供删除入口：成员动态展开，后端也会拒绝（D54）。 -->

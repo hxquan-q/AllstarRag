@@ -71,11 +71,14 @@ import { useI18n } from 'vue-i18n'
 import { listUsers, type UserManagementItem } from '@/api/user-management'
 import { resolvePermissionGroupError } from './permissionGroupErrors'
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   visible: boolean
   tenantId: number | null
   memberIds: string[]
-}>()
+  submitting?: boolean
+}>(), {
+  submitting: false,
+})
 
 const emit = defineEmits<{
   close: []
@@ -92,7 +95,6 @@ const users = ref<UserManagementItem[]>([])
 const selectedIds = ref<string[]>([])
 const loading = ref(false)
 const loadError = ref('')
-const submitting = ref(false)
 
 watch(
   () => props.visible,
@@ -105,8 +107,12 @@ watch(
   },
 )
 
+// 递增请求序号：切页/搜索/重新打开时，迟到的旧响应不得覆盖新结果（A5）。
+let loadSeq = 0
+
 async function load() {
   if (props.tenantId == null) return
+  const seq = ++loadSeq
   loading.value = true
   loadError.value = ''
   try {
@@ -115,14 +121,16 @@ async function load() {
       page_size: pageSize,
       q: keyword.value.trim() || undefined,
     })
+    if (seq !== loadSeq) return
     users.value = response.data?.items ?? []
     total.value = response.data?.total ?? 0
   } catch (error) {
+    if (seq !== loadSeq) return
     users.value = []
     total.value = 0
     loadError.value = resolvePermissionGroupError(error)
   } finally {
-    loading.value = false
+    if (seq === loadSeq) loading.value = false
   }
 }
 
@@ -140,15 +148,14 @@ function displayName(user: UserManagementItem): string {
 }
 
 function onVisibleUpdate(visible: boolean) {
-  if (!visible && !submitting.value) emit('close')
+  // 父层保存中不允许通过遮罩/ESC 关闭；保存完成由父层关闭（A6）。
+  if (!visible && !props.submitting) emit('close')
 }
 
 function confirm() {
-  if (submitting.value) return
-  submitting.value = true
+  // 保存中不重复提交；是否关闭弹窗由父层在保存结束后决定（A6）。
+  if (props.submitting) return
   emit('confirm', [...selectedIds.value])
-  submitting.value = false
-  emit('close')
 }
 </script>
 

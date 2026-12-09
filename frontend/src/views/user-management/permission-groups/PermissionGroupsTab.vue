@@ -108,19 +108,26 @@ const selectedGroup = computed(
   () => groups.value.find((group) => group.id === selectedId.value) ?? null,
 )
 
+// 递增请求序号：页码/筛选连续变化时，迟到的旧响应不得覆盖新列表（A5）。
+let loadSeq = 0
+
 async function load() {
+  const seq = ++loadSeq
   loading.value = true
   loadError.value = ''
   try {
-    groups.value = await listPermissionGroups(props.tenantId)
+    const list = await listPermissionGroups(props.tenantId)
+    if (seq !== loadSeq) return
+    groups.value = list
     if (selectedId.value && !groups.value.some((group) => group.id === selectedId.value)) {
       selectedId.value = null
     }
   } catch (error) {
+    if (seq !== loadSeq) return
     groups.value = []
     loadError.value = resolvePermissionGroupError(error)
   } finally {
-    loading.value = false
+    if (seq === loadSeq) loading.value = false
   }
 }
 
@@ -154,6 +161,8 @@ function openCreate() {
 }
 
 function openRename(group: PermissionGroupDetail) {
+  // 全员组只能编辑 agent/KB 绑定，后端也拒绝改名（D54 / A1）。
+  if (group.is_all_members) return
   formMode.value = 'rename'
   formTarget.value = group
   formVisible.value = true

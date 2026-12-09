@@ -266,6 +266,8 @@ async function onSync() {
     const run = await runYunzhijiaSync()
     // 新建组数/调岗数只在本次响应里有值；缺失时不出摘要行。
     syncResult.value = typeof run.created_group_count === 'number' ? run : null
+    // 同步可能新建部门组：成功后就地重拉权限组概览，无需切走再回来（A3）。
+    if (props.tenantId) await loadGroups(props.tenantId)
     MessagePlugin.success(t('system.globalSettings.yunzhijiaSync.messages.syncSuccess'))
   } catch (error) {
     MessagePlugin.error(resolveError(error, 'system.globalSettings.yunzhijiaSync.messages.syncFailed'))

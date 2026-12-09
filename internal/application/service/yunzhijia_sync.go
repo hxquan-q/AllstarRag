@@ -181,13 +181,15 @@ func (s *YunzhijiaSyncService) Preview(
 			result.TenantDefaultCount++
 		}
 	}
+	// 摘要计数只用于展示：读取失败时记警告、两计数保持 0，
+	// 与 Run 的 B8 同口径，不把整次预检改成失败。
 	newGroups, transferred, err := s.previewSummaryCounts(ctx, plan.active)
 	if err != nil {
-		_, retErr := s.failRun(ctx, run, err)
-		return nil, retErr
+		logger.Warnf(ctx, "[Yunzhijia] 预检摘要计数读取失败，按 0 展示: %v", err)
+	} else {
+		result.NewGroupCount = newGroups
+		result.TransferredCount = transferred
 	}
-	result.NewGroupCount = newGroups
-	result.TransferredCount = transferred
 
 	encoded, err := marshalAnomalies(plan.anomalies)
 	if err != nil {

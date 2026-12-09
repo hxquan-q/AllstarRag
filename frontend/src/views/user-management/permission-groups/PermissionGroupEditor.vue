@@ -63,6 +63,7 @@
       :visible="memberDialogVisible"
       :tenant-id="tenantId"
       :member-ids="group.member_ids"
+      :submitting="memberSaving"
       @close="memberDialogVisible = false"
       @confirm="saveMembers"
     />
@@ -98,6 +99,7 @@ const localAgentIds = ref<string[]>([])
 const localKnowledgeBaseIds = ref<string[]>([])
 const memberDialogVisible = ref(false)
 const saving = ref(false)
+const memberSaving = ref(false)
 
 watch(
   () => props.group,
@@ -130,12 +132,18 @@ async function saveBindings() {
 }
 
 async function saveMembers(memberIds: string[]) {
+  // 异步保存期间不允许重复提交；弹窗保持打开，由这里决定成功关闭/失败保留（A6）。
+  if (memberSaving.value) return
+  memberSaving.value = true
   try {
     await replacePermissionGroupMembers(props.tenantId, props.group.id, memberIds)
     MessagePlugin.success(t('userManagement.permissionGroups.toasts.membersSaved'))
+    memberDialogVisible.value = false
     emit('saved')
   } catch (error) {
     MessagePlugin.error(resolvePermissionGroupError(error))
+  } finally {
+    memberSaving.value = false
   }
 }
 </script>
