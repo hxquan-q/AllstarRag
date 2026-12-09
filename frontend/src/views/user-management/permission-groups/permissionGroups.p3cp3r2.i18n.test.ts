@@ -2,7 +2,7 @@
  * P3 CP3 修复轮 2（外部全量审查）红阶段文案：L7 / OQ-B。
  *
  * - L7：部门组删除确认说明「会被云之家同步重建，仅绑定丢失」；全员组说明为
- *   所有在职 viewer（active viewer），不是「在职成员」。
+ *   所有游客/正常状态成员，不是「在职成员」，且中文文案不得出现英文 viewer。
  * - OQ-B：部门组成员警告明确「云之家员工以同步为准」。
  *
  * 只校验 zh-CN / zh-TW 的中文语义；非中文 locale 由 ② 同步英文措辞。
@@ -40,13 +40,17 @@ test('L7 部门组删除确认：说明会被云之家同步重建、仅绑定�
     'zh-TW 不得再写「成員與綁定一併刪除」')
 })
 
-test('L7 全员组说明：所有在职 viewer（active viewer），不是「在职成员」', () => {
+test('L7 全员组说明：游客/正常状态成员口径，中文不出现 viewer', () => {
   const cn = zhValue('zh-CN', 'allMembersExistsHint')
-  assert.match(cn, /viewer/i, 'zh-CN 必须写 active viewer 口径')
+  assert.match(cn, /游客/, 'zh-CN 必须用「游客」口径')
+  assert.match(cn, /正常状态/, 'zh-CN 必须用「正常状态」口径')
+  assert.doesNotMatch(cn, /viewer/i, 'zh-CN 不得出现英文 viewer')
   assert.equal(cn.includes('在职成员'), false, 'zh-CN 不得再写「在职成员」')
 
   const tw = zhValue('zh-TW', 'allMembersExistsHint')
-  assert.match(tw, /viewer/i, 'zh-TW 必须写 active viewer 口径')
+  assert.match(tw, /遊客/, 'zh-TW 必须用「遊客」口径')
+  assert.match(tw, /正常狀態/, 'zh-TW 必须用「正常狀態」口径')
+  assert.doesNotMatch(tw, /viewer/i, 'zh-TW 不得出现英文 viewer')
   assert.equal(tw.includes('在職成員'), false, 'zh-TW 不得再写「在職成員」')
 })
 
