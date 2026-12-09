@@ -82,6 +82,8 @@ export async function deletePermissionGroup(
   tenantId: number | null,
   groupId: string,
 ): Promise<void> {
+  // del() 不支持自定义 config；租户头由共享 request 拦截器按当前选中空间附带。
+  // 保留 tenantId 参数是为了与其他权限组接口签名一致，不在本函数内使用。
   await del(`${BASE}/${encodeURIComponent(groupId)}`, undefined)
 }
 

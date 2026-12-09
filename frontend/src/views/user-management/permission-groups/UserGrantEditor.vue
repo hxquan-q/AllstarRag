@@ -132,6 +132,9 @@ const loading = ref(false)
 const loadError = ref('')
 const saving = ref(false)
 
+// 每次载入个人例外递增序号；迟到的旧响应按序号与当前选中用户双重校验后丢弃。
+let grantRequestSeq = 0
+
 async function searchUsers() {
   if (props.tenantId == null || searching.value) return
   searching.value = true
@@ -167,15 +170,22 @@ function clearSelectedUser() {
   agentIds.value = []
   knowledgeBaseIds.value = []
   loadError.value = ''
+  loading.value = false
+  grantRequestSeq += 1
 }
 
 async function loadGrants() {
   const user = selectedUser.value
   if (!user || props.tenantId == null) return
+  const requestSeq = ++grantRequestSeq
+  // 只接受「最新一次请求」且「当前选中用户仍是发起者」的响应。
+  const isCurrent = () =>
+    requestSeq === grantRequestSeq && selectedUser.value?.id === user.id
   loading.value = true
   loadError.value = ''
   try {
     const response = await getUserGrants(props.tenantId, user.id)
+    if (!isCurrent()) return
     agentIds.value = response.grants
       .filter((grant) => grant.resource_type === 'agent')
       .map((grant) => grant.resource_id)
@@ -183,11 +193,12 @@ async function loadGrants() {
       .filter((grant) => grant.resource_type === 'kb')
       .map((grant) => grant.resource_id)
   } catch (error) {
+    if (!isCurrent()) return
     agentIds.value = []
     knowledgeBaseIds.value = []
     loadError.value = resolvePermissionGroupError(error)
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 
