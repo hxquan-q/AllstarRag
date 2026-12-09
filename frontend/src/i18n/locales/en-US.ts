@@ -9509,6 +9509,8 @@ export default {
       loading: 'Loading…',
       retry: 'Retry',
       empty: 'No permission groups yet. Department groups are created automatically by Yunzhijia sync.',
+      searchPlaceholder: 'Search by group name or department key',
+      searchEmpty: 'No matching permission groups. Try another keyword.',
       resourcesFailed: 'Failed to load agents or knowledge bases; binding pickers are unavailable.',
       allMembersDynamic: 'All members',
       allMembersExistsHint: 'An all-members group already exists. Its members are all active viewers, so it cannot be created twice.',
@@ -9879,7 +9881,7 @@ export default {
       policyLoadFailed: 'Unable to load system access right now. Check your connection and try again.',
     },
     role: {
-      owner: 'Owner',
+      owner: 'Administrator',
     },
     resourceOrigin: {
       tenant: 'This system',

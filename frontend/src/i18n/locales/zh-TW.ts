@@ -9499,6 +9499,8 @@ export default {
       loading: '載入中…',
       retry: '重試',
       empty: '暫無權限組；部門組會隨雲之家同步自動建立。',
+      searchPlaceholder: '按組名或部門鍵搜尋',
+      searchEmpty: '沒有符合條件的權限組，換個關鍵字試試。',
       resourcesFailed: 'agent 或知識庫清單載入失敗，綁定選擇暫不可用。',
       allMembersDynamic: '全部成員',
       allMembersExistsHint: '已存在全員組；全員組成員固定為所有正常狀態的遊客帳號（含非雲之家帳號），不能重複建立。',
@@ -9869,7 +9871,7 @@ export default {
       policyLoadFailed: '暫時無法取得系統權限，請檢查網路後重試。',
     },
     role: {
-      owner: '擁有者',
+      owner: '一般管理員',
     },
     resourceOrigin: {
       tenant: '本系統',

@@ -33,12 +33,23 @@
     </div>
     <t-empty v-else-if="groups.length === 0 && !loadError" :description="t('userManagement.permissionGroups.empty')" />
     <template v-else-if="groups.length > 0">
+      <t-input
+        v-model="query"
+        class="pg-tab__search"
+        clearable
+        :placeholder="t('userManagement.permissionGroups.searchPlaceholder')"
+      />
       <PermissionGroupList
-        :groups="groups"
+        v-if="filteredGroups.length > 0"
+        :groups="filteredGroups"
         :selected-id="selectedId"
         @select="selectGroup"
         @rename="openRename"
         @delete="removeGroup"
+      />
+      <t-empty
+        v-else
+        :description="t('userManagement.permissionGroups.searchEmpty')"
       />
       <PermissionGroupEditor
         v-if="selectedGroup"
@@ -92,6 +103,7 @@ const props = defineProps<{ tenantId: number | null }>()
 const { t } = useI18n()
 
 const groups = ref<PermissionGroupDetail[]>([])
+const query = ref('')
 const loading = ref(false)
 const loadError = ref('')
 const selectedId = ref<string | null>(null)
@@ -107,6 +119,17 @@ const hasAllMembersGroup = computed(() => groups.value.some((group) => group.is_
 const selectedGroup = computed(
   () => groups.value.find((group) => group.id === selectedId.value) ?? null,
 )
+
+// 客户端按组名/部门键过滤列表；关键字去空格且不区分大小写，不触发请求。
+const filteredGroups = computed(() => {
+  const keyword = query.value.trim().toLowerCase()
+  if (!keyword) return groups.value
+  return groups.value.filter((group) => {
+    const name = (group.name ?? '').toLowerCase()
+    const departmentKey = (group.department_key ?? '').toLowerCase()
+    return name.includes(keyword) || departmentKey.includes(keyword)
+  })
+})
 
 // 递增请求序号：列表连续刷新时，迟到的旧响应不得覆盖新列表（A5）。
 let loadSeq = 0
@@ -230,6 +253,10 @@ watch(
   margin: 0;
   color: var(--td-text-color-secondary);
   font-size: var(--app-text-sm);
+}
+
+.pg-tab__search {
+  max-width: 320px;
 }
 
 .pg-tab__state {

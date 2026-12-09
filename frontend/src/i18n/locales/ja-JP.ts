@@ -9503,6 +9503,8 @@ export default {
       loading: '読み込み中…',
       retry: '再試行',
       empty: '権限グループはまだありません。部門グループは雲之家同期で自動作成されます。',
+      searchPlaceholder: 'グループ名または部門キーで検索',
+      searchEmpty: '一致する権限グループがありません。別のキーワードをお試しください。',
       resourcesFailed: 'agent またはナレッジベースの一覧を読み込めませんでした。バインド選択は利用できません。',
       allMembersDynamic: '全メンバー',
       allMembersExistsHint: '全メンバーグループは既に存在します。メンバーはすべての有効な viewer（active viewer）で固定のため、重複作成できません。',
@@ -9873,7 +9875,7 @@ export default {
       policyLoadFailed: '現在システムのアクセス権を取得できません。ネットワークを確認して再試行してください。',
     },
     role: {
-      owner: '所有者',
+      owner: '管理者',
     },
     resourceOrigin: {
       tenant: '本システム',

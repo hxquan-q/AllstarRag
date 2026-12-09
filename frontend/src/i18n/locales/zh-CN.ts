@@ -9502,6 +9502,8 @@ export default {
       loading: '加载中…',
       retry: '重试',
       empty: '暂无权限组；部门组会随云之家同步自动创建。',
+      searchPlaceholder: '按组名或部门键搜索',
+      searchEmpty: '没有匹配的权限组，换个关键字试试。',
       resourcesFailed: 'agent 或知识库列表加载失败，绑定选择暂不可用。',
       allMembersDynamic: '全部成员',
       allMembersExistsHint: '已存在全员组；全员组成员固定为所有正常状态的游客账号（含非云之家账号），不能重复创建。',
@@ -9872,7 +9874,7 @@ export default {
       policyLoadFailed: '暂时无法获取系统权限，请检查网络后重试。',
     },
     role: {
-      owner: '拥有者',
+      owner: '普通管理员',
     },
     resourceOrigin: {
       tenant: '本系统',

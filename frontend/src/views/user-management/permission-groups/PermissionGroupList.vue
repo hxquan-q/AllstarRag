@@ -110,7 +110,7 @@ function rowClassName({ row }: { row: PermissionGroupDetail }): string {
 }
 
 .pg-list__mono {
-  font-family: var(--app-font-family-mono);
+  font-family: var(--app-font-family);
 }
 
 .pg-list__actions {

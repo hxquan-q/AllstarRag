@@ -9503,6 +9503,8 @@ export default {
       loading: '불러오는 중…',
       retry: '다시 시도',
       empty: '권한 그룹이 없습니다. 부서 그룹은 Yunzhijia 동기화로 자동 생성됩니다.',
+      searchPlaceholder: '그룹 이름 또는 부서 키로 검색',
+      searchEmpty: '일치하는 권한 그룹이 없습니다. 다른 검색어를 입력해 보세요.',
       resourcesFailed: 'agent 또는 지식베이스 목록을 불러오지 못했습니다. 바인딩 선택을 사용할 수 없습니다.',
       allMembersDynamic: '전체 구성원',
       allMembersExistsHint: '전체 구성원 그룹이 이미 있습니다. 구성원은 모든 활성 viewer(active viewer)로 고정되어 중복 생성할 수 없습니다.',
@@ -9873,7 +9875,7 @@ export default {
       policyLoadFailed: '지금 시스템 접근 권한을 가져올 수 없습니다. 네트워크를 확인한 후 다시 시도하세요.',
     },
     role: {
-      owner: '소유자',
+      owner: '일반 관리자',
     },
     resourceOrigin: {
       tenant: '이 시스템',
