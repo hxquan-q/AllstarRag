@@ -56,7 +56,7 @@
         v-model="page"
         :total="total"
         :page-size="pageSize"
-        :show-page-size="false"
+        :showPageSize="false"
         size="small"
         :show-jumper="false"
         show-page-number
