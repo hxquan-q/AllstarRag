@@ -27,6 +27,9 @@ function loadApi(
   const f = fixture(t)
   const calls: Call[] = []
   const api = f.evaluate(readFileSync(API, 'utf8'), {
+    // T11 起 yunzhijia.ts re-export listPermissionGroups；这里补齐依赖表桩，
+    // 断言不变（只为让模块可求值）。
+    './permissionGroups': { listPermissionGroups: async () => [] },
     '@/utils/request': {
       get: (url: string, config?: unknown) => {
         calls.push({ method: 'get', url, config })

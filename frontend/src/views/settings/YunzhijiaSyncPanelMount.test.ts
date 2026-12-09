@@ -2,8 +2,9 @@
  * T10 / H2：同步面板的挂载位置与权限门控（C6 例外 + C4）。
  *
  * 用户反馈：面板放在用户表格下方不合理，改为与「成员列表 / 邀请管理 /
- * 操作记录」同一排的第四个 Tab。这里用源码断言钉住：
- * - `UserManagement.vue` 有第 4 个 `t-tab-panel value="sync"`，仅 `isSystemAdmin`；
+ * 操作记录」同一排的 Tab。T12 又新增第 5 个「权限组」Tab。这里用源码断言钉住：
+ * - `UserManagement.vue` 有第 5 个 `t-tab-panel value="sync"`，仅 `isSystemAdmin`；
+ * - 权限组 Tab 同样仅 `isSystemAdmin`，其内容受 `isSystemAdmin && activeTab` 门控；
  * - 面板内容在 sync Tab 内，受 `isSystemAdmin && activeTab === 'sync'` 门控，
  *   并向面板传 `:tenant-id="tenantId"`；
  * - `Settings.vue` 不再 import/挂载面板，H1 的 `#footer` 插槽已删除；
@@ -25,10 +26,10 @@ const ROUTER = new URL('../../router/index.ts', import.meta.url)
 const settingsSource = readFileSync(SETTINGS, 'utf8')
 const userManagementSource = readFileSync(USER_MANAGEMENT, 'utf8')
 
-test('UserManagement renders the sync panel as a system-admin-only fourth tab (H2)', () => {
-  // 四个 Tab：成员列表 / 邀请管理 / 操作记录 / 云之家同步。
+test('UserManagement renders the sync panel as a system-admin-only tab (H2/T12)', () => {
+  // 五个 Tab：成员列表 / 邀请管理 / 操作记录 / 云之家同步 / 权限组。
   const panels = userManagementSource.match(/<t-tab-panel\b/g) ?? []
-  assert.equal(panels.length, 4, '用户管理应有 4 个 Tab，不新增菜单项')
+  assert.equal(panels.length, 5, '用户管理应有 5 个 Tab（T12 新增权限组），不新增菜单项')
 
   const syncTab = userManagementSource.match(/<t-tab-panel\b[^>]*value="sync"[^>]*\/>/)
   assert.ok(syncTab, 'sync Tab 必须存在')
@@ -38,6 +39,24 @@ test('UserManagement renders the sync panel as a system-admin-only fourth tab (H
     /:label="t\('system\.globalSettings\.yunzhijiaSync\.title'\)"/,
     'Tab 标题复用现有 i18n 键，不新增标题键',
   )
+
+  // T12：权限组 Tab 仅系统管理员可见，内容未选中不挂载。
+  const grantsTab = userManagementSource.match(/<t-tab-panel\b[^>]*value="permission-groups"[^>]*\/>/)
+  assert.ok(grantsTab, '权限组 Tab 必须存在')
+  assert.match(grantsTab![0], /v-if="isSystemAdmin"/, '权限组 Tab 仅系统管理员可见')
+  assert.match(
+    grantsTab![0],
+    /:label="t\('userManagement\.permissionGroups\.tab'\)"/,
+    '权限组 Tab 标题来自既有 i18n 键',
+  )
+  const grantsMount = userManagementSource.match(/<PermissionGroupsTab\b[\s\S]*?\/>/)
+  assert.ok(grantsMount, 'UserManagement 必须挂载权限组面板')
+  assert.match(
+    grantsMount![0],
+    /v-if="isSystemAdmin && activeTab === 'permission-groups'"/,
+    '权限组面板受系统管理员与 Tab 选中双重门控',
+  )
+  assert.match(grantsMount![0], /:tenant-id="tenantId"/, '权限组面板接收当前空间 tenantId')
 
   // 面板内容在 Tab 内，未选中不挂载（直接 v-if，无 KeepAlive）。
   const mount = userManagementSource.match(/<YunzhijiaSyncPanel\b[\s\S]*?\/>/)
