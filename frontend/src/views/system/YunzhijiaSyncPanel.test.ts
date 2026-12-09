@@ -130,6 +130,8 @@ interface PanelOptions {
   users?: Array<Record<string, unknown>>
   listUsersError?: Error
   tenantId?: number | null
+  /** 权限组概览列表；A3 断言同步后会重新拉取。 */
+  groups?: Responder
 }
 
 function mountPanel(t: TestContext, options: PanelOptions = {}) {
@@ -143,6 +145,7 @@ function mountPanel(t: TestContext, options: PanelOptions = {}) {
     sync: 0,
     unblock: [] as string[],
     listUsers: [] as Array<{ tenantId: number; params: unknown }>,
+    groups: 0,
   }
   const messages = { success: [] as string[], error: [] as string[] }
   const statuses = options.statuses ?? [async () => statusPayload()]
@@ -180,6 +183,10 @@ function mountPanel(t: TestContext, options: PanelOptions = {}) {
         unblockYunzhijiaEmployee: (openId: string) => {
           calls.unblock.push(openId)
           return (options.unblock ?? (async () => ({ success: true })))()
+        },
+        listPermissionGroups: () => {
+          calls.groups += 1
+          return (options.groups ?? (async () => []))()
         },
       },
       '@/api/user-management': {
@@ -785,4 +792,28 @@ test('without tenantId the operator map is not requested', async (t) => {
 
   assert.deepEqual(calls.listUsers, [])
   assert.deepEqual(columnTexts(root, 'blocked_by'), ['u-admin-1'])
+})
+
+// ---------------------------------------------------------------------------
+// P3 CP3 A3：手动同步成功后刷新权限组概览
+// ---------------------------------------------------------------------------
+
+test('A3 手动同步成功后重新拉取权限组概览（新建组无需切走即可见）', async (t) => {
+  const grouped = [{ id: 'g-new', name: '研发部', member_count: 3, is_all_members: false, department_key: '研发部' }]
+  let listVersion = 0
+  const { root, calls } = mountPanel(t, {
+    tenantId: 7,
+    groups: async () => {
+      listVersion += 1
+      return listVersion === 1 ? [] : grouped
+    },
+  })
+  await settle()
+  assert.equal(calls.groups, 1, '挂载即拉取权限组概览')
+
+  await click(buttons(root)[SYNC_BUTTON])
+  await settle()
+
+  assert.equal(calls.sync, 1, '必须发起一次手动同步')
+  assert.equal(calls.groups, 2, '同步成功后必须重新拉取权限组概览（A3）')
 })

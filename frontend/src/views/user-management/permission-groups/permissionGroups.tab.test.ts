@@ -115,11 +115,18 @@ test('新建/改名/删除编排：打开弹窗、成功刷新列表、全员组
   await flush()
   assert.ok(calls.list.length > listCallsBeforeSaved, '成员/绑定保存后必须重新拉取列表')
 
-  // 列表行「改名」事件接到改名弹窗。
-  find(nodesSelected, 'PermissionGroupList')!.props!.onRename(allGroup)
+  // 列表行「改名」事件接到改名弹窗（部门组可用）。
+  find(nodesSelected, 'PermissionGroupList')!.props!.onRename(deptGroup)
   form = find(renderFrom(TAB_RENDER, vm), 'PermissionGroupFormDialog')!
   assert.equal(form.props!.mode, 'rename')
-  assert.equal(form.props!.group.id, 'g-all')
+  assert.equal(form.props!.group.id, 'g-dept')
+
+  // A1：全员组没有改名入口，openRename 对全员组不打开弹窗。
+  vm.closeForm()
+  assert.equal(vm.formVisible, false)
+  find(nodesSelected, 'PermissionGroupList')!.props!.onRename(allGroup)
+  assert.equal(vm.formVisible, false, '全员组不得打开改名弹窗（D54）')
+  assert.equal(vm.formTarget, null)
 
   // 列表行「删除」确认后调用 DELETE 并刷新列表。
   const listBeforeDelete = calls.list.length

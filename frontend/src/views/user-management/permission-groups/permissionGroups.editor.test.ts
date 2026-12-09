@@ -67,8 +67,15 @@ test('列表展示组名、部门键、全员标识、成员数、agent 数与 K
   assert.equal(allRow.type, 'userManagement.permissionGroups.types.allMembers')
   assert.equal(allRow.departmentKey, '—', '全员组不显示部门键')
   assert.equal(allRow.members, 'userManagement.permissionGroups.allMembersDynamic')
-  assert.equal(find(flatten(slots.actions!({ row: allGroup })), 't-popconfirm'), undefined,
+  const allActions = flatten(slots.actions!({ row: allGroup }))
+  assert.equal(find(allActions, 't-popconfirm'), undefined,
     '全员组不提供删除入口（D54）')
+  assert.equal(
+    allActions.filter((node) => node.type === 't-button')
+      .some((node) => texts(node).includes('userManagement.permissionGroups.actions.rename')),
+    false,
+    '全员组不提供改名入口（A1：只能编辑 agent/KB 绑定，D54）',
+  )
 
   // 行内动作事件接线。
   const nameButton = flatten(slots.name!({ row: deptGroup }))[0]!
@@ -145,7 +152,7 @@ test('已存在全员组时全员单选禁用并提示，不能重复创建（AC
   assert.ok(nodes.some((node) => texts(node).includes('userManagement.permissionGroups.createDialog.allMembersDisabled')))
 })
 
-test('改名提交 PATCH 载荷（AC-9）', async (t) => {
+test('部门组改名提交 PATCH 载荷（AC-9；全员组改名入口由 A1 关闭）', async (t) => {
   const { api, calls } = makeApi()
   const f = fixture(t)
   const { vm } = f.component(FORM, {
@@ -154,16 +161,16 @@ test('改名提交 PATCH 载荷（AC-9）', async (t) => {
     '@/api/system/permissionGroups': api,
     './permissionGroupErrors': { resolvePermissionGroupError: () => 'resolved' },
   }, {
-    visible: false, mode: 'rename', tenantId: 7, group: allGroup, allMembersExists: true,
+    visible: false, mode: 'rename', tenantId: 7, group: deptGroup, allMembersExists: true,
   })
 
   vm.$.props.visible = true
   await flush()
-  assert.equal(vm.form.name, '全员')
-  vm.form.name = ' 全员组 '
+  assert.equal(vm.form.name, '研发部')
+  vm.form.name = ' 研发组 '
   vm.formRef = { validate: async () => true }
   await vm.submit()
-  assert.deepEqual(calls.rename, [[7, 'g-all', '全员组']])
+  assert.deepEqual(calls.rename, [[7, 'g-dept', '研发组']])
 })
 
 test('部门组成员编辑显示同步覆盖警告；全员组隐藏成员编辑入口（AC-9 / F12）', (t) => {
