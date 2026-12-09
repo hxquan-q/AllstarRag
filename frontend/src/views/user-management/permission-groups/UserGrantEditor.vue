@@ -213,7 +213,8 @@ async function saveGrants() {
     ]
     await replaceUserGrants(props.tenantId, user.id, grants)
     MessagePlugin.success(t('userManagement.permissionGroups.grants.saveSuccess'))
-    await loadGrants()
+    // 保存结果已由 PUT 全量确定；刷新只回读服务端结果，不阻塞保存反馈。
+    void loadGrants()
   } catch (error) {
     MessagePlugin.error(resolvePermissionGroupError(error))
   } finally {
