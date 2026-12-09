@@ -319,25 +319,21 @@ test('agent/KB 绑定保存 PUT 改动类别；全员组同样可编辑绑定（
   assert.ok(saved.length >= 2)
 })
 
-test('部门组成员保存调用成员覆盖接口；失败映射为提示（AC-9）', async (t) => {
+test('部门组成员保存调用成员覆盖接口；无改动保存不提交任何绑定（AC-9 / C-L2）', async (t) => {
   const f = fixture(t)
   const memberCalls: any[] = []
-  const errors: string[] = []
+  const agentCalls: any[] = []
+  const kbCalls: any[] = []
   const api = {
     replacePermissionGroupMembers: async (...args: any[]) => { memberCalls.push(args); return {} },
-    replacePermissionGroupAgents: async () => { throw { status: 403 } },
-    replacePermissionGroupKnowledgeBases: async () => ({}),
+    replacePermissionGroupAgents: async (...args: any[]) => { agentCalls.push(args); return {} },
+    replacePermissionGroupKnowledgeBases: async (...args: any[]) => { kbCalls.push(args); return {} },
   }
   const { vm } = f.component(EDITOR, {
     'vue-i18n': i18n(),
-    'tdesign-vue-next': {
-      MessagePlugin: {
-        success() {}, warning() {}, info() {},
-        error: (message: string) => errors.push(message),
-      },
-    },
+    'tdesign-vue-next': simpleMessage(),
     '@/api/system/permissionGroups': api,
-    './permissionGroupErrors': { resolvePermissionGroupError: (error: any) => `resolved:${error.status}` },
+    './permissionGroupErrors': { resolvePermissionGroupError: () => 'resolved' },
   }, {
     group: deptGroup, tenantId: 7, agentOptions: [], knowledgeBaseOptions: [],
   })
@@ -345,6 +341,14 @@ test('部门组成员保存调用成员覆盖接口；失败映射为提示（AC
   await vm.saveMembers(['u1', 'u3'])
   assert.deepEqual(memberCalls, [[7, 'g-dept', ['u1', 'u3']]])
 
-  await vm.saveBindings()
-  assert.ok(errors.includes('resolved:403'), '绑定失败必须映射为中文提示')
+  // C-L2：没有任何用户改动时点击保存，不得对 agent / KB 发任何 PUT。
+  // 实现提示成功或静默 no-op 均可，这里只锁“零 PUT”，不锁 toast 文案。
+  const nodes = renderFrom(EDITOR_RENDER, vm)
+  const save = nodes.filter((node) => node.type === 't-button')
+    .find((node) => texts(node).includes('userManagement.permissionGroups.bindings.save'))!
+  assert.ok(save, '保存按钮必须存在')
+  save.props!.onClick()
+  await flush(); await flush()
+  assert.deepEqual(agentCalls, [], '无改动保存不得 PUT agent')
+  assert.deepEqual(kbCalls, [], '无改动保存不得 PUT KB')
 })
