@@ -173,6 +173,55 @@ test('搜索用户 → GET user-grants → 勾选后 PUT 全量 grants（AC-9）
   assert.equal(calls.getUserGrants.length, 2, '保存后必须重新载入该用户 grants')
 })
 
+/**
+ * T12 红用例：连续选择用户 A → B 时，A 的迟到响应不得覆盖 B。
+ * 期望：界面与保存提交的都是 B 的 grants；A 的结果必须丢弃。
+ */
+test('T12 红用例：A 的迟到 grants 不得覆盖后选的 B（AC-9）', async (t) => {
+  const pending = new Map<string, (value: unknown) => void>()
+  const USER_A = { ...USER, user_id: 'uA', email: 'a@example.com', username: '甲' }
+  const USER_B = { ...USER, user_id: 'uB', email: 'b@example.com', username: '乙' }
+  const { deps, calls } = makeDeps({
+    api: {
+      getUserGrants: (_tenantId: number | null, userId: string) =>
+        new Promise((resolve) => pending.set(userId, resolve)),
+    },
+  })
+  const vm = await mountGrants(t, deps)
+
+  const pendingA = vm.selectUser(USER_A)
+  await flush()
+  const pendingB = vm.selectUser(USER_B)
+  await flush()
+
+  // B 先返回：界面应为 B 的授权。
+  pending.get('uB')!({ user_id: 'uB', grants: [
+    { resource_type: 'agent', resource_id: 'b-agent' },
+    { resource_type: 'kb', resource_id: 'b-kb' },
+  ] })
+  await pendingB
+  await flush()
+  assert.deepEqual([...vm.agentIds], ['b-agent'])
+  assert.deepEqual([...vm.knowledgeBaseIds], ['b-kb'])
+
+  // A 后返回：必须丢弃，不能覆盖当前选中的 B。
+  pending.get('uA')!({ user_id: 'uA', grants: [
+    { resource_type: 'agent', resource_id: 'a-agent' },
+    { resource_type: 'kb', resource_id: 'a-kb' },
+  ] })
+  await pendingA
+  await flush()
+  assert.deepEqual([...vm.agentIds], ['b-agent'], 'A 的迟到响应不得写进界面')
+  assert.deepEqual([...vm.knowledgeBaseIds], ['b-kb'], 'A 的迟到响应不得写进界面')
+
+  // 保存时提交的也必须是当前用户 B 的 grants。
+  await vm.saveGrants()
+  assert.deepEqual(plain(calls.replaceUserGrants.at(-1)), [7, 'uB', [
+    { resource_type: 'agent', resource_id: 'b-agent' },
+    { resource_type: 'kb', resource_id: 'b-kb' },
+  ]])
+})
+
 test('移除全部例外后提交空 grants 并显示空态文案（AC-9）', async (t) => {
   const { deps, calls } = makeDeps({
     api: {
