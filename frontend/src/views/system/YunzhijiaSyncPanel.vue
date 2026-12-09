@@ -135,9 +135,11 @@ import YunzhijiaPreviewDialog from './YunzhijiaPreviewDialog.vue'
 import YunzhijiaModeTabs from './YunzhijiaModeTabs.vue'
 
 // 权限组概览只在有数据时渲染，按需加载以减小同步面板首屏体积。
-const YunzhijiaGroupOverview = defineAsyncComponent(
-  () => import('./YunzhijiaGroupOverview.vue'),
-)
+// 概览是只读次要信息：分块加载失败时留空继续，不拖垮整个同步面板。
+const YunzhijiaGroupOverview = defineAsyncComponent({
+  loader: () => import('./YunzhijiaGroupOverview.vue'),
+  errorComponent: { name: 'YunzhijiaGroupOverviewFallback', render: () => null },
+})
 
 const props = defineProps<{ tenantId?: number | null }>()
 

@@ -134,9 +134,9 @@ function onVisibleUpdate(visible: boolean) {
 async function submit() {
   if (submitting.value) return
   // formRef 未挂载时提前返回；不得用可选链静默跳过校验（A7）。
-  const form = formRef.value
-  if (!form) return
-  const valid = await form.validate()
+  const formInstance = formRef.value
+  if (!formInstance) return
+  const valid = await formInstance.validate()
   if (valid !== true) return
   submitting.value = true
   try {
