@@ -32,7 +32,7 @@
       <span>{{ t('userManagement.permissionGroups.loading') }}</span>
     </div>
     <t-empty v-else-if="groups.length === 0 && !loadError" :description="t('userManagement.permissionGroups.empty')" />
-    <template v-else>
+    <template v-else-if="groups.length > 0">
       <PermissionGroupList
         :groups="groups"
         :selected-id="selectedId"
