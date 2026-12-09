@@ -4446,6 +4446,7 @@ export default {
         errorSummary: '失败摘要',
         anomaliesTitle: '异常清单',
         anomaliesEmpty: '本轮无异常',
+        anomaliesEmptyFiltered: '当前筛选条件下无异常',
         filterAll: '全部类型',
         anomalyColumns: {
           kind: '类型',
@@ -9503,8 +9504,8 @@ export default {
       empty: '暂无权限组；部门组会随云之家同步自动创建。',
       resourcesFailed: 'agent 或知识库列表加载失败，绑定选择暂不可用。',
       allMembersDynamic: '全部成员',
-      allMembersExistsHint: '已存在全员组；全员组成员固定为所有在职成员，不能重复创建。',
-      deleteConfirm: '确定删除权限组「{name}」？其成员与绑定会一并删除，且不可恢复。',
+      allMembersExistsHint: '已存在全员组；全员组成员固定为所有在职 viewer（active viewer），不能重复创建。',
+      deleteConfirm: '确定删除权限组「{name}」？部门组会被云之家同步重建，仅绑定（agent/知识库）会丢失。',
       deleteConfirmButton: '删除',
       columns: {
         name: '组名',
@@ -9544,7 +9545,7 @@ export default {
         cancel: '取消',
       },
       warnings: {
-        departmentMembers: '部门组成员以云之家同步为准，手工增删会在下一次同步被覆盖；个别人请使用个人例外。',
+        departmentMembers: '云之家员工以同步为准：部门组成员随云之家同步覆盖，手工增删无效；非云之家账号不受影响，个别人请使用个人例外。',
         allMembersMembers: '全员组成员由系统动态展开，不能手工增删；可编辑 agent 与知识库绑定。',
       },
       members: {

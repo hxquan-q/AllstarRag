@@ -4853,6 +4853,7 @@ export default {
         errorSummary: '失敗概要',
         anomaliesTitle: '異常一覧',
         anomaliesEmpty: '今回の実行に異常はありません',
+        anomaliesEmptyFiltered: '現在のフィルターに一致する異常はありません',
         filterAll: 'すべての種類',
         anomalyColumns: {
           kind: '種類',
@@ -9504,8 +9505,8 @@ export default {
       empty: '権限グループはまだありません。部門グループは雲之家同期で自動作成されます。',
       resourcesFailed: 'agent またはナレッジベースの一覧を読み込めませんでした。バインド選択は利用できません。',
       allMembersDynamic: '全メンバー',
-      allMembersExistsHint: '全メンバーグループは既に存在します。メンバーはすべての有効なユーザーで固定のため、重複作成できません。',
-      deleteConfirm: '権限グループ「{name}」を削除しますか？メンバーとバインドも削除され、復元できません。',
+      allMembersExistsHint: '全メンバーグループは既に存在します。メンバーはすべての有効な viewer（active viewer）で固定のため、重複作成できません。',
+      deleteConfirm: '権限グループ「{name}」を削除しますか？部門グループは雲之家同期で再作成されるため、バインド（agent・ナレッジベース）のみ失われます。',
       deleteConfirmButton: '削除',
       columns: {
         name: 'グループ名',
@@ -9545,7 +9546,7 @@ export default {
         cancel: 'キャンセル',
       },
       warnings: {
-        departmentMembers: '部門グループのメンバーは雲之家同期に従います。手動の追加・削除は次回同期で上書きされます。個別の場合は個人例外を使用してください。',
+        departmentMembers: '雲之家の従業員は同期が優先です。部門グループのメンバーは次回同期で上書きされ、手動の追加・削除は反映されません。雲之家以外のアカウントは影響を受けません。個別の場合は個人例外を使用してください。',
         allMembersMembers: '全メンバーグループのメンバーはシステムが動的に展開し、手動編集できません。agent とナレッジベースのバインドは編集できます。',
       },
       members: {

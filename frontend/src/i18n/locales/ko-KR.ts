@@ -4444,6 +4444,7 @@ export default {
         errorSummary: '실패 요약',
         anomaliesTitle: '이상 목록',
         anomaliesEmpty: '이번 실행에는 이상이 없습니다',
+        anomaliesEmptyFiltered: '현재 필터와 일치하는 이상이 없습니다',
         filterAll: '전체 유형',
         anomalyColumns: {
           kind: '유형',
@@ -9504,8 +9505,8 @@ export default {
       empty: '권한 그룹이 없습니다. 부서 그룹은 Yunzhijia 동기화로 자동 생성됩니다.',
       resourcesFailed: 'agent 또는 지식베이스 목록을 불러오지 못했습니다. 바인딩 선택을 사용할 수 없습니다.',
       allMembersDynamic: '전체 구성원',
-      allMembersExistsHint: '전체 구성원 그룹이 이미 있습니다. 구성원은 모든 활성 사용자로 고정되어 중복 생성할 수 없습니다.',
-      deleteConfirm: '권한 그룹 "{name}"을(를) 삭제할까요? 구성원과 바인딩도 함께 삭제되며 복구할 수 없습니다.',
+      allMembersExistsHint: '전체 구성원 그룹이 이미 있습니다. 구성원은 모든 활성 viewer(active viewer)로 고정되어 중복 생성할 수 없습니다.',
+      deleteConfirm: '권한 그룹 "{name}"을(를) 삭제할까요? 부서 그룹은 Yunzhijia 동기화로 다시 생성되며, 바인딩(agent/지식베이스)만 사라집니다.',
       deleteConfirmButton: '삭제',
       columns: {
         name: '그룹 이름',
@@ -9545,7 +9546,7 @@ export default {
         cancel: '취소',
       },
       warnings: {
-        departmentMembers: '부서 그룹 구성원은 Yunzhijia 동기화를 따릅니다. 수동 추가/삭제는 다음 동기화에서 덮어쓰여집니다. 개별 사용자는 개인 예외를 사용하세요.',
+        departmentMembers: 'Yunzhijia 직원은 동기화를 기준으로 합니다. 부서 그룹 구성원은 다음 동기화에서 덮어쓰여지며 수동 추가/삭제는 반영되지 않습니다. Yunzhijia 계정이 아닌 사용자는 영향을 받지 않습니다. 개별 사용자는 개인 예외를 사용하세요.',
         allMembersMembers: '전체 구성원 그룹의 구성원은 시스템이 동적으로 펼치며 수동으로 편집할 수 없습니다. agent와 지식베이스 바인딩은 편집할 수 있습니다.',
       },
       members: {

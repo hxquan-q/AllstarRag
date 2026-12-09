@@ -31,7 +31,7 @@
       <t-loading size="small" />
       <span>{{ t('userManagement.permissionGroups.loading') }}</span>
     </div>
-    <t-empty v-else-if="groups.length === 0" :description="t('userManagement.permissionGroups.empty')" />
+    <t-empty v-else-if="groups.length === 0 && !loadError" :description="t('userManagement.permissionGroups.empty')" />
     <template v-else>
       <PermissionGroupList
         :groups="groups"
@@ -108,7 +108,7 @@ const selectedGroup = computed(
   () => groups.value.find((group) => group.id === selectedId.value) ?? null,
 )
 
-// 递增请求序号：页码/筛选连续变化时，迟到的旧响应不得覆盖新列表（A5）。
+// 递增请求序号：列表连续刷新时，迟到的旧响应不得覆盖新列表（A5）。
 let loadSeq = 0
 
 async function load() {

@@ -4853,6 +4853,7 @@ export default {
         errorSummary: 'Error summary',
         anomaliesTitle: 'Anomalies',
         anomaliesEmpty: 'No anomalies in this run',
+        anomaliesEmptyFiltered: 'No anomalies match the current filter',
         filterAll: 'All types',
         anomalyColumns: {
           kind: 'Type',
@@ -9510,8 +9511,8 @@ export default {
       empty: 'No permission groups yet. Department groups are created automatically by Yunzhijia sync.',
       resourcesFailed: 'Failed to load agents or knowledge bases; binding pickers are unavailable.',
       allMembersDynamic: 'All members',
-      allMembersExistsHint: 'An all-members group already exists. Its members are all active users, so it cannot be created twice.',
-      deleteConfirm: 'Delete permission group "{name}"? Its members and bindings will also be removed and cannot be restored.',
+      allMembersExistsHint: 'An all-members group already exists. Its members are all active viewers, so it cannot be created twice.',
+      deleteConfirm: 'Delete permission group "{name}"? Department groups are recreated by Yunzhijia sync; only bindings (agents and knowledge bases) will be lost.',
       deleteConfirmButton: 'Delete',
       columns: {
         name: 'Group name',
@@ -9551,7 +9552,7 @@ export default {
         cancel: 'Cancel',
       },
       warnings: {
-        departmentMembers: 'Department group members follow Yunzhijia sync. Manual changes are overwritten by the next sync; use personal exceptions for individuals.',
+        departmentMembers: 'Membership of Yunzhijia employees in department groups follows Yunzhijia sync; manual changes are overwritten by the next sync. Non-Yunzhijia accounts are unaffected. Use personal exceptions for individuals.',
         allMembersMembers: 'All-members group membership is expanded dynamically and cannot be edited. Agent and knowledge base bindings remain editable.',
       },
       members: {

@@ -173,7 +173,9 @@ func indexActiveEmployees(
 	return indexed
 }
 
-// countTransferred 只统计已有本地账号（user_id 非空）且部门发生变化的人。
+// countTransferred 只统计已有本地账号（user_id 非空）、未被封禁且部门
+// 发生变化的人，即「部门字段变化的已开号人数」。blocked 员工上游部门变化
+// 每轮都会命中，必须跳过，否则会被重复计入调岗数。
 func countTransferred(
 	active []yunzhijia.Employee,
 	oldEmployees map[string]*types.YunzhijiaEmployee,
@@ -181,7 +183,7 @@ func countTransferred(
 	count := 0
 	for _, employee := range active {
 		old, ok := oldEmployees[employee.OpenID]
-		if !ok || old.UserID == nil {
+		if !ok || old.UserID == nil || old.Blocked {
 			continue
 		}
 		if strings.TrimSpace(old.Department) != strings.TrimSpace(employee.Department) {

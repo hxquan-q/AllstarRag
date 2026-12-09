@@ -22,6 +22,7 @@
       </div>
       <t-table
         v-if="filteredAnomalies.length > 0"
+        :key="kindFilter"
         class="yzj-mode__table"
         :data="filteredAnomalies"
         :columns="anomalyColumns"
@@ -39,7 +40,7 @@
           <span class="yzj-mode__ellipsis" :title="row.detail || ''">{{ row.detail || '—' }}</span>
         </template>
       </t-table>
-      <t-empty v-else :description="t('system.globalSettings.yunzhijiaSync.anomaliesEmpty')" />
+      <t-empty v-else :description="anomaliesEmptyText" />
     </template>
 
     <template v-else>
@@ -143,6 +144,12 @@ const filteredAnomalies = computed(() =>
   kindFilter.value === 'all'
     ? props.anomalies
     : props.anomalies.filter((item) => item.kind === kindFilter.value),
+)
+// 筛选后 0 条与「本轮无异常」语义不同：前者只表示当前筛选无匹配。
+const anomaliesEmptyText = computed(() =>
+  kindFilter.value === 'all'
+    ? t('system.globalSettings.yunzhijiaSync.anomaliesEmpty')
+    : t('system.globalSettings.yunzhijiaSync.anomaliesEmptyFiltered'),
 )
 const kindFilterOptions = computed(() => [
   { label: t('system.globalSettings.yunzhijiaSync.filterAll'), value: 'all' },

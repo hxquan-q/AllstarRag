@@ -228,10 +228,12 @@ func (s *YunzhijiaSyncService) applyActive(
 		return []types.YunzhijiaSyncAnomaly{blockedSkippedAnomaly(persisted)}
 	}
 	result, err := s.lifecycle.ApplyEmployee(ctx, persisted)
+	// 先计数再记异常：账号已开但后续步骤失败时返回 Created+err，开号数
+	// 不能少算；返回 None 时 add 自然不计（L2）。
+	counters.add(result)
 	if err != nil {
 		return []types.YunzhijiaSyncAnomaly{lifecycleAnomaly(persisted, err)}
 	}
-	counters.add(result)
 	return nil
 }
 

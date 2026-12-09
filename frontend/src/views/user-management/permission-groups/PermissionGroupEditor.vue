@@ -62,7 +62,7 @@
     <MemberSelectDialog
       :visible="memberDialogVisible"
       :tenant-id="tenantId"
-      :member-ids="group.member_ids"
+      :member-ids="memberIdsForDialog"
       :submitting="memberSaving"
       @close="memberDialogVisible = false"
       @confirm="saveMembers"
@@ -71,7 +71,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { MessagePlugin } from 'tdesign-vue-next'
 import {
@@ -100,25 +100,38 @@ const localKnowledgeBaseIds = ref<string[]>([])
 const memberDialogVisible = ref(false)
 const saving = ref(false)
 const memberSaving = ref(false)
+// 最近一次保存成功的成员：列表重拉前重开弹窗时优先用它（L3）。
+const lastSavedMemberIds = ref<string[] | null>(null)
 
+const memberIdsForDialog = computed(
+  () => lastSavedMemberIds.value ?? props.group.member_ids,
+)
+
+// 只在组 id 变化时重置勾选：父层同 id 重拉列表不得清掉未保存的选择（L4）。
 watch(
-  () => props.group,
-  (group) => {
-    localAgentIds.value = [...group.agent_ids]
-    localKnowledgeBaseIds.value = [...group.knowledge_base_ids]
+  () => props.group.id,
+  () => {
+    localAgentIds.value = [...props.group.agent_ids]
+    localKnowledgeBaseIds.value = [...props.group.knowledge_base_ids]
+    lastSavedMemberIds.value = null
   },
   { immediate: true },
 )
 
 async function saveBindings() {
   if (saving.value) return
+  // 首个 await 前快照：保存中切组时，两次 PUT 都必须落在开始时选中的组与
+  // 勾选上，不能把 A 的 KB 改动丢掉、把 B 的未保存勾选写库（M1）。
+  const groupId = props.group.id
+  const agentIds = [...localAgentIds.value]
+  const knowledgeBaseIds = [...localKnowledgeBaseIds.value]
   saving.value = true
   try {
-    await replacePermissionGroupAgents(props.tenantId, props.group.id, localAgentIds.value)
+    await replacePermissionGroupAgents(props.tenantId, groupId, agentIds)
     await replacePermissionGroupKnowledgeBases(
       props.tenantId,
-      props.group.id,
-      localKnowledgeBaseIds.value,
+      groupId,
+      knowledgeBaseIds,
     )
     MessagePlugin.success(t('userManagement.permissionGroups.bindings.saveSuccess'))
     emit('saved')
@@ -136,7 +149,10 @@ async function saveMembers(memberIds: string[]) {
   if (memberSaving.value) return
   memberSaving.value = true
   try {
-    await replacePermissionGroupMembers(props.tenantId, props.group.id, memberIds)
+    const groupId = props.group.id
+    await replacePermissionGroupMembers(props.tenantId, groupId, memberIds)
+    // 列表重拉前重开弹窗也要显示刚保存的成员（L3）。
+    lastSavedMemberIds.value = [...memberIds]
     MessagePlugin.success(t('userManagement.permissionGroups.toasts.membersSaved'))
     memberDialogVisible.value = false
     emit('saved')

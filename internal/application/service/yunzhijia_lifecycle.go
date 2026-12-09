@@ -66,12 +66,15 @@ func (l *YunzhijiaLifecycle) ApplyEmployee(
 		if err != nil {
 			return types.YunzhijiaAccountResultNone, err
 		}
-		// 开号与部门组写入属于同一次 ApplyEmployee 处理单元；组写入失败
-		// 向上传递，由同步记 provision_failed，下一轮幂等重试。
+		// 开号与部门组写入属于同一次 ApplyEmployee 处理单元；账号已经创建，
+		// 组写入失败也要返回 Created，让同步如实计入开号数，并记录
+		// 「账号已开、组写入失败」的异常，下一轮幂等重试组写入。
 		if err := l.syncDepartmentGroups(
 			ctx, employee.TenantID, user.ID, employee.Department,
 		); err != nil {
-			return types.YunzhijiaAccountResultNone, err
+			return types.YunzhijiaAccountResultCreated, fmt.Errorf(
+				"账号已开，部门组写入失败: %w", err,
+			)
 		}
 		return types.YunzhijiaAccountResultCreated, nil
 	}

@@ -4446,6 +4446,7 @@ export default {
         errorSummary: '失敗摘要',
         anomaliesTitle: '異常清單',
         anomaliesEmpty: '本輪無異常',
+        anomaliesEmptyFiltered: '目前篩選條件下無異常',
         filterAll: '全部類型',
         anomalyColumns: {
           kind: '類型',
@@ -9500,8 +9501,8 @@ export default {
       empty: '暫無權限組；部門組會隨雲之家同步自動建立。',
       resourcesFailed: 'agent 或知識庫清單載入失敗，綁定選擇暫不可用。',
       allMembersDynamic: '全部成員',
-      allMembersExistsHint: '已存在全員組；全員組成員固定為所有在職成員，不能重複建立。',
-      deleteConfirm: '確定刪除權限組「{name}」？其成員與綁定會一併刪除，且不可復原。',
+      allMembersExistsHint: '已存在全員組；全員組成員固定為所有在職 viewer（active viewer），不能重複建立。',
+      deleteConfirm: '確定刪除權限組「{name}」？部門組會被雲之家同步重建，僅綁定（agent/知識庫）會遺失。',
       deleteConfirmButton: '刪除',
       columns: {
         name: '組名',
@@ -9541,7 +9542,7 @@ export default {
         cancel: '取消',
       },
       warnings: {
-        departmentMembers: '部門組成員以雲之家同步為準，手動增刪會在下一次同步被覆蓋；個別人請使用個人例外。',
+        departmentMembers: '雲之家員工以同步為準：部門組成員隨雲之家同步覆蓋，手動增刪無效；非雲之家帳號不受影響，個別人請使用個人例外。',
         allMembersMembers: '全員組成員由系統動態展開，不能手動增刪；可編輯 agent 與知識庫綁定。',
       },
       members: {
