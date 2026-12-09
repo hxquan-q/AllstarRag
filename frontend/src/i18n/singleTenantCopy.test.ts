@@ -3,7 +3,7 @@
  *
  * 断言：
  * - 6 个 locale 的 `singleTenant.*` 键集合一致、值非空、中文不带「空间」；
- *   zh-CN 关键值符合口径（拥有者 / 本系统 / 系统 / 所有权）；
+ *   zh-CN 关键值符合口径（普通管理员 / 本系统 / 系统 / 所有权）；
  * - 每个 `singleTenant.*` 键都在非 locale 源码中被引用；
  * - 旧 key 全部保留（关闭开关恢复原文案）；
  * - 角色名、资源徽标、用户管理（新增/邀请/封禁/交接/操作日志）、成员页辅助
@@ -65,7 +65,7 @@ test('C1/C7 六个 locale 的 singleTenant.* 键集合一致且值非空', () =>
 })
 
 test('C1/C2/C6 zh-CN 关键文案符合「系统」口径', () => {
-  assert.equal(zhCN.singleTenant.role.owner, '拥有者')
+  assert.equal(zhCN.singleTenant.role.owner, '普通管理员')
   assert.equal(zhCN.singleTenant.resourceOrigin.tenant, '本系统')
   assert.equal(zhCN.singleTenant.resourceOrigin.tenantTooltip, '本系统其他成员创建')
   assert.equal(zhCN.singleTenant.tenantMember.listTitle, '成员')
@@ -74,6 +74,13 @@ test('C1/C2/C6 zh-CN 关键文案符合「系统」口径', () => {
   assert.match(zhCN.singleTenant.userManagement.banBody, /已登录的会话.*失效/, '封禁文案须说明已登录会话失效')
   assert.match(zhCN.singleTenant.userManagement.addUserCreated, /本系统/)
   assert.match(zhCN.singleTenant.tenantMember.sectionDescription, /本系统/)
+})
+
+test('C1/P3-E2E 单租户 owner 标签在 6 locale 都与「普通管理员」一致', () => {
+  for (const [locale, bundle] of Object.entries(LOCALES)) {
+    assert.equal(bundle.singleTenant.role.owner, bundle.userManagement.roles.admin,
+      `${locale} 单租户 owner 应显示为普通管理员`)
+  }
 })
 
 test('C1 中文 singleTenant 文案不再出现「空间」字样（简体/繁体）', () => {
@@ -103,7 +110,7 @@ test('C9 旧 key 保留，关闭开关可恢复原文案', () => {
 // ---------------- 真实组件/函数文案选择 ----------------
 
 const T_MAP: Record<string, string> = {
-  'singleTenant.role.owner': '拥有者',
+  'singleTenant.role.owner': '普通管理员',
   'userManagement.roles.owner': '空间拥有者',
   'userManagement.roles.admin': '普通管理员',
   'userManagement.roles.viewer': '游客',
@@ -184,8 +191,8 @@ function evaluate(file: URL, names: string[], expression: string, deps: Record<s
   return exports.__result
 }
 
-test('C3 用户表格角色名：singleTenant=true → 拥有者；false → 空间拥有者', () => {
-  assert.equal(roleLabel('owner', tStub, true), '拥有者')
+test('C3 用户表格角色名：singleTenant=true → 普通管理员；false → 空间拥有者', () => {
+  assert.equal(roleLabel('owner', tStub, true), '普通管理员')
   assert.equal(roleLabel('owner', tStub, false), '空间拥有者')
   assert.equal(roleLabel('owner', tStub), '空间拥有者', '默认参数保持旧行为')
   assert.equal(roleLabel('admin', tStub, true), '普通管理员')
@@ -209,7 +216,7 @@ test('C3 useRoleLabel.formatRole 同口径（成员页/菜单）', () => {
     })
     return exports.useRoleLabel().formatRole
   }
-  assert.equal(run(true)('owner'), '拥有者')
+  assert.equal(run(true)('owner'), '普通管理员')
   assert.equal(run(false)('owner'), '空间拥有者')
 })
 
@@ -265,14 +272,14 @@ test('C4 邀请链接说明：true → 本系统；false → 本空间', () => {
       props: { singleTenant },
     },
   )
-  assert.equal(labels(true).owner, '拥有者')
+  assert.equal(labels(true).owner, '普通管理员')
   assert.equal(labels(false).owner, '空间拥有者')
   const source = readFileSync(FILE, 'utf8')
   assert.match(source, /singleTenant\.userManagement\.inviteLinksDesc/)
   assert.match(source, /userManagement\.invites\.linksDesc/)
 })
 
-test('C3 操作日志角色名：true → 拥有者；false → 空间拥有者', () => {
+test('C3 操作日志角色名：true → 普通管理员；false → 空间拥有者', () => {
   const FILE = new URL('../views/user-management/OperationLog.vue', import.meta.url)
   const label = (singleTenant: boolean, role: string) => evaluate(
     FILE, ['roleLabel'], `roleLabel(${JSON.stringify(role)})`, {
@@ -280,7 +287,7 @@ test('C3 操作日志角色名：true → 拥有者；false → 空间拥有者'
       props: { singleTenant },
     },
   )
-  assert.equal(label(true, 'owner'), '拥有者')
+  assert.equal(label(true, 'owner'), '普通管理员')
   assert.equal(label(false, 'owner'), '空间拥有者')
   assert.equal(label(true, 'viewer'), '游客')
 })
@@ -340,7 +347,7 @@ test('C6 成员页说明/权限/移除/建号：true → 系统口径；false �
   const expectedOn = {
     section: '当前系统',
     permissions: '每个角色在当前系统内能做的事情',
-    owner: '拥有者',
+    owner: '普通管理员',
     admin: '普通管理员',
     manage: '修改系统配置',
     readAll: '查看系统内容',
