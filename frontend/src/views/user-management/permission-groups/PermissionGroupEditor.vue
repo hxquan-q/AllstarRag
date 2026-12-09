@@ -165,16 +165,16 @@ watch(
 
 async function saveBindings() {
   if (saving.value) return
+  // 没有任何用户改动时直接返回，不对 agent / KB 发任何 PUT（C-L2）。
+  if (!agentDirty.value && !kbDirty.value) return
   // 首个 await 前快照：保存中切组时，两次 PUT 都必须落在开始时选中的组与
   // 勾选上，不能把 A 的 KB 改动丢掉、把 B 的未保存勾选写库（M1）。
   const groupId = props.group.id
   const agentIds = [...localAgentIds.value]
   const knowledgeBaseIds = [...localKnowledgeBaseIds.value]
-  // 只提交用户改动过的类别（C-L2）。两类都没改动时保留旧的“整组保存”
-  // 语义（既有保存守卫用例依赖点击保存即落库）。
-  const noDirty = !agentDirty.value && !kbDirty.value
-  const putAgents = agentDirty.value || noDirty
-  const putKnowledgeBases = kbDirty.value || noDirty
+  // 只提交用户改动过的类别（C-L2）。
+  const putAgents = agentDirty.value
+  const putKnowledgeBases = kbDirty.value
   saving.value = true
   try {
     if (putAgents) {
