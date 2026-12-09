@@ -9504,7 +9504,7 @@ export default {
       empty: '暂无权限组；部门组会随云之家同步自动创建。',
       resourcesFailed: 'agent 或知识库列表加载失败，绑定选择暂不可用。',
       allMembersDynamic: '全部成员',
-      allMembersExistsHint: '已存在全员组；全员组成员固定为所有在职 viewer（active viewer），不能重复创建。',
+      allMembersExistsHint: '已存在全员组；全员组成员固定为所有正常状态的游客账号（含非云之家账号），不能重复创建。',
       deleteConfirm: '确定删除权限组「{name}」？若云之家仍有该部门，同步会重建该组；绑定（agent/知识库）不会恢复。',
       deleteConfirmButton: '删除',
       columns: {

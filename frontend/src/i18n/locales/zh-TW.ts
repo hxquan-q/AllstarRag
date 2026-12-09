@@ -9501,7 +9501,7 @@ export default {
       empty: '暫無權限組；部門組會隨雲之家同步自動建立。',
       resourcesFailed: 'agent 或知識庫清單載入失敗，綁定選擇暫不可用。',
       allMembersDynamic: '全部成員',
-      allMembersExistsHint: '已存在全員組；全員組成員固定為所有在職 viewer（active viewer），不能重複建立。',
+      allMembersExistsHint: '已存在全員組；全員組成員固定為所有正常狀態的遊客帳號（含非雲之家帳號），不能重複建立。',
       deleteConfirm: '確定刪除權限組「{name}」？若雲之家仍有該部門，同步會重建該組；綁定（agent/知識庫）不會恢復。',
       deleteConfirmButton: '刪除',
       columns: {
