@@ -223,7 +223,13 @@ type agentConfigRow struct {
 }
 
 func loadTargetAgentConfigs(env *Env) ([]agentRow, error) {
-	query := env.DB.Table("custom_agents").Select("id, config").
+	configExpr := "'{}'"
+	if hasConfig, err := tableHasColumn(env, "custom_agents", "config"); err != nil {
+		return nil, err
+	} else if hasConfig {
+		configExpr = "config"
+	}
+	query := env.DB.Table("custom_agents").Select("id, " + configExpr + " AS config").
 		Where("tenant_id = ?", env.TargetTenantID)
 	if hasDeleted, err := tableHasColumn(env, "custom_agents", "deleted_at"); err != nil {
 		return nil, err

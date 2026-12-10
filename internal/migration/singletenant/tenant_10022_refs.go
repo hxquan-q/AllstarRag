@@ -322,8 +322,8 @@ func loadSourceAgents(env *Env) ([]agentRow, error) {
 	}
 	var rows []agentRow
 	err = env.DB.Table("custom_agents").
-		Select("id, " + nameExpr + " AS name, " + configExpr + " AS config, " +
-			builtinExpr + " AS is_builtin, " + deletedExpr + " AS deleted").
+		Select("id, "+nameExpr+" AS name, "+configExpr+" AS config, "+
+			builtinExpr+" AS is_builtin, "+deletedExpr+" AS deleted").
 		Where("tenant_id = ?", env.SourceSpaceTenantID).
 		Order("id").Scan(&rows).Error
 	if err != nil {
