@@ -89,12 +89,38 @@ func verifyPlanResidual(env *Env, plan *tenant10022Plan) error {
 }
 
 func countNonBuiltinAgents(env *Env, tenantID uint64) (int64, error) {
+	exists, err := tableExists(env, "custom_agents")
+	if err != nil || !exists {
+		return 0, err
+	}
 	var n int64
-	err := env.DB.Table("custom_agents").
+	err = env.DB.Table("custom_agents").
 		Where("tenant_id = ? AND is_builtin = ? AND deleted_at IS NULL", tenantID, false).
 		Count(&n).Error
 	if err != nil {
 		return 0, fmt.Errorf("统计自定义 agent 失败：%w", err)
 	}
 	return n, nil
+}
+
+func countSourceAgents(env *Env) (int64, error) {
+	return countNonBuiltinAgents(env, env.SourceSpaceTenantID)
+}
+
+func missingTenant10022Tables(env *Env) ([]string, error) {
+	required := []string{
+		"knowledge_bases", "knowledges", "chunks", "resources",
+		"resource_bindings", "custom_agents",
+	}
+	var missing []string
+	for _, table := range required {
+		exists, err := tableExists(env, table)
+		if err != nil {
+			return nil, err
+		}
+		if !exists {
+			missing = append(missing, table)
+		}
+	}
+	return missing, nil
 }

@@ -58,6 +58,20 @@ func RunMigrate10022(ctx context.Context, env *Env) (StepResult, error) {
 	if env.SourceSpaceTenantID == env.TargetTenantID {
 		return StepResult{}, fmt.Errorf("源空间与目标空间相同（%d），无需迁移", env.SourceSpaceTenantID)
 	}
+	missing, err := missingTenant10022Tables(env)
+	if err != nil {
+		return StepResult{}, err
+	}
+	if len(missing) > 0 {
+		if env.DryRun {
+			return StepResult{
+				Counts: map[string]int64{"schema_missing_tables": int64(len(missing))},
+				Notes:  []string{"schema 缺少 " + strings.Join(missing, ",") + "，dry-run 只记录"},
+			}, nil
+		}
+		return StepResult{}, fmt.Errorf("表 %s 不存在，无法执行 migrate-10022",
+			strings.Join(missing, ", "))
+	}
 	plan, err := buildTenant10022Plan(env)
 	if err != nil {
 		return StepResult{}, err
@@ -72,19 +86,6 @@ func RunMigrate10022(ctx context.Context, env *Env) (StepResult, error) {
 }
 
 func buildTenant10022Plan(env *Env) (*tenant10022Plan, error) {
-	required := []string{
-		"knowledge_bases", "knowledges", "chunks", "resources",
-		"resource_bindings", "custom_agents",
-	}
-	for _, table := range required {
-		exists, err := tableExists(env, table)
-		if err != nil {
-			return nil, err
-		}
-		if !exists {
-			return nil, fmt.Errorf("表 %s 不存在，无法执行 migrate-10022", table)
-		}
-	}
 	plan := &tenant10022Plan{
 		Tables:      map[string]tablePlan{},
 		VectorRemap: map[string]string{},

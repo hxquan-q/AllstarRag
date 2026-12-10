@@ -156,6 +156,14 @@ func checkT16Vectors(
 
 // checkAgentDangling 校验 10024 自定义 agent 的 KB/模型/MCP/skill/沙箱引用。
 func checkAgentDangling(env *Env, report *preflightReport) error {
+	exists, err := tableExists(env, "custom_agents")
+	if err != nil {
+		return err
+	}
+	if !exists {
+		report.add("T16 agent 依赖", checkWarn, "custom_agents 表不存在，跳过")
+		return nil
+	}
 	rows, err := loadTargetAgentConfigs(env)
 	if err != nil {
 		return err
@@ -325,10 +333,18 @@ func checkBootstrapGroups(env *Env, report *preflightReport) error {
 		report.add("全员组", checkFail, err.Error())
 		return nil
 	}
+	_, groupStarted, err := completedStepCounts(env, "bootstrap-groups")
+	if err != nil {
+		return err
+	}
 	status := checkPass
 	detail := "已存在"
 	if groupID == "" {
-		status, detail = checkFail, "10024 缺少 is_all_members=true 的全员组"
+		if groupStarted {
+			status, detail = checkFail, "10024 缺少 is_all_members=true 的全员组"
+		} else {
+			status, detail = checkWarn, "尚未执行 bootstrap-groups；全员组缺失"
+		}
 	}
 	report.add("全员组", status, detail)
 	var unboundKB int64
@@ -343,6 +359,9 @@ func checkBootstrapGroups(env *Env, report *preflightReport) error {
 	status = checkPass
 	if unboundKB > 0 {
 		status = checkFail
+		if !groupStarted {
+			status = checkWarn
+		}
 	}
 	report.add("KB 权限组绑定", status, fmt.Sprintf("10024 下未绑定任何权限组的 KB %d 个", unboundKB))
 	var boundAgents int64

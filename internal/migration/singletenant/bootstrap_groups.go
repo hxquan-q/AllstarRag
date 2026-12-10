@@ -186,6 +186,14 @@ func boolCount(value bool) int64 {
 
 // checkT16Migration 校验 T16 结果：源残留、KB 引用、路径前缀、向量、agent 依赖。
 func checkT16Migration(ctx context.Context, env *Env, report *preflightReport) error {
+	exists, err := tableExists(env, "knowledge_bases")
+	if err != nil {
+		return err
+	}
+	if !exists {
+		report.add("T16 迁移", checkWarn, "knowledge_bases 表不存在，跳过 T16 检查")
+		return nil
+	}
 	metadata, hasMetadata, err := completedStepCounts(env, "migrate-10022")
 	if err != nil {
 		return err
@@ -225,7 +233,7 @@ func checkT16Residual(env *Env, report *preflightReport, hasMetadata bool) error
 		}
 		report.add("T16 残留 "+table, status, fmt.Sprintf("%d 行仍归属 %d", n, env.SourceSpaceTenantID))
 	}
-	agents, err := countNonBuiltinAgents(env, env.SourceSpaceTenantID)
+	agents, err := countSourceAgents(env)
 	if err != nil {
 		return err
 	}
