@@ -129,15 +129,7 @@ func sqlitePath() string {
 // 默认严格模式（apply）：读不到 system_identifier 时 fail-closed。
 // 只读命令传 readOnly=true：描述写 sysid=<不可读>、identity 留空，不返回错误，
 // 让 preflight/verify 继续诊断；preflight 自己会把 sysid 不可读报 FAIL。
-//
-// 这里保留可变参数只为兼容已有 2 参调用点；实际逻辑是 connectionInfo 的普通 bool。
 func ConnectionInfo(
-	db *gorm.DB, dialect Dialect, readOnly ...bool,
-) (description, identity string, err error) {
-	return connectionInfo(db, dialect, len(readOnly) > 0 && readOnly[0])
-}
-
-func connectionInfo(
 	db *gorm.DB, dialect Dialect, readOnly bool,
 ) (description, identity string, err error) {
 	if dialect == DialectSQLite {
