@@ -93,11 +93,19 @@ func countNonBuiltinAgents(env *Env, tenantID uint64) (int64, error) {
 	if err != nil || !exists {
 		return 0, err
 	}
+	query := env.DB.Table("custom_agents").Where("tenant_id = ?", tenantID)
+	if hasBuiltin, err := tableHasColumn(env, "custom_agents", "is_builtin"); err != nil {
+		return 0, err
+	} else if hasBuiltin {
+		query = query.Where("is_builtin = ?", false)
+	}
+	if hasDeleted, err := tableHasColumn(env, "custom_agents", "deleted_at"); err != nil {
+		return 0, err
+	} else if hasDeleted {
+		query = query.Where("deleted_at IS NULL")
+	}
 	var n int64
-	err = env.DB.Table("custom_agents").
-		Where("tenant_id = ? AND is_builtin = ? AND deleted_at IS NULL", tenantID, false).
-		Count(&n).Error
-	if err != nil {
+	if err := query.Count(&n).Error; err != nil {
 		return 0, fmt.Errorf("统计自定义 agent 失败：%w", err)
 	}
 	return n, nil

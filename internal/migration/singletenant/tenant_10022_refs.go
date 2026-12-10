@@ -1,8 +1,6 @@
 package singletenant
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"sort"
@@ -293,9 +291,39 @@ func loadKBConfigPaths(env *Env, ids []string) ([]kbConfigPathRow, error) {
 }
 
 func loadSourceAgents(env *Env) ([]agentRow, error) {
+	hasBuiltin, err := tableHasColumn(env, "custom_agents", "is_builtin")
+	if err != nil {
+		return nil, err
+	}
+	hasDeleted, err := tableHasColumn(env, "custom_agents", "deleted_at")
+	if err != nil {
+		return nil, err
+	}
+	hasName, err := tableHasColumn(env, "custom_agents", "name")
+	if err != nil {
+		return nil, err
+	}
+	hasConfig, err := tableHasColumn(env, "custom_agents", "config")
+	if err != nil {
+		return nil, err
+	}
+	builtinExpr, deletedExpr, nameExpr, configExpr := "0", "0", "''", "'{}'"
+	if hasBuiltin {
+		builtinExpr = "is_builtin"
+	}
+	if hasDeleted {
+		deletedExpr = "(deleted_at IS NOT NULL)"
+	}
+	if hasName {
+		nameExpr = "name"
+	}
+	if hasConfig {
+		configExpr = "config"
+	}
 	var rows []agentRow
-	err := env.DB.Table("custom_agents").
-		Select("id, name, config, is_builtin, (deleted_at IS NOT NULL) AS deleted").
+	err = env.DB.Table("custom_agents").
+		Select("id, " + nameExpr + " AS name, " + configExpr + " AS config, " +
+			builtinExpr + " AS is_builtin, " + deletedExpr + " AS deleted").
 		Where("tenant_id = ?", env.SourceSpaceTenantID).
 		Order("id").Scan(&rows).Error
 	if err != nil {
@@ -414,43 +442,6 @@ func parseAgentDependencies(rows []agentRow) agentDependencies {
 	sort.Strings(deps.SandboxIDs)
 	sort.Strings(deps.SkillNames)
 	return deps
-}
-
-// resourceLocationHash 与 internal/application/service.resourceLocationHash
-// 使用同一算法（sha256 → 64 位十六进制），保证 location_hash 可重算。
-func resourceLocationHash(path string) string {
-	sum := sha256.Sum256([]byte(path))
-	return hex.EncodeToString(sum[:])
-}
-
-// kbNameHashKey 把 KB 名映射成 metadata 里的稳定计数字段，避免在步骤表
-// 存字符串 ID；verify 用它确认目标空间存在同名 KB。
-func kbNameHashKey(name string) string {
-	sum := sha256.Sum256([]byte(name))
-	return "kb_" + hex.EncodeToString(sum[:])[:12]
-}
-
-func countEmbeddings(env *Env, query string, args ...any) (int64, error) {
-	exists, err := tableExists(env, "embeddings")
-	if err != nil || !exists {
-		return 0, err
-	}
-	var n int64
-	db := env.DB.Table("embeddings")
-	if query != "" {
-		db = db.Where(query, args...)
-	}
-	if err := db.Count(&n).Error; err != nil {
-		return 0, fmt.Errorf("统计 embeddings 失败：%w", err)
-	}
-	return n, nil
-}
-
-func embeddingCountForKBs(env *Env, ids []string) (int64, error) {
-	if len(ids) == 0 {
-		return 0, nil
-	}
-	return countEmbeddings(env, "knowledge_base_id IN ?", ids)
 }
 
 // remapVectorStore 把 10022 KB 的 vector_store_id 映射到 10024 的等价实例。

@@ -223,12 +223,20 @@ type agentConfigRow struct {
 }
 
 func loadTargetAgentConfigs(env *Env) ([]agentRow, error) {
+	query := env.DB.Table("custom_agents").Select("id, config").
+		Where("tenant_id = ?", env.TargetTenantID)
+	if hasDeleted, err := tableHasColumn(env, "custom_agents", "deleted_at"); err != nil {
+		return nil, err
+	} else if hasDeleted {
+		query = query.Where("deleted_at IS NULL")
+	}
+	if hasBuiltin, err := tableHasColumn(env, "custom_agents", "is_builtin"); err != nil {
+		return nil, err
+	} else if hasBuiltin {
+		query = query.Where("is_builtin = ?", false)
+	}
 	var rows []agentConfigRow
-	err := env.DB.Table("custom_agents").Select("id, config").
-		Where("tenant_id = ? AND deleted_at IS NULL AND is_builtin = ?",
-			env.TargetTenantID, false).
-		Order("id").Scan(&rows).Error
-	if err != nil {
+	if err := query.Order("id").Scan(&rows).Error; err != nil {
 		return nil, fmt.Errorf("读取目标 agent 配置失败：%w", err)
 	}
 	out := make([]agentRow, 0, len(rows))

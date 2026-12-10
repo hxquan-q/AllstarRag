@@ -115,11 +115,19 @@ func listTargetIDs(env *Env, table string) ([]string, error) {
 }
 
 func listCustomAgentIDs(env *Env) ([]string, error) {
+	query := env.DB.Table("custom_agents").Where("tenant_id = ?", env.TargetTenantID)
+	if hasDeleted, err := tableHasColumn(env, "custom_agents", "deleted_at"); err != nil {
+		return nil, err
+	} else if hasDeleted {
+		query = query.Where("deleted_at IS NULL")
+	}
+	if hasBuiltin, err := tableHasColumn(env, "custom_agents", "is_builtin"); err != nil {
+		return nil, err
+	} else if hasBuiltin {
+		query = query.Where("is_builtin = ?", false)
+	}
 	var ids []string
-	err := env.DB.Table("custom_agents").
-		Where("tenant_id = ? AND deleted_at IS NULL AND is_builtin = ?", env.TargetTenantID, false).
-		Order("id").Pluck("id", &ids).Error
-	if err != nil {
+	if err := query.Order("id").Pluck("id", &ids).Error; err != nil {
 		return nil, fmt.Errorf("读取目标自定义 agent 失败：%w", err)
 	}
 	return ids, nil
