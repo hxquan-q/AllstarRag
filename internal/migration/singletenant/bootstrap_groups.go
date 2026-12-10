@@ -277,9 +277,33 @@ func checkT16Migration(ctx context.Context, env *Env, report *preflightReport) e
 }
 
 func checkT16Residual(env *Env, report *preflightReport, hasMetadata bool, kbIDs []string) error {
-	if err := checkSourceResidual(env, report, "resources", "resource_bindings"); err != nil {
+	residualResources, err := countMigratableResources(env)
+	if err != nil {
 		return err
 	}
+	report.count("source_resources", residualResources)
+	status := checkPass
+	if residualResources > 0 {
+		status = checkFail
+	}
+	report.add("T16 残留 resources", status,
+		fmt.Sprintf("%d 个活动可迁移资源仍归属 %d（会话附件/软删行不计）",
+			residualResources, env.SourceSpaceTenantID))
+	resourceIDs, err := migratableResourceIDs(env)
+	if err != nil {
+		return err
+	}
+	residualBindings, err := countResourceBindings(env, env.SourceSpaceTenantID, resourceIDs)
+	if err != nil {
+		return err
+	}
+	report.count("source_resource_bindings", residualBindings)
+	status = checkPass
+	if residualBindings > 0 {
+		status = checkFail
+	}
+	report.add("T16 残留 resource_bindings", status,
+		fmt.Sprintf("%d 行仍归属 %d", residualBindings, env.SourceSpaceTenantID))
 	for _, table := range kbScopedTenantTables {
 		exists, err := tableExists(env, table)
 		if err != nil || !exists {

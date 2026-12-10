@@ -205,6 +205,37 @@ func loadResourcePaths(env *Env) ([]resourcePathRow, error) {
 	return rows, nil
 }
 
+func migratableResourceIDs(env *Env) ([]string, error) {
+	excluded := env.DB.Table("resource_bindings").
+		Select("1").Where("resource_bindings.resource_id = resources.id").
+		Where("resource_bindings.owner_type IN ?", []string{
+			types.ResourceOwnerMessage, types.ResourceOwnerTemporaryDocument,
+		})
+	var ids []string
+	err := env.DB.Table("resources").
+		Where("tenant_id = ? AND deleted_at IS NULL", env.SourceSpaceTenantID).
+		Where("NOT EXISTS (?)", excluded).
+		Order("id").Pluck("id", &ids).Error
+	if err != nil {
+		return nil, fmt.Errorf("读取可迁移资源失败：%w", err)
+	}
+	return ids, nil
+}
+
+func countResourceBindings(env *Env, tenantID uint64, resourceIDs []string) (int64, error) {
+	if len(resourceIDs) == 0 {
+		return 0, nil
+	}
+	var n int64
+	err := env.DB.Table("resource_bindings").
+		Where("tenant_id = ? AND resource_id IN ?", tenantID, resourceIDs).
+		Count(&n).Error
+	if err != nil {
+		return 0, fmt.Errorf("统计 resource_bindings 失败：%w", err)
+	}
+	return n, nil
+}
+
 // countMigratableResources 只统计会迁入 10024 的活动资源；会话附件/临时文档
 // 随 10022 会话留给 T18。
 func countMigratableResources(env *Env) (int64, error) {
