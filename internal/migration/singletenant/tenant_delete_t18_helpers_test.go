@@ -93,7 +93,7 @@ func seedT18Data(t *testing.T, env *Env, baseDir string) {
 			"VALUES ('share22', 'kb22', 'org22', 'u1', 10022)").Error)
 	require.NoError(t, env.DB.Exec(
 		"INSERT INTO user_resource_favorites (user_id, tenant_id, resource_type, resource_id) "+
-			"VALUES ('u1', 10024, 'knowledge_base', 'kb22')").Error)
+			"VALUES ('u1', 10024, 'knowledge_base', 'kb22'), ('u1', 10024, 'kb', 'kb22')").Error)
 
 	require.NoError(t, env.DB.Exec(
 		"INSERT INTO tenant_api_keys (tenant_id, name, key_hash) VALUES (10022, 'k', 'hash22')").Error)
@@ -107,7 +107,10 @@ func seedT18Data(t *testing.T, env *Env, baseDir string) {
 			"VALUES ('sl22', 'ds22', 10022, 'running')").Error)
 
 	seedT17User(t, env, t17UserSeed{ID: "u1", Email: "u1@example.com", Home: 10024})
-	seedT17User(t, env, t17UserSeed{ID: "u-orphan22", Email: "o22@example.com", Home: 10022})
+	seedT17User(t, env, t17UserSeed{
+		ID: "u-orphan22", Email: "o22@example.com", Home: 10022,
+		Preferences: `{"last_active_tenant_id":10022}`,
+	})
 	seedT17User(t, env, t17UserSeed{ID: "u-orphan01", Email: "o01@example.com", Home: 10001})
 	seedT17Member(t, env, "u1", 10024, "admin", "active", false)
 	seedT17Member(t, env, "u-orphan22", 10022, "viewer", "active", false)

@@ -51,6 +51,13 @@ func TestT18HappyPathAndVerify(t *testing.T) {
 	require.NoError(t, env.DB.Table("users").Select("tenant_id").
 		Where("id = 'u-orphan22'").Row().Scan(&orphanHome))
 	require.False(t, orphanHome.Valid, "删除后孤儿账号 home 应变 NULL")
+	var orphanPrefs string
+	require.NoError(t, env.DB.Table("users").Select("preferences").
+		Where("id = 'u-orphan22'").Scan(&orphanPrefs).Error)
+	require.NotContains(t, orphanPrefs, "10022", "孤儿 last_active 不得再指向已删空间")
+	rec, err := env.loadStep("delete-tenants")
+	require.NoError(t, err)
+	require.Contains(t, rec.Metadata, `"orphan_homes_cleared":2`, "只按 accept 清单置空 2 个")
 
 	// 跨租户/组织/收藏清理；10024 对象保留、待删前缀清空。
 	var orgs, shares, favorites int64
@@ -248,6 +255,25 @@ func TestT18RetainedGate(t *testing.T) {
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "仍被非待删数据引用路径前缀")
 	require.EqualValues(t, 1, tenantCount(t, env, 10022))
+}
+
+// T18 D18-1 窄条件：accept 清单外的未软删账号仍以目标空间为 home 时必须 FAIL，
+// 不能把清单外账号一起置空。
+func TestT18OrphanListNarrowness(t *testing.T) {
+	env, baseDir := newT18Env(t)
+	seedT18Data(t, env, baseDir)
+	seedT17User(t, env, t17UserSeed{ID: "u-extra", Email: "extra@example.com", Home: 10022})
+
+	counts := map[string]int64{}
+	err := clearTargetOrphanHomes(env,
+		tenantDeleteTarget{ID: 10022, OrphanIDs: []string{"u-orphan22"}}, counts)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "不在 accept 孤儿清单内")
+	var home sql.NullInt64
+	require.NoError(t, env.DB.Table("users").Select("tenant_id").
+		Where("id = 'u-orphan22'").Row().Scan(&home))
+	require.True(t, home.Valid, "门禁失败时不得部分置空")
+	require.EqualValues(t, 10022, home.Int64)
 }
 
 // T18 用例 12：Qdrant 只按删除前 KB ID 列表构造过滤，不用宽过滤。
