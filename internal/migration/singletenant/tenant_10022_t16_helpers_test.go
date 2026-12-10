@@ -129,7 +129,8 @@ func insertResource(t *testing.T, env *Env, id string, tenantID uint64, path, co
 	}
 	require.NoError(t, env.DB.Exec(
 		"INSERT INTO resources (id, handle, tenant_id, provider, physical_path, location_hash, "+
-			"original_name, size, lifecycle, state, deleted_at) VALUES (?, ?, ?, 'local', ?, ?, ?, ?, 'persistent', 'active', ?)",
+			"original_name, size, lifecycle, state, deleted_at) "+
+			"VALUES (?, ?, ?, 'local', ?, ?, ?, ?, 'persistent', 'active', ?)",
 		id, "h-"+id, tenantID, path, sha256Hex(path), id, len(content), deletedAt).Error)
 }
 

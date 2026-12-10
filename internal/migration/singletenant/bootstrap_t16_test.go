@@ -49,7 +49,8 @@ func TestT16BootstrapRequiresMetadata(t *testing.T) {
 	insertKnowledgeBase(t, env, "kbT", 10024, "m1", "m1")
 	seedModel(t, env, modelSeed{ID: "m1", TenantID: 10024, Name: "embed", Type: "embedding"})
 	require.NoError(t, env.DB.Exec(
-		"INSERT INTO custom_agents (id, name, is_builtin, tenant_id, config) VALUES ('agT', 't', 0, 10024, '{}')").Error)
+		"INSERT INTO custom_agents (id, name, is_builtin, tenant_id, config) "+
+			"VALUES ('agT', 't', 0, 10024, '{}')").Error)
 
 	_, err := RunBootstrapGroups(context.Background(), env)
 	require.Error(t, err)
