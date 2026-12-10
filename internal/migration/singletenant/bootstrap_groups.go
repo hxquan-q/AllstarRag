@@ -46,11 +46,13 @@ func RunBootstrapGroups(ctx context.Context, env *Env) (StepResult, error) {
 	if err != nil {
 		return StepResult{}, err
 	}
-	missingKB, err := missingBindings(env.DB, "permission_group_knowledge_bases", "kb_id", groupID, env.TargetTenantID, kbIDs)
+	missingKB, err := missingBindings(
+		env.DB, "permission_group_knowledge_bases", "kb_id", groupID, env.TargetTenantID, kbIDs)
 	if err != nil {
 		return StepResult{}, err
 	}
-	missingAgent, err := missingBindings(env.DB, "permission_group_agents", "agent_id", groupID, env.TargetTenantID, agentIDs)
+	missingAgent, err := missingBindings(
+		env.DB, "permission_group_agents", "agent_id", groupID, env.TargetTenantID, agentIDs)
 	if err != nil {
 		return StepResult{}, err
 	}
@@ -79,12 +81,14 @@ func RunBootstrapGroups(ctx context.Context, env *Env) (StepResult, error) {
 			}
 		}
 		for _, kbID := range missingKB {
-			if err := insertBinding(tx, "permission_group_knowledge_bases", groupID, "kb_id", kbID, env.TargetTenantID); err != nil {
+			if err := insertBinding(
+				tx, "permission_group_knowledge_bases", groupID, "kb_id", kbID, env.TargetTenantID); err != nil {
 				return err
 			}
 		}
 		for _, agentID := range missingAgent {
-			if err := insertBinding(tx, "permission_group_agents", groupID, "agent_id", agentID, env.TargetTenantID); err != nil {
+			if err := insertBinding(
+				tx, "permission_group_agents", groupID, "agent_id", agentID, env.TargetTenantID); err != nil {
 				return err
 			}
 		}

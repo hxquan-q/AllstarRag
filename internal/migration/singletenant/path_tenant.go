@@ -174,7 +174,8 @@ func scanPathColumn(
 	table := quoteIdentifier(env, candidate.table)
 	column := quoteIdentifier(env, candidate.column)
 	owner := quoteIdentifier(env, candidate.ownerColumn)
-	query := fmt.Sprintf("SELECT CAST(%s AS TEXT), CAST(%s AS TEXT) FROM %s WHERE %s IS NOT NULL AND CAST(%s AS TEXT) LIKE ?",
+	query := fmt.Sprintf(
+		"SELECT CAST(%s AS TEXT), CAST(%s AS TEXT) FROM %s WHERE %s IS NOT NULL AND CAST(%s AS TEXT) LIKE ?",
 		owner, column, table, column, column)
 	rows, err := env.DB.WithContext(ctx).Raw(query, "%"+strconv.FormatUint(tenantID, 10)+"%").
 		Rows()

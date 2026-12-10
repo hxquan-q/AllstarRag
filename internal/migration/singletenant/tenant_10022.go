@@ -72,8 +72,10 @@ func RunMigrate10022(ctx context.Context, env *Env) (StepResult, error) {
 }
 
 func buildTenant10022Plan(env *Env) (*tenant10022Plan, error) {
-	required := []string{"knowledge_bases", "knowledges", "chunks", "resources",
-		"resource_bindings", "custom_agents"}
+	required := []string{
+		"knowledge_bases", "knowledges", "chunks", "resources",
+		"resource_bindings", "custom_agents",
+	}
 	for _, table := range required {
 		exists, err := tableExists(env, table)
 		if err != nil {
@@ -125,12 +127,13 @@ func buildTenant10022Plan(env *Env) (*tenant10022Plan, error) {
 func buildTablePlan(env *Env, table string, ids []string) (tablePlan, error) {
 	item := tablePlan{}
 	var err error
-	if table == "resources" || table == "resource_bindings" || table == "custom_agents" {
+	switch table {
+	case "resources", "resource_bindings", "custom_agents":
 		item.Source, item.Exists, err = countTableForTenant(env, table, env.SourceSpaceTenantID)
-	} else if table == "agent_shares" {
+	case "agent_shares":
 		// 由 collectAgents 计数；这里只标记表是否存在。
 		item.Exists, err = tableExists(env, table)
-	} else {
+	default:
 		item.Source, item.Exists, err = countKBScopedRows(env, table, env.SourceSpaceTenantID, ids)
 	}
 	if err != nil {
@@ -455,19 +458,19 @@ func collectVectors(env *Env, plan *tenant10022Plan) error {
 	return nil
 }
 
-func tenant10022PlanCounts(env *Env, plan *tenant10022Plan) map[string]int64 {
+func tenant10022PlanCounts(_ *Env, plan *tenant10022Plan) map[string]int64 {
 	counts := map[string]int64{
-		"source_kbs":        int64(len(plan.IDs)),
-		"planned_objects":   int64(len(dedupeMoves(plan.Moves))),
-		"planned_agents":    int64(len(plan.MigratedAgents)),
-		"skipped_builtin":   plan.BuiltinSkipped,
-		"agent_shares":      plan.ShareCount,
-		"sandbox_moves":     int64(len(plan.SandboxMoves)),
-		"mcp_moves":         int64(len(plan.MCPMoves)),
-		"skill_moves":       int64(len(plan.SkillMoves)),
-		"sessions_refs":     plan.SessionsRefs,
-		"embeddings_total":  plan.EmbeddingsTotal,
-		"embeddings_kb":     plan.EmbeddingsKB,
+		"source_kbs":       int64(len(plan.IDs)),
+		"planned_objects":  int64(len(dedupeMoves(plan.Moves))),
+		"planned_agents":   int64(len(plan.MigratedAgents)),
+		"skipped_builtin":  plan.BuiltinSkipped,
+		"agent_shares":     plan.ShareCount,
+		"sandbox_moves":    int64(len(plan.SandboxMoves)),
+		"mcp_moves":        int64(len(plan.MCPMoves)),
+		"skill_moves":      int64(len(plan.SkillMoves)),
+		"sessions_refs":    plan.SessionsRefs,
+		"embeddings_total": plan.EmbeddingsTotal,
+		"embeddings_kb":    plan.EmbeddingsKB,
 	}
 	for table, item := range plan.Tables {
 		counts["source_"+table] = item.Source

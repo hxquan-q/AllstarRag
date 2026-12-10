@@ -38,7 +38,7 @@ func applyTenant10022(ctx context.Context, env *Env, plan *tenant10022Plan) (Ste
 }
 
 func applyTenant10022Tx(
-	ctx context.Context, tx *gorm.DB, env *Env, plan *tenant10022Plan, mapping map[string]string,
+	_ context.Context, tx *gorm.DB, env *Env, plan *tenant10022Plan, mapping map[string]string,
 ) error {
 	shareStaged, err := stageAgentShares(tx, env, plan)
 	if err != nil {
@@ -362,7 +362,7 @@ func updateCustomAgents(
 	return nil
 }
 
-func stageAgentShares(tx *gorm.DB, env *Env, plan *tenant10022Plan) (bool, error) {
+func stageAgentShares(tx *gorm.DB, _ *Env, plan *tenant10022Plan) (bool, error) {
 	if plan.ShareCount == 0 || !plan.Tables["agent_shares"].Exists {
 		return false, nil
 	}
@@ -450,4 +450,3 @@ func updateShareSourceTenants(tx *gorm.DB, env *Env, plan *tenant10022Plan) erro
 	}
 	return nil
 }
-

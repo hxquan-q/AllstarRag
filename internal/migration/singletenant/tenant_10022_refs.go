@@ -38,20 +38,20 @@ type agentRow struct {
 }
 
 type knowledgePathRow struct {
-	ID     string `gorm:"column:id"`
-	KBID   string `gorm:"column:knowledge_base_id"`
-	Path   string `gorm:"column:file_path"`
-	Deleted bool  `gorm:"column:deleted"`
+	ID      string `gorm:"column:id"`
+	KBID    string `gorm:"column:knowledge_base_id"`
+	Path    string `gorm:"column:file_path"`
+	Deleted bool   `gorm:"column:deleted"`
 }
 
 type resourcePathRow struct {
-	ID         string  `gorm:"column:id"`
-	BackendID  *string `gorm:"column:storage_backend_id"`
-	Provider   string  `gorm:"column:provider"`
-	Path       string  `gorm:"column:physical_path"`
-	Location   string  `gorm:"column:location_hash"`
-	Size       int64   `gorm:"column:size"`
-	Deleted    bool    `gorm:"column:deleted"`
+	ID        string  `gorm:"column:id"`
+	BackendID *string `gorm:"column:storage_backend_id"`
+	Provider  string  `gorm:"column:provider"`
+	Path      string  `gorm:"column:physical_path"`
+	Location  string  `gorm:"column:location_hash"`
+	Size      int64   `gorm:"column:size"`
+	Deleted   bool    `gorm:"column:deleted"`
 }
 
 type chunkPathRow struct {
@@ -192,7 +192,8 @@ func loadKnowledgePaths(env *Env, ids []string) ([]knowledgePathRow, error) {
 func loadResourcePaths(env *Env) ([]resourcePathRow, error) {
 	var rows []resourcePathRow
 	err := env.DB.Table("resources").
-		Select("id, storage_backend_id, provider, physical_path, location_hash, size, (deleted_at IS NOT NULL) AS deleted").
+		Select("id, storage_backend_id, provider, physical_path, location_hash, size, " +
+			"(deleted_at IS NOT NULL) AS deleted").
 		Where("tenant_id = ?", env.SourceSpaceTenantID).
 		Order("id").Scan(&rows).Error
 	if err != nil {
