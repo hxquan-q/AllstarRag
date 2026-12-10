@@ -38,7 +38,7 @@ func TestPGConfirmIdentityIncludesSystemIdentifier(t *testing.T) {
 	mock.ExpectQuery(`(?i)SELECT\s+.*system_identifier.*FROM\s+pg_control_system`).
 		WillReturnRows(sqlmock.NewRows([]string{"system_identifier"}).AddRow(systemIdentifier))
 
-	description, identity, err := ConnectionInfo(db, DialectPostgres)
+	description, identity, err := ConnectionInfo(db, DialectPostgres, false)
 	require.NoError(t, err)
 	require.Equal(t, "db.internal:5432/WeKnora@"+systemIdentifier, identity,
 		"identity 必须使用完整 system_identifier，不能只比 current_database() 或截 8 位")
@@ -64,7 +64,7 @@ func TestPGConnectionInfoFailsClosedWhenSystemIdentifierUnreadable(t *testing.T)
 	mock.ExpectQuery(`(?i)SELECT\s+.*system_identifier.*FROM\s+pg_control_system`).
 		WillReturnError(errors.New("permission denied for function pg_control_system"))
 
-	_, _, err = ConnectionInfo(db, DialectPostgres)
+	_, _, err = ConnectionInfo(db, DialectPostgres, false)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "system_identifier")
 }
@@ -98,7 +98,7 @@ func TestSQLiteConfirmIdentityIsAbsolutePath(t *testing.T) {
 	absPath, err := filepath.Abs(dbPath)
 	require.NoError(t, err)
 
-	description, identity, err := ConnectionInfo(env.DB, DialectSQLite)
+	description, identity, err := ConnectionInfo(env.DB, DialectSQLite, false)
 	require.NoError(t, err)
 	require.Equal(t, absPath, identity)
 	require.Contains(t, description, "sqlite path="+absPath)
