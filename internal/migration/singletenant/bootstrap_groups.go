@@ -232,9 +232,6 @@ func checkT16Migration(ctx context.Context, env *Env, report *preflightReport) e
 	if err != nil {
 		return err
 	}
-	if err := checkT16Residual(env, report, hasMetadata); err != nil {
-		return err
-	}
 	kbIDs, err := matchMigratedKBs(env, metadata)
 	if err != nil {
 		return err
