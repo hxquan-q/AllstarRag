@@ -18,7 +18,9 @@
    可迁移模型源残留=0（内置/managed/软删单列跳过，不算残留）、目标模型数=原目标+
    迁移数、每 type 默认≤1、无悬空模型引用、10024 资源只引用 10024/10000 模型；
    T16 另查 10022 资源残留=0、KB ID/逐表计数一致、仍引用 10022 路径前缀的值=0、
-   agent 依赖无悬空、全员组存在且未绑定权限组的 KB=0。
+   agent 依赖无悬空、全员组存在且未绑定权限组的 KB=0；T17 查 10024 唯一 active
+   owner=lhg、原 owner 为 admin、旧空间 active 成员=0、一人一空间、系统管理员角色、
+   home/last_active 与审计（步骤未执行时降为 WARN）。
 9. 只读观察窗口后再放开写。
 
 **回滚截止点 = 快照时刻**：快照之后的写入在回滚时会丢失。回滚 = 恢复 DB/文件/向量 +
@@ -189,6 +191,49 @@
   并要求 Retained=0；
 - 软删行不参与路径/残留统计。
 
+## 4.5 merge-users（T17）规则
+
+- **范围**：所有在非 10000/10024 空间拥有 active 成员关系的账号。同一用户只处理一次；
+  10022 成员优先于外部账号，系统管理员优先按 admin，admin 优先于 viewer。
+- **角色矩阵**：10022 的 active 成员 → 10024 `admin`；其他外部 active 账号 →
+  `viewer`；`users.is_system_admin=true` → `admin`。已是 10024 成员时不降级已有
+  owner/admin；10024 viewer/contributor 若属于 10022 或系统管理员，按条件更新为
+  `admin`。系统管理员在 10024 不会是 viewer/contributor（D56/H-B1）。
+- **一人一空间**：同一事务内先软删非 10000/10024 的 active 成员行，再写入 10024
+  行；10024 已有软删行时恢复该行（SQLite 的 `(user_id, tenant_id)` 唯一索引包含
+  软删行）。旧空间行只软删，随 T18 删除空间清理。
+- **skip**：用户软删、`is_active=false`、或 10024 成员行处于 suspended/invited 时
+  跳过并列出：不复活、不强制加入，也不移除其旧空间成员行。
+- **home 指针**：10024 active 成员的 `users.tenant_id` 与 `preferences.last_active_tenant_id`
+  若指向待删空间，同事务内收敛到 10024；10000/10024 不动。
+- **会话**：被并入账号的旧 token 置 `is_revoked=true`，强制重新登录。
+- **审计**：逐条写 `rbac.member_removed` / `rbac.member_added` /
+  `rbac.member_role_changed`，actor=`system`。
+- **幂等**：重跑时已无旧空间 active 行，0 写入；跳过账号仍只列清单。
+
+## 4.6 transfer-owner（T17）规则
+
+- **lhg 识别**：`--lhg-user` 必填（apply）。UUID 形式按 `users.id` 精确匹配，否则按
+  `users.email` 大小写不敏感精确匹配；0 个或多于 1 个匹配即失败。dry-run 只打印
+  脱敏标识（邮箱 `l***@domain`、ID 前 8 位），不打印完整邮箱/手机号。
+- **交接来源以执行时实际 owner 为准**：读取 10024 `role='owner' AND deleted_at IS NULL`
+  的行（部分唯一索引口径）。
+  - 无 owner：lhg 成为唯一 owner；若 lhg 无成员行，先移除其他空间 active 成员行，
+    再加入并提升为 owner；无降级。
+  - active owner 已是 lhg：no-op；仅清理 lhg 其他空间 active 行。
+  - owner 是其他人：**同一事务内先降原 owner 为 admin，再提升/加入 lhg 为 owner**，
+    避免撞 `idx_tenant_members_tenant_owner_unique`；原 owner 降级后仍可登录。
+- **D56/H-B1**：撤销系统管理员不自动回收 owner；本步骤按实际 owner 行显式交接，
+  系统管理员自己的 owner 行按本规则降为 admin。
+- **home/会话/审计**：lhg 与原 owner 的 home 指针同步到 10024，吊销旧 token；写
+  `rbac.owner_transferred`（details 含脱敏 from/to）以及必要的 member_added /
+  member_role_changed，actor=`system`。
+- **幂等**：active owner 已是 lhg 且无旧空间 active 行时重跑 0 变更。
+- **verify**：只有 `transfer-owner` / `merge-users` 步骤 completed 后才严格校验；
+  未执行时输出 WARN，兼容 T14–T16 的 verify 场景。verify 可带 `--lhg-user` 核对
+  active owner 身份；不带则跳过身份比对但仍检查 owner 唯一、一人一空间、旧空间
+  active 残留、home/last_active、系统管理员角色与审计。
+
 ## 5. 10000/10024 硬保护
 
 - `delete-tenants` 执行前强制要求 `--snapshot` 并通过内联 `snapshot-check`；
@@ -212,6 +257,15 @@
 # 实际执行某一步（可重复执行，按标记表断点续跑）
 ./single-tenant-migrate migrate-models --apply \
   --confirm-db '<host:port/dbname@完整 system_identifier>'
+
+# 账号并入与 owner 交接（T17）
+./single-tenant-migrate merge-users --apply \
+  --confirm-db '<host:port/dbname@完整 system_identifier>'
+./single-tenant-migrate transfer-owner --apply --lhg-user 'lhg@example.com' \
+  --confirm-db '<host:port/dbname@完整 system_identifier>'
+
+# 交接后 verify 可带同一 lhg 标识核对 owner 身份
+./single-tenant-migrate verify --lhg-user 'lhg@example.com'
 ```
 
 工具不再依赖 `migrations/` 目录，也不再自动跑迁移；schema 版本由 `preflight` 把关。
