@@ -409,7 +409,8 @@ func checkBootstrapGroups(env *Env, report *preflightReport) error {
 	status := checkPass
 	detail := "已存在"
 	if groupID == "" {
-		status, detail = checkFail, "10024 缺少 is_all_members=true 的全员组"
+		report.add("全员组", checkFail, "10024 缺少 is_all_members=true 的全员组")
+		return nil
 	}
 	report.add("全员组", status, detail)
 	var unboundKB int64
