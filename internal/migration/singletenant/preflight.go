@@ -52,6 +52,7 @@ func RunPreflight(_ context.Context, env *Env) (StepResult, error) {
 		return StepResult{}, fmt.Errorf("preflight 需要数据库连接")
 	}
 	report := &preflightReport{counts: map[string]int64{}}
+	checkSchemaVersion(env, report)
 	if err := collectTenantChecks(env, report); err != nil {
 		return StepResult{}, err
 	}
@@ -97,13 +98,46 @@ func collectTenantChecks(env *Env, report *preflightReport) error {
 		report.add("步骤标记表", checkPass, StepsTable+" 已存在")
 	} else {
 		status := checkWarn
-		detail := StepsTable + " 不存在；apply 模式会先跑迁移"
+		detail := StepsTable + " 不存在；apply 时在运行时创建"
 		if !env.DryRun {
 			status = checkFail
 		}
 		report.add("步骤标记表", status, detail)
 	}
 	return nil
+}
+
+// checkSchemaVersion 要求目标库已经处于预期版本；工具不会自动补跑任何迁移。
+func checkSchemaVersion(env *Env, report *preflightReport) {
+	expected := env.ExpectedSchemaVersion
+	if expected <= 0 {
+		expected = 139
+	}
+	if !env.DB.Migrator().HasTable("schema_migrations") {
+		report.add("schema 版本", checkFail,
+			"schema_migrations 不存在；先确认库已迁移到预期版本")
+		return
+	}
+	var row struct {
+		Version uint64 `gorm:"column:version"`
+		Dirty   bool   `gorm:"column:dirty"`
+	}
+	if err := env.DB.Table("schema_migrations").Take(&row).Error; err != nil {
+		report.add("schema 版本", checkFail, fmt.Sprintf("读取 schema_migrations 失败：%v", err))
+		return
+	}
+	report.count("schema_version", int64(row.Version))
+	if row.Dirty {
+		report.add("schema 版本", checkFail,
+			"dirty=true；先用应用迁移/人工修复，工具不会自动补跑")
+		return
+	}
+	if int64(row.Version) != expected {
+		report.add("schema 版本", checkFail,
+			fmt.Sprintf("当前 %d，要求 %d；工具不会自动补跑迁移", row.Version, expected))
+		return
+	}
+	report.add("schema 版本", checkPass, fmt.Sprintf("%d（符合预期）", row.Version))
 }
 
 func collectTargetCounts(env *Env, report *preflightReport) {

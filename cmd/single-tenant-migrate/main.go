@@ -33,7 +33,10 @@ const usage = `用法：single-tenant-migrate <命令> [参数]
   --dry-run           显式 dry-run（与 --apply 互斥）
   --snapshot <path>   快照清单 JSON 或备份目录
   --rerun             强制重跑已完成的单个迁移步骤
-  --skip-migrations   apply 时不自动执行数据库迁移
+  --expected-schema-version <n>
+                      preflight 要求的 schema_migrations 版本（默认 139）
+
+工具不会自动执行应用迁移；preflight 发现版本不符会停下并提示。
 
 环境变量（不打印密码）：
   DB_DRIVER=postgres|sqlite，DB_HOST/DB_PORT/DB_USER/DB_PASSWORD/DB_NAME，
@@ -44,11 +47,11 @@ const usage = `用法：single-tenant-migrate <命令> [参数]
 `
 
 type options struct {
-	apply          bool
-	dryRun         bool
-	snapshot       string
-	rerun          bool
-	skipMigrations bool
+	apply                 bool
+	dryRun                bool
+	snapshot              string
+	rerun                 bool
+	expectedSchemaVersion int64
 }
 
 func main() {
@@ -97,7 +100,8 @@ func parseOptions(command string, args []string) (*options, error) {
 	fs.BoolVar(&opts.dryRun, "dry-run", false, "显式 dry-run，不写任何数据")
 	fs.StringVar(&opts.snapshot, "snapshot", "", "快照清单 JSON 或备份目录")
 	fs.BoolVar(&opts.rerun, "rerun", false, "强制重跑已完成的单个迁移步骤")
-	fs.BoolVar(&opts.skipMigrations, "skip-migrations", false, "不自动执行数据库迁移")
+	fs.Int64Var(&opts.expectedSchemaVersion, "expected-schema-version", 139,
+		"preflight 要求的 schema_migrations 版本")
 	if err := fs.Parse(args); err != nil {
 		return nil, err
 	}
@@ -121,19 +125,18 @@ func rejectUnknownOrUnimplemented(registry *singletenant.Registry, command strin
 
 func newEnv(opts *options, command string) *singletenant.Env {
 	return &singletenant.Env{
-		Out:                 os.Stdout,
-		DryRun:              command == "dry-run" || !opts.apply,
-		SnapshotPath:        opts.snapshot,
-		TargetTenantID:      singletenant.ProtectedTenantIDMain,
-		SourceModelTenantID: singletenant.DefaultSourceModelTenantID,
-		SourceSpaceTenantID: singletenant.DefaultSourceSpaceTenantID,
-		SkipMigrations:      opts.skipMigrations,
+		Out:                   os.Stdout,
+		DryRun:                isReadOnly(command) || !opts.apply,
+		SnapshotPath:          opts.snapshot,
+		TargetTenantID:        singletenant.ProtectedTenantIDMain,
+		SourceModelTenantID:   singletenant.DefaultSourceModelTenantID,
+		SourceSpaceTenantID:   singletenant.DefaultSourceSpaceTenantID,
+		ExpectedSchemaVersion: opts.expectedSchemaVersion,
 	}
 }
 
 func runWithDB(registry *singletenant.Registry, command string, opts *options, env *singletenant.Env) error {
-	needsMigrations := opts.apply && !isReadOnly(command)
-	db, dialect, err := singletenant.OpenDB(opts.skipMigrations || !needsMigrations)
+	db, dialect, err := singletenant.OpenDB()
 	if err != nil {
 		return err
 	}

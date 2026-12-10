@@ -3,7 +3,6 @@ package singletenant
 import (
 	"fmt"
 	"io"
-	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -12,8 +11,6 @@ import (
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
-
-	"github.com/Tencent/WeKnora/internal/database"
 )
 
 // Dialect 是工具实际连接的数据库方言。
@@ -44,8 +41,8 @@ type Env struct {
 	SourceModelTenantID uint64
 	// SourceSpaceTenantID 是资源/账号迁移来源空间，默认 10022。
 	SourceSpaceTenantID uint64
-	// SkipMigrations 为 true 时不自动执行数据库迁移。
-	SkipMigrations bool
+	// ExpectedSchemaVersion 是 preflight 要求的目标库 schema_migrations 版本。
+	ExpectedSchemaVersion int64
 }
 
 // Logf 输出一行命令日志，不打印密码等敏感字段。
@@ -62,15 +59,15 @@ func (e *Env) IsSQLite() bool {
 	return e.Dialect == DialectSQLite
 }
 
-// OpenDB 按环境变量打开数据库；apply 模式默认先执行到最新迁移，
-// 以便 000140 的步骤标记表存在。
-func OpenDB(skipMigrations bool) (*gorm.DB, Dialect, error) {
+// OpenDB 按环境变量打开数据库。工具不会自动执行应用迁移：
+// preflight 会校验 schema_migrations 版本，不匹配就停。
+func OpenDB() (*gorm.DB, Dialect, error) {
 	driver := strings.ToLower(strings.TrimSpace(os.Getenv("DB_DRIVER")))
 	switch driver {
 	case string(DialectPostgres):
-		return openPostgres(skipMigrations)
+		return openPostgres()
 	case string(DialectSQLite):
-		return openSQLite(skipMigrations)
+		return openSQLite()
 	case "":
 		return nil, "", fmt.Errorf("DB_DRIVER 未设置；请设为 postgres 或 sqlite")
 	default:
@@ -78,7 +75,7 @@ func OpenDB(skipMigrations bool) (*gorm.DB, Dialect, error) {
 	}
 }
 
-func openPostgres(skipMigrations bool) (*gorm.DB, Dialect, error) {
+func openPostgres() (*gorm.DB, Dialect, error) {
 	gormDSN := fmt.Sprintf(
 		"host=%s port=%s user=%s password=%s dbname=%s sslmode=disable TimeZone=UTC",
 		os.Getenv("DB_HOST"), os.Getenv("DB_PORT"), os.Getenv("DB_USER"),
@@ -88,15 +85,10 @@ func openPostgres(skipMigrations bool) (*gorm.DB, Dialect, error) {
 	if err != nil {
 		return nil, "", fmt.Errorf("连接 PostgreSQL 失败：%w", err)
 	}
-	if !skipMigrations {
-		if err := runMigrations(buildPostgresMigrateDSN(), ""); err != nil {
-			return nil, "", err
-		}
-	}
 	return db, DialectPostgres, nil
 }
 
-func openSQLite(skipMigrations bool) (*gorm.DB, Dialect, error) {
+func openSQLite() (*gorm.DB, Dialect, error) {
 	dbPath := strings.TrimSpace(os.Getenv("DB_PATH"))
 	if dbPath == "" {
 		dbPath = "./data/weknora.db"
@@ -105,45 +97,15 @@ func openSQLite(skipMigrations bool) (*gorm.DB, Dialect, error) {
 	if err != nil {
 		return nil, "", fmt.Errorf("打开 SQLite 失败：%w", err)
 	}
-	if !skipMigrations {
-		if err := runMigrations("sqlite3://"+dbPath, dbPath); err != nil {
-			return nil, "", err
-		}
-	}
 	return db, DialectSQLite, nil
-}
-
-// buildPostgresMigrateDSN 构造 golang-migrate 的 URL DSN。
-// skip_embedding 与容器启动逻辑保持一致：RETRIEVE_DRIVER 含 postgres 时才建 embeddings 表。
-func buildPostgresMigrateDSN() string {
-	retrieveDriver := strings.Split(os.Getenv("RETRIEVE_DRIVER"), ",")
-	skipEmbedding := "true"
-	for _, driver := range retrieveDriver {
-		if strings.TrimSpace(driver) == "postgres" {
-			skipEmbedding = "false"
-			break
-		}
-	}
-	return fmt.Sprintf(
-		"postgres://%s:%s@%s:%s/%s?sslmode=disable&options=-c%%20app.skip_embedding=%s",
-		os.Getenv("DB_USER"), url.QueryEscape(os.Getenv("DB_PASSWORD")),
-		os.Getenv("DB_HOST"), os.Getenv("DB_PORT"), os.Getenv("DB_NAME"), skipEmbedding,
-	)
-}
-
-func runMigrations(migrateDSN, sqliteDBPath string) error {
-	err := database.RunMigrationsWithOptions(migrateDSN, database.MigrationOptions{
-		AutoRecoverDirty: false,
-		SQLiteDBPath:     sqliteDBPath,
-	})
-	if err != nil {
-		return fmt.Errorf("执行数据库迁移失败（需要从仓库根目录运行）：%w", err)
-	}
-	return nil
 }
 
 func utcNow() time.Time {
 	return time.Now().UTC()
+}
+
+func utcTimestamp() string {
+	return utcNow().Format(time.RFC3339Nano)
 }
 
 // gormConfig 关闭 GORM 的 SQL 日志：CLI 自己打印步骤与计数，

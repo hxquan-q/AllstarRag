@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"time"
 )
 
 // ErrNotImplemented 表示该步骤已注册，但业务实现留给后续票（T15–T18）。
@@ -133,9 +132,10 @@ func (r *Registry) runPersistent(ctx context.Context, env *Env, step *Step, opts
 		printResult(env, result)
 		return nil
 	}
-	if !env.StepsTableExists() {
-		return fmt.Errorf("步骤标记表 %s 不存在；请先执行数据库迁移（或去掉 --skip-migrations）",
-			StepsTable)
+	if !env.DryRun {
+		if err := env.ensureStepsTable(); err != nil {
+			return err
+		}
 	}
 	rec, err := env.loadStep(step.Name)
 	if err != nil {
@@ -201,9 +201,9 @@ func printResult(env *Env, result StepResult) {
 	}
 }
 
-func formatTime(t *time.Time) string {
+func formatTime(t *string) string {
 	if t == nil {
 		return "-"
 	}
-	return t.UTC().Format(time.RFC3339)
+	return *t
 }

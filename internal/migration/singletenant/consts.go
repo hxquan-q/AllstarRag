@@ -23,7 +23,7 @@ const (
 	DefaultSourceSpaceTenantID uint64 = 10022
 )
 
-// StepsTable 是迁移步骤标记表的名字（由 000140 / sqlite 000057 创建）。
+// StepsTable 是迁移步骤标记表的名字；apply 时由工具在运行时创建。
 const StepsTable = "single_tenant_migration_steps"
 
 // 步骤状态。running 表示上次执行中途退出，下次运行按可重跑处理。

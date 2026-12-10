@@ -2,18 +2,20 @@
 
 单租户合并（10001/10022 → 10024，删除其余空间）的迁移骨架。默认 dry-run；只有显式
 `--apply` 才写数据。所有迁移步骤共用 `single_tenant_migration_steps` 标记表，已完成
-步骤跳过，失败/中断可重跑，失败即停。
+步骤跳过，失败/中断可重跑，失败即停。**工具不会自动执行应用迁移**：`preflight` 只
+校验 `schema_migrations` 是否已到预期版本（默认 139），不符就停。
 
 ## 1. 执行顺序（AC-34）
 
 1. **快照**：DB dump、globals、MinIO/文件目录、SHA256 清单；Qdrant 环境另加快照。
 2. `snapshot-check --snapshot <路径>`：校验存在、可读、非空、校验和清单格式。
 3. **停写**：暂停应用写请求与同步调度；避开 03:00；确认 Qdrant 无写入。
-4. 旧镜像下执行迁移步骤（`--apply`，逐步执行，失败即停）。
-5. `bootstrap-groups`：全员组 + 部门组 + 现有 KB/agent 绑定。
-6. 部署新镜像（`enabled=true`，ACL 恒生效）。
-7. 启动后 `verify`：残留 SQL=0、逐表计数、向量抽样、登录抽样。
-8. 只读观察窗口后再放开写。
+4. `preflight`：确认 schema 版本（默认 139）、10000/10024、源空间、计数与冲突。
+5. 旧镜像下执行迁移步骤（`--apply`，逐步执行，失败即停）。
+6. `bootstrap-groups`：全员组 + 部门组 + 现有 KB/agent 绑定。
+7. 部署新镜像（`enabled=true`，ACL 恒生效）。
+8. 启动后 `verify`：残留 SQL=0、逐表计数、向量抽样、登录抽样。
+9. 只读观察窗口后再放开写。
 
 **回滚截止点 = 快照时刻**：快照之后的写入在回滚时会丢失。回滚 = 恢复 DB/文件/向量 +
 `single_tenant.enabled=false` + 回滚旧镜像；**关闭开关不会恢复已删除的数据**。
@@ -26,7 +28,8 @@
 - [ ] 应用写请求已暂停（网关/维护页/只读模式任一）。
 - [ ] 云之家同步调度已暂停；当前时间不在 03:00 前后。
 - [ ] `RETRIEVE_DRIVER` 与实际向量存储一致（8084 为 `postgres`，向量在 DB）。
-- [ ] 目标库 `schema_migrations` 已到 000140（或允许工具自动迁移）。
+- [ ] 目标库 `schema_migrations` 已到预期版本（默认 139，可由
+      `--expected-schema-version` 覆盖）；工具不会补跑缺失迁移。
 - [ ] 执行账号只连演练/目标库，不连生产库。
 
 恢复写入前：
@@ -64,13 +67,15 @@
 
 ## 4. 步骤标记与幂等
 
-表结构（`migrations/versioned/000140`、`migrations/sqlite/000057`）：
+步骤表**不进应用主迁移序列**：只在 `--apply` 运行时用可移植 DDL
+（`CREATE TABLE IF NOT EXISTS`，时间存 TEXT）创建；dry-run 与所有只读命令不建表、
+不写库。表结构：
 
 | 列 | 含义 |
 |---|---|
 | `step` | 步骤键，主键，禁止改名 |
 | `status` | `running` / `completed` / `failed` |
-| `started_at` / `finished_at` | 起止时间 |
+| `started_at` / `finished_at` | RFC3339 时间文本 |
 | `error` | 失败原因（截断 2000 字符） |
 | `metadata` | 计数 JSON（只写计数，不写敏感字段） |
 
@@ -102,4 +107,4 @@
 ./single-tenant-migrate migrate-models --apply
 ```
 
-所有命令都从**仓库根目录**运行（迁移文件路径 `migrations/versioned` 相对于工作目录）。
+工具不再依赖 `migrations/` 目录，也不再自动跑迁移；schema 版本由 `preflight` 把关。
