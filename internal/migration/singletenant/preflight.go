@@ -76,10 +76,17 @@ func RunPreflight(_ context.Context, env *Env) (StepResult, error) {
 }
 
 // checkSchemaVersion 要求目标库已经处于预期版本；工具不会自动补跑任何迁移。
+// 没传预期版本时：PG 默认 139；SQLite 必须显式传入（SQLite 链 head 与 PG 不同），
+// 但仍会读出实际版本，便于运维判断。
 func checkSchemaVersion(env *Env, report *preflightReport) {
 	expected := env.ExpectedSchemaVersion
+	mustExplicit := false
 	if expected <= 0 {
-		expected = 139
+		if env.Dialect == DialectSQLite {
+			mustExplicit = true
+		} else {
+			expected = 139
+		}
 	}
 	if !env.DB.Migrator().HasTable("schema_migrations") {
 		report.add("schema 版本", checkFail,
@@ -95,6 +102,13 @@ func checkSchemaVersion(env *Env, report *preflightReport) {
 		return
 	}
 	report.count("schema_version", int64(row.Version))
+	if mustExplicit {
+		report.add("schema 版本", checkFail, fmt.Sprintf(
+			"SQLite 必须显式传 --expected-schema-version"+
+				"（SQLite 迁移链 head 与 PG 不同）；若按 PG 默认：当前 %d，要求 139；"+
+				"工具不会自动补跑迁移", row.Version))
+		return
+	}
 	if row.Dirty {
 		report.add("schema 版本", checkFail,
 			"dirty=true；先用应用迁移/人工修复，工具不会自动补跑")

@@ -36,7 +36,8 @@ const usage = `用法：single-tenant-migrate <命令> [参数]
   --resume            显式接管上次中断（running）的步骤
   --confirm-db <name> --apply 必填；必须等于当前连接的库名（current_database）
   --expected-schema-version <n>
-                      preflight 要求的 schema_migrations 版本（默认 139）
+                      preflight 要求的 schema_migrations 版本；
+                      PG 未传时默认 139，SQLite 必须显式传
 
 工具不会自动执行应用迁移；preflight 发现版本不符会停下并提示。
 
@@ -106,8 +107,8 @@ func parseOptions(command string, args []string) (*options, error) {
 	fs.BoolVar(&opts.rerun, "rerun", false, "强制重跑已完成的单个迁移步骤")
 	fs.BoolVar(&opts.resume, "resume", false, "显式接管上次中断（running）的步骤")
 	fs.StringVar(&opts.confirmDB, "confirm-db", "", "--apply 必填，等于当前连接的库名")
-	fs.Int64Var(&opts.expectedSchemaVersion, "expected-schema-version", 139,
-		"preflight 要求的 schema_migrations 版本")
+	fs.Int64Var(&opts.expectedSchemaVersion, "expected-schema-version", 0,
+		"preflight 要求的 schema_migrations 版本（PG 默认 139；SQLite 必填）")
 	if err := fs.Parse(args); err != nil {
 		return nil, err
 	}
@@ -155,7 +156,8 @@ func runWithDB(registry *singletenant.Registry, command string, opts *options, e
 	}
 	env.Logf("[db] %s", description)
 	if opts.apply && !readOnly && opts.confirmDB != identity {
-		return fmt.Errorf("--apply 必须带 --confirm-db=%q（当前实际库 %q）", identity, identity)
+		return fmt.Errorf("--apply 必须带 --confirm-db，且值与当前连接身份一致；当前连接：%s",
+			description)
 	}
 	runOpts := singletenant.RunOptions{}
 	if command != "dry-run" {

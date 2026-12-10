@@ -45,6 +45,7 @@ type Env struct {
 	// SourceSpaceTenantID 是资源/账号迁移来源空间，默认 10022。
 	SourceSpaceTenantID uint64
 	// ExpectedSchemaVersion 是 preflight 要求的目标库 schema_migrations 版本。
+	// 0 表示未传：PG 默认 139；SQLite 必须显式传，否则 preflight 报错。
 	ExpectedSchemaVersion int64
 	// SQLitePath 是 SQLite 的数据库文件路径（PostgreSQL 时为空）。
 	SQLitePath string
@@ -122,7 +123,8 @@ func sqlitePath() string {
 }
 
 // ConnectionInfo 返回可打印的连接描述与 --confirm-db 比对用身份。
-// 描述里不含密码。
+// 描述里不含密码。PG 身份 = host:port/dbname@<system_identifier 前 8 位>，
+// 避免 8084/8085 同名库被确认值混淆；查不到 system_identifier 时 fail-closed。
 func ConnectionInfo(db *gorm.DB, dialect Dialect) (description, identity string, err error) {
 	if dialect == DialectSQLite {
 		abs, err := filepath.Abs(sqlitePath())
@@ -135,9 +137,24 @@ func ConnectionInfo(db *gorm.DB, dialect Dialect) (description, identity string,
 	if err := db.Raw("SELECT current_database()").Scan(&database).Error; err != nil {
 		return "", "", fmt.Errorf("读取 current_database() 失败：%w", err)
 	}
-	description = fmt.Sprintf("postgres host=%s port=%s dbname=%s",
-		os.Getenv("DB_HOST"), os.Getenv("DB_PORT"), database)
-	return description, database, nil
+	var systemIdentifier string
+	if err := db.Raw("SELECT system_identifier FROM pg_control_system()").
+		Scan(&systemIdentifier).Error; err != nil {
+		return "", "", fmt.Errorf(
+			"读取 pg_control_system().system_identifier 失败（--confirm-db 需要系统标识）：%w", err)
+	}
+	systemIdentifier = strings.TrimSpace(systemIdentifier)
+	if len(systemIdentifier) < 8 {
+		return "", "", fmt.Errorf(
+			"system_identifier 无效（%q），无法生成 --confirm-db 身份", systemIdentifier)
+	}
+	shortID := systemIdentifier[:8]
+	host := os.Getenv("DB_HOST")
+	port := os.Getenv("DB_PORT")
+	identity = fmt.Sprintf("%s:%s/%s@%s", host, port, database, shortID)
+	description = fmt.Sprintf("postgres host=%s port=%s dbname=%s sysid=%s",
+		host, port, database, shortID)
+	return description, identity, nil
 }
 
 func utcNow() time.Time {

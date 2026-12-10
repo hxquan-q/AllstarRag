@@ -56,7 +56,7 @@ func checkResidualTables(env *Env, report *preflightReport) error {
 	}
 	addResidual(report, "tenants", residualTenants, tenantTotal)
 
-	tables, err := tenantScopedTables(env.DB)
+	tables, err := tenantScopedTables(env)
 	if err != nil {
 		return err
 	}
@@ -77,18 +77,50 @@ func checkResidualTables(env *Env, report *preflightReport) error {
 }
 
 // tenantScopedTables 动态列出所有含 tenant_id 的业务表；audit_logs 按计划保留。
-func tenantScopedTables(db *gorm.DB) ([]string, error) {
+// 列名必须精确匹配：GORM 的 SQLite HasColumn 是子串匹配，会把
+// source_tenant_id 误判成 tenant_id，因此这里按方言查系统目录。
+func tenantScopedTables(env *Env) ([]string, error) {
+	if env.Dialect == DialectPostgres {
+		return postgresTenantTables(env.DB)
+	}
+	return sqliteTenantTables(env.DB)
+}
+
+func postgresTenantTables(db *gorm.DB) ([]string, error) {
+	var names []string
+	err := db.Table("information_schema.columns").
+		Select("table_name").
+		Where("table_schema = current_schema()").
+		Where("column_name = ?", "tenant_id").
+		Where("table_name <> ?", "audit_logs").
+		Pluck("table_name", &names).Error
+	if err != nil {
+		return nil, fmt.Errorf("枚举 PostgreSQL tenant_id 表失败：%w", err)
+	}
+	sort.Strings(names)
+	return names, nil
+}
+
+func sqliteTenantTables(db *gorm.DB) ([]string, error) {
 	tables, err := db.Migrator().GetTables()
 	if err != nil {
-		return nil, fmt.Errorf("枚举数据库表失败：%w", err)
+		return nil, fmt.Errorf("枚举 SQLite 表失败：%w", err)
 	}
 	var out []string
 	for _, table := range tables {
 		if table == "audit_logs" || table == StepsTable {
 			continue
 		}
-		if db.Migrator().HasColumn(table, "tenant_id") {
-			out = append(out, table)
+		var columns []string
+		if err := db.Raw("SELECT name FROM pragma_table_info(?)", table).
+			Scan(&columns).Error; err != nil {
+			return nil, fmt.Errorf("读取 %s 列信息失败：%w", table, err)
+		}
+		for _, column := range columns {
+			if column == "tenant_id" {
+				out = append(out, table)
+				break
+			}
 		}
 	}
 	sort.Strings(out)

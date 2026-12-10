@@ -16,7 +16,8 @@ import (
 const (
 	defaultQdrantCollection = "weknora_embeddings"
 	qdrantSampleLimit       = 5
-	qdrantMaxCollections    = 20
+	// qdrantMaxCollections 是每批检查的 collection 数；超过会继续下一批，不截断。
+	qdrantMaxCollections = 20
 )
 
 // checkVectors 按 RETRIEVE_DRIVER 做向量检查：postgres 抽样查库，
@@ -105,21 +106,24 @@ func checkQdrantVectors(ctx context.Context, env *Env, report *preflightReport) 
 	}
 	filter := residualQdrantFilter(kbIDs)
 	totalResidual := int64(0)
-	for index, name := range matched {
-		if index >= qdrantMaxCollections {
-			break
+	for start := 0; start < len(matched); start += qdrantMaxCollections {
+		end := start + qdrantMaxCollections
+		if end > len(matched) {
+			end = len(matched)
 		}
-		residual, err := countQdrantResidual(ctx, client, name, filter)
-		if err != nil {
-			report.add("Qdrant 残留 "+name, checkFail, err.Error())
-			continue
+		for _, name := range matched[start:end] {
+			residual, err := countQdrantResidual(ctx, client, name, filter)
+			if err != nil {
+				report.add("Qdrant 残留 "+name, checkFail, err.Error())
+				continue
+			}
+			totalResidual += residual
+			status := checkPass
+			if residual > 0 {
+				status = checkFail
+			}
+			report.add("Qdrant 残留 "+name, status, fmt.Sprintf("%d 个非保留 KB 向量", residual))
 		}
-		totalResidual += residual
-		status := checkPass
-		if residual > 0 {
-			status = checkFail
-		}
-		report.add("Qdrant 残留 "+name, status, fmt.Sprintf("%d 个非保留 KB 向量", residual))
 	}
 	report.count("qdrant_residual", totalResidual)
 }
