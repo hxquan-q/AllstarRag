@@ -146,7 +146,7 @@ func deleteOneTenant(ctx context.Context, env *Env, target tenantDeleteTarget) (
 	if err := writeTenantDeleteAudit(env, target.ID, counts); err != nil {
 		return nil, err
 	}
-	if err := deleteTenantRow(env, target.ID, counts); err != nil {
+	if err := deleteTenantRowByID(env, target.ID, counts); err != nil {
 		return nil, err
 	}
 	return counts, nil

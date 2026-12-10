@@ -88,8 +88,8 @@ func deleteOneTenantDB(env *Env, tenantID uint64) (map[string]int64, error) {
 	return counts, nil
 }
 
-// deleteTenantRow 最后删除 tenants 行；行不存在（重跑）也算成功。
-func deleteTenantRow(env *Env, tenantID uint64, counts map[string]int64) error {
+// deleteTenantRowByID 最后删除 tenants 行；行不存在（重跑）也算成功。
+func deleteTenantRowByID(env *Env, tenantID uint64, counts map[string]int64) error {
 	res := env.DB.Exec("DELETE FROM tenants WHERE id = ?", tenantID)
 	if res.Error != nil {
 		return fmt.Errorf("删除空间 %d 的 tenants 行失败：%w", tenantID, res.Error)
