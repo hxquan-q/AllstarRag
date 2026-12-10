@@ -149,12 +149,13 @@ async function submit() {
     if (!formInstance) return
     let valid = false
     try {
-      valid = await formInstance.validate()
+      // validate 成功时也可能返回结果对象，只有明确 true 才算通过。
+      valid = (await formInstance.validate()) === true
     } catch {
       // 校验自身抛错按校验不通过处理：不发起提交。
       return
     }
-    if (valid !== true) return
+    if (!valid) return
     if (props.mode === 'rename') {
       if (!props.group) throw new Error('missing group')
       await renamePermissionGroup(props.tenantId, props.group.id, form.name.trim())
