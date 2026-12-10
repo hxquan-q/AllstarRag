@@ -128,7 +128,9 @@ const keyword = ref('')
 const userResults = ref<UserManagementItem[]>([])
 const searching = ref(false)
 const searchError = ref('')
-const searchCompleted = ref(false)
+// 最近一次成功搜索使用的关键词（发起搜索时取输入去空白）。只有它与当前
+// 输入一致时，上一轮「无匹配」结果才仍对当前输入有效（F2）。
+const lastSearchKeyword = ref<string | null>(null)
 const selectedUser = ref<SelectedUser | null>(null)
 const agentIds = ref<string[]>([])
 const knowledgeBaseIds = ref<string[]>([])
@@ -136,30 +138,32 @@ const loading = ref(false)
 const loadError = ref('')
 const saving = ref(false)
 
-// 一次成功搜索返回 0 条时的无匹配提示：初始未搜索与网络错误都不显示
-// （C-B3）。
+// 一次成功搜索返回 0 条时的无匹配提示：初始未搜索、网络错误、以及用户
+// 改了输入但尚未重新搜索时都不显示（C-B3 / F2）。
 const showNoMatch = computed(() =>
-  searchCompleted.value
-  && !searchError.value
+  !searchError.value
   && userResults.value.length === 0
-  && keyword.value.trim() !== '')
+  && keyword.value.trim() !== ''
+  && lastSearchKeyword.value === keyword.value.trim())
 
 // 每次载入个人例外递增序号；迟到的旧响应按序号与当前选中用户双重校验后丢弃。
 let grantRequestSeq = 0
 
 async function searchUsers() {
   if (props.tenantId == null || searching.value) return
+  // 取发起搜索时的输入：搜索期间用户继续改词，结果仍对应这次的关键词。
+  const query = keyword.value.trim()
   searching.value = true
   searchError.value = ''
-  searchCompleted.value = false
   try {
     const response = await listUsers(props.tenantId, {
       page: 1,
       page_size: 20,
-      q: keyword.value.trim() || undefined,
+      q: query || undefined,
     })
     userResults.value = response.data?.items ?? []
-    searchCompleted.value = true
+    // 仅成功返回后记录关键词，输入变化据此判断上一轮结果是否仍适用（F2）。
+    lastSearchKeyword.value = query
   } catch (error) {
     userResults.value = []
     searchError.value = resolvePermissionGroupError(error)
@@ -185,7 +189,7 @@ function clearSelectedUser() {
   knowledgeBaseIds.value = []
   loadError.value = ''
   loading.value = false
-  searchCompleted.value = false
+  lastSearchKeyword.value = null
   grantRequestSeq += 1
 }
 

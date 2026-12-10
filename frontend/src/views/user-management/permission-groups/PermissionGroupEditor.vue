@@ -163,6 +163,13 @@ watch(
   },
 )
 
+// 逐元素比较两个 id 数组：只有内容与顺序都仍等于保存快照，才说明保存期间
+// 用户没有再次改动该类别。
+function sameIds(current: string[], snapshot: string[]) {
+  return current.length === snapshot.length
+    && current.every((id, index) => id === snapshot[index])
+}
+
 async function saveBindings() {
   if (saving.value) return
   // 没有任何用户改动时直接返回，不对 agent / KB 发任何 PUT（C-L2）。
@@ -179,9 +186,13 @@ async function saveBindings() {
   try {
     if (putAgents) {
       await replacePermissionGroupAgents(props.tenantId, groupId, agentIds)
-      // 只有当前仍是发起保存的组才清脏标记；保存期间已切到别的组时，
-      // 清掉会把新组的未保存草稿误当成已保存（N1）。
-      if (props.group.id === groupId) agentDirty.value = false
+      // 只有当前仍是发起保存的组、且本地勾选仍等于保存快照时才清脏标记。
+      // 保存在途用户又改了同一类别时保留 dirty，避免同 id 重拉的服务端快照
+      // 覆盖保存期间新增的勾选（F1）；已切到别的组时清掉会把新组的未保存
+      // 草稿误当成已保存（N1）。
+      if (props.group.id === groupId && sameIds(localAgentIds.value, agentIds)) {
+        agentDirty.value = false
+      }
     }
     if (putKnowledgeBases) {
       await replacePermissionGroupKnowledgeBases(
@@ -189,7 +200,12 @@ async function saveBindings() {
         groupId,
         knowledgeBaseIds,
       )
-      if (props.group.id === groupId) kbDirty.value = false
+      if (
+        props.group.id === groupId
+        && sameIds(localKnowledgeBaseIds.value, knowledgeBaseIds)
+      ) {
+        kbDirty.value = false
+      }
     }
     MessagePlugin.success(t('userManagement.permissionGroups.bindings.saveSuccess'))
     emit('saved')
