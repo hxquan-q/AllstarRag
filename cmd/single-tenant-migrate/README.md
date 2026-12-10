@@ -148,30 +148,42 @@
 - **幂等/断点**：复制全部成功后才开事务；中途失败 DB 不变，重跑会重新复制（可能留下
   未引用的 10024 副本，不影响一致性）。事务提交后源空间已无待迁行，重跑为 0 迁移。
 - **存储后端**：不复制 `storage_backends` 配置；KB/资源统一指向 10024 的默认/System
-  存储后端。KB 的 `vector_store_id` 为空时保持 env store；非空时按同名或唯一同引擎
-  实例映射到 10024，找不到就拒绝静默改指向。
+  存储后端。KB 的 `vector_store_id` 为空时保持 env store；非空时只接受 10024 同名或
+  连接配置一致的实例，10022 自有实例改归属，10000 平台实例不动，其余拒绝静默改指向。
+- **存储核对（防误连生产）**：dry-run/apply 先打印源/目标存储 endpoint 主机与 bucket
+  （不打印凭据）。`migrate-10022 --apply` 必须带
+  `--confirm-storage=<目标 endpoint 主机>`（local 填 `local`），不一致拒绝执行。
+  **导入生产副本到演练库后，先启动一次 8084 应用刷新 env 存储后端，再核对
+  `storage_backends` 全部是演练环境地址**，然后才允许 apply。
+- **会话附件**：`resources` 中 owner_type=message/temporary_document 的资源及 binding
+  不迁，留在 10022 随 T18 删除；dry-run 输出排除计数。
 - **agent 依赖**：2 个自定义 agent 的 sandbox/MCP/skill 引用若在 10022，随 agent 一起
   重归属；10024 找不到的引用在 dry-run 列出、verify FAIL。`agent_shares` 按真实复合
   外键先暂存后重建，`source_tenant_id` 改为 10024；`tenant_disabled_shared_agents`
   同步搬运并处理主键冲突。
-- **日志**：迁移期间静音应用存储日志，只输出计数/表名/对象数，不打印完整路径或凭据。
+- **日志**：迁移期间临时静音应用存储日志并在结束后恢复原 writer，只输出计数/表名/
+  对象数，不打印完整路径或凭据。
 
 ## 4.3 bootstrap-groups（T16）规则
 
 - 幂等创建 10024 的「全员」组（`is_all_members=true`）；已存在则复用。
 - 把 10024 现有 KB/自定义 agent 与本次迁入的人力 KB 绑定到全员组；只补缺失绑定，
   不写 `permission_group_members`，因此不覆盖部门组的同步成员。
-- verify 输出「10024 下未绑定任何权限组的 KB 数」，迁移后必须为 0。
+- verify 输出「10024 下未绑定任何权限组的 KB 数」，迁移后必须为 0；并核对本次迁入
+  的人力 KB 已绑定到全员组。10022 迁入的 2 个自定义 agent 不自动进全员组。
 
 ## 4.4 T16 verify 路径前缀检查
 
-`verify` 会动态枚举真实 schema 中所有 path/url/文件/图片/配置正文列（并补充
-`chunks.image_info`、`wiki_config`、`custom_agents.config`、wiki 正文等 JSON 列），
-统计仍包含 `10022` 路径段的值：
+`verify` 会动态枚举真实 schema 中所有 path/url/文件/图片/配置正文列，并补充
+`chunks.content/image_info`、`chunk_revisions.content`、`wiki_config`、
+`custom_agents.config`、wiki 正文、automations 等 JSON/正文列；`messages` 没有
+`tenant_id`，按 `sessions.tenant_id` 父表关联扫描正文/附件/图片 URL。
 
-- T16 通过要求 `总引用值 = 0`；
-- 同一函数也返回「非源空间行」计数，T18 删除 10022 前缀对象前必须为 0（可复用
-  `CountTenantPrefixReferences`）。
+- T16 通过要求 **Retained（非源空间行）引用值 = 0**；10022 自身行的 Total 只输出，
+  随 T18 删除，不作为 T16 失败条件；
+- 同一函数也供 T18 删除 10022 前缀对象前复用：先删 DB 行，再删前缀对象，
+  并要求 Retained=0；
+- 软删行不参与路径/残留统计。
 
 ## 5. 10000/10024 硬保护
 
