@@ -37,6 +37,7 @@ type tenantDeleteTarget struct {
 	Stores       []objectStoreConfig
 	ObjectPrefix string
 	VectorKBIDs  []string
+	OrphanIDs    []string
 }
 
 // tenantDeletePlan 是 dry-run 与 apply 共用的删除清单。
@@ -46,6 +47,7 @@ type tenantDeletePlan struct {
 	Digest              string
 	OrphanUsers         int64
 	OrphanRows          []orphanUser
+	OrphanHomeMissing   []string
 	DuplicateMemberRows int64
 	CrossTenant         map[string]int64
 	Notes               []string
@@ -122,6 +124,18 @@ func buildTenantDeletePlan(env *Env) (*tenantDeletePlan, error) {
 	if err != nil {
 		return nil, err
 	}
+	orphanByHome := map[uint64][]string{}
+	for _, orphan := range plan.OrphanRows {
+		if orphan.Home == nil {
+			continue
+		}
+		home := uint64(*orphan.Home)
+		if _, ok := byID[home]; ok {
+			orphanByHome[home] = append(orphanByHome[home], orphan.ID)
+		} else if !IsProtectedTenant(home) {
+			plan.OrphanHomeMissing = append(plan.OrphanHomeMissing, orphan.ID)
+		}
+	}
 	for _, id := range plan.AllIDs {
 		row := byID[id]
 		target := tenantDeleteTarget{
@@ -129,6 +143,7 @@ func buildTenantDeletePlan(env *Env) (*tenantDeletePlan, error) {
 			Name:         row.Name,
 			PreCounts:    map[string]int64{},
 			ObjectPrefix: strconv.FormatUint(id, 10) + "/",
+			OrphanIDs:    orphanByHome[id],
 		}
 		for _, table := range deleteTableProbeTables {
 			n, err := countTenantOwnedRows(env, table, id)

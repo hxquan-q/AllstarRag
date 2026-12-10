@@ -74,6 +74,9 @@ func applyTenantDeletions(
 			deleted[key] += value
 		}
 	}
+	if err := clearMissingHomeOrphans(env, plan.OrphanHomeMissing, deleted); err != nil {
+		return nil, err
+	}
 	return deleted, nil
 }
 
@@ -142,6 +145,9 @@ func deleteOneTenant(ctx context.Context, env *Env, target tenantDeleteTarget) (
 	}
 	for key, value := range dbCounts {
 		counts[key] += value
+	}
+	if err := clearTargetOrphanHomes(env, target, counts); err != nil {
+		return nil, err
 	}
 	if err := writeTenantDeleteAudit(env, target.ID, counts); err != nil {
 		return nil, err
