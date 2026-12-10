@@ -3,6 +3,7 @@ package singletenant
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -88,17 +89,47 @@ func TestOwnerPartialIndexFromMigrationChain(t *testing.T) {
 	insertMember(t, env.DB, "owner-other", 10001, "owner", "active")
 }
 
-// AC-3：schema 版本不匹配（默认要求 139，SQLite 链实际 56）必须失败。
+// D6：SQLite 未显式传 --expected-schema-version 必须失败并读出实际版本。
+// 新文案只保留「必须显式传 + 当前库版本 N + 不自动补跑」，
+// 不再出现「若按 PG 默认……要求 139」；实现未到前本用例预期 RED。
 func TestPreflightFailsOnSchemaVersion(t *testing.T) {
 	dbPath := newMigratedSQLite(t)
 	env := newTestEnv(t, dbPath, true)
 	seedTenants(t, env.DB, 10000, 10001, 10022, 10024)
-	env.ExpectedSchemaVersion = 0 // 0 走默认 139
+	var head int64
+	require.NoError(t, env.DB.Raw("SELECT version FROM schema_migrations").Scan(&head).Error)
+	env.ExpectedSchemaVersion = 0 // 未显式传
 
 	_, out, err := preflightRun(t, env)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "preflight 有 1 项失败")
-	require.Contains(t, out, "当前 56，要求 139；工具不会自动补跑迁移")
+	require.Contains(t, out, "SQLite 必须显式传 --expected-schema-version")
+	require.Contains(t, out, fmt.Sprintf("当前库版本 %d", head))
+	require.Contains(t, out, "不自动补跑迁移")
+	require.NotContains(t, out, "若按 PG 默认")
+	require.NotContains(t, out, "139", "SQLite 文案不得再出现 PG 默认版本 139")
+}
+
+// D5：SQLite 显式传迁移链 head 必须 PASS；显式传 head+1 必须 FAIL。
+// head 从 schema_migrations 读出，不硬编码 56。
+func TestPreflightExplicitSQLiteVersionPasses(t *testing.T) {
+	dbPath := newMigratedSQLite(t)
+	env := newTestEnv(t, dbPath, true)
+	seedTenants(t, env.DB, 10000, 10001, 10022, 10024)
+	var head int64
+	require.NoError(t, env.DB.Raw("SELECT version FROM schema_migrations").Scan(&head).Error)
+	require.Positive(t, head)
+
+	env.ExpectedSchemaVersion = head
+	_, out, err := preflightRun(t, env)
+	require.NoError(t, err)
+	require.Contains(t, out, fmt.Sprintf("schema 版本：%d（符合预期）", head))
+
+	env.ExpectedSchemaVersion = head + 1
+	_, out, err = preflightRun(t, env)
+	require.Error(t, err)
+	require.Contains(t, out,
+		fmt.Sprintf("当前 %d，要求 %d；工具不会自动补跑迁移", head, head+1))
 }
 
 // AC-3：schema_migrations.dirty=true 必须失败。
