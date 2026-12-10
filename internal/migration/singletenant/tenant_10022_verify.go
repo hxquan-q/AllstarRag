@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"sort"
 	"strings"
 
 	"github.com/Tencent/WeKnora/internal/types"
@@ -30,11 +31,12 @@ func checkT16PathsAndVectors(
 		report.count(fmt.Sprintf("t16_path_%s_%s", column.Table, column.Column), column.Total)
 	}
 	status := checkPass
-	detail := fmt.Sprintf("扫描 %d 列，仍引用 10022 前缀的值 0", len(pathReport.Scanned))
-	if pathReport.Total > 0 {
+	detail := fmt.Sprintf("扫描 %d 列，非源空间行仍引用 10022 前缀 0；总计 %d（含 10022 自身行）",
+		len(pathReport.Scanned), pathReport.Total)
+	if pathReport.Retained > 0 {
 		status = checkFail
-		detail = fmt.Sprintf("扫描 %d 列，仍引用 10022 前缀的值 %d（其中非源空间行 %d）",
-			len(pathReport.Scanned), pathReport.Total, pathReport.Retained)
+		detail = fmt.Sprintf("扫描 %d 列，非源空间行仍引用 10022 前缀 %d；总计 %d（含 10022 自身行）",
+			len(pathReport.Scanned), pathReport.Retained, pathReport.Total)
 		detail += "：" + pathColumnSummary(pathReport.Columns)
 	}
 	report.add("T16 路径前缀", status, detail)
@@ -59,16 +61,8 @@ func pathColumnSummary(columns []PathReferenceColumn) string {
 		}
 		parts = append(parts, fmt.Sprintf("%s.%s=%d", column.Table, column.Column, column.Total))
 	}
-	sortStrings(parts)
+	sort.Strings(parts)
 	return strings.Join(parts, ", ")
-}
-
-func sortStrings(values []string) {
-	for i := 1; i < len(values); i++ {
-		for j := i; j > 0 && values[j] < values[j-1]; j-- {
-			values[j], values[j-1] = values[j-1], values[j]
-		}
-	}
 }
 
 // checkT16Counts 用步骤 metadata 对账：目标行数 = 迁移前目标 + 源行数。
@@ -166,6 +160,14 @@ func checkAgentDangling(env *Env, report *preflightReport) error {
 		report.add("T16 agent 依赖", checkWarn, "custom_agents 表不存在，跳过")
 		return nil
 	}
+	hasConfig, err := tableHasColumn(env, "custom_agents", "config")
+	if err != nil {
+		return err
+	}
+	if !hasConfig {
+		report.add("T16 agent 依赖", checkWarn, "custom_agents 缺少 config 列，跳过（schema 不完整）")
+		return nil
+	}
 	rows, err := loadTargetAgentConfigs(env)
 	if err != nil {
 		return err
@@ -209,7 +211,7 @@ func checkAgentDangling(env *Env, report *preflightReport) error {
 	report.count("t16_agent_missing_skills", missingSkills)
 	report.count("t16_agent_missing_models", missingModels)
 	total := missingKB + missingSandbox + missingMCP + missingSkills + missingModels
-	status, detail := checkPass, "KB/模型/MCP/skill/沙箱引用均能在 10024 或 10000 找到"
+	status, detail := checkPass, "KB/MCP/skill/沙箱引用在 10024，模型引用在 10024 或 10000"
 	if total > 0 {
 		status = checkFail
 		detail = fmt.Sprintf("悬空引用 %d（KB %d、模型 %d、MCP %d、skill %d、沙箱 %d）",
@@ -225,13 +227,7 @@ type agentConfigRow struct {
 }
 
 func loadTargetAgentConfigs(env *Env) ([]agentRow, error) {
-	configExpr := "'{}'"
-	if hasConfig, err := tableHasColumn(env, "custom_agents", "config"); err != nil {
-		return nil, err
-	} else if hasConfig {
-		configExpr = "config"
-	}
-	query := env.DB.Table("custom_agents").Select("id, "+configExpr+" AS config").
+	query := env.DB.Table("custom_agents").Select("id, config").
 		Where("tenant_id = ?", env.TargetTenantID)
 	if hasDeleted, err := tableHasColumn(env, "custom_agents", "deleted_at"); err != nil {
 		return nil, err
@@ -349,18 +345,10 @@ func checkBootstrapGroups(env *Env, report *preflightReport) error {
 		report.add("全员组", checkFail, err.Error())
 		return nil
 	}
-	_, groupStarted, err := completedStepCounts(env, "bootstrap-groups")
-	if err != nil {
-		return err
-	}
 	status := checkPass
 	detail := "已存在"
 	if groupID == "" {
-		if groupStarted {
-			status, detail = checkFail, "10024 缺少 is_all_members=true 的全员组"
-		} else {
-			status, detail = checkWarn, "尚未执行 bootstrap-groups；全员组缺失"
-		}
+		status, detail = checkFail, "10024 缺少 is_all_members=true 的全员组"
 	}
 	report.add("全员组", status, detail)
 	var unboundKB int64
@@ -375,11 +363,35 @@ func checkBootstrapGroups(env *Env, report *preflightReport) error {
 	status = checkPass
 	if unboundKB > 0 {
 		status = checkFail
-		if !groupStarted {
-			status = checkWarn
-		}
 	}
 	report.add("KB 权限组绑定", status, fmt.Sprintf("10024 下未绑定任何权限组的 KB %d 个", unboundKB))
+	if groupID != "" {
+		metadata, hasMetadata, err := completedStepCounts(env, "migrate-10022")
+		if err != nil {
+			return err
+		}
+		if hasMetadata {
+			migrated, err := matchMigratedKBs(env, metadata)
+			if err != nil {
+				return err
+			}
+			if len(migrated) > 0 {
+				var bound int64
+				if err := env.DB.Table("permission_group_knowledge_bases").
+					Where("group_id = ? AND tenant_id = ? AND kb_id IN ?",
+						groupID, env.TargetTenantID, migrated).Count(&bound).Error; err != nil {
+					return err
+				}
+				report.count("t16_migrated_kb_in_all_group", bound)
+				status = checkPass
+				if bound != int64(len(migrated)) {
+					status = checkFail
+				}
+				report.add("人力 KB 全员组", status,
+					fmt.Sprintf("迁移 KB %d 个，全员组已绑定 %d 个", len(migrated), bound))
+			}
+		}
+	}
 	var boundAgents int64
 	if err := env.DB.Table("permission_group_agents").
 		Where("tenant_id = ?", env.TargetTenantID).Count(&boundAgents).Error; err != nil {

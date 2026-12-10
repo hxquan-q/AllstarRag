@@ -10,11 +10,9 @@ import (
 )
 
 // applyTenant10022 先复制文件并回读校验，再在单事务内切换 DB 归属与路径。
-func applyTenant10022(ctx context.Context, env *Env, plan *tenant10022Plan) (StepResult, error) {
-	mover, err := newStorageFileMover(env)
-	if err != nil {
-		return StepResult{}, err
-	}
+func applyTenant10022(
+	ctx context.Context, env *Env, plan *tenant10022Plan, mover *storageFileMover,
+) (StepResult, error) {
 	plan.TargetBackendID = mover.targetBackendID()
 	// 存储驱动会以 App logger 打印完整对象路径；迁移 CLI 自己只输出计数，
 	// 这里临时静音应用日志，结束后恢复原 writer。
@@ -84,11 +82,16 @@ func applyTenant10022Tx(
 func updateKnowledgeBases(
 	tx *gorm.DB, env *Env, plan *tenant10022Plan, mapping map[string]string,
 ) error {
-	for _, kb := range plan.KBs {
-		newBackend := plan.TargetBackendID
-		if newBackend == "" {
-			newBackend = stringOrEmpty(kb.StorageID)
+	if len(plan.VectorStoreMove) > 0 {
+		if err := tx.Table("vector_stores").
+			Where("tenant_id = ? AND id IN ?", env.SourceSpaceTenantID, plan.VectorStoreMove).
+			UpdateColumn("tenant_id", env.TargetTenantID).Error; err != nil {
+			return fmt.Errorf("迁移 vector_stores 归属失败：%w", err)
 		}
+	}
+	for _, kb := range plan.KBs {
+		// 目标后端是环境默认（无 DB 行）时写 NULL，避免继续指向 10022 的后端 ID。
+		newBackend := plan.TargetBackendID
 		newVectorStore := plan.VectorRemap[kb.ID]
 		values := map[string]any{
 			"tenant_id":          env.TargetTenantID,
@@ -149,9 +152,12 @@ func updateChunks(
 ) error {
 	for _, row := range plan.ChunkRows {
 		newInfo, _ := rewritePaths(row.ImageInfo, mapping)
+		newContent, _ := rewritePaths(row.Content, mapping)
 		result := tx.Table("chunks").
 			Where("id = ? AND tenant_id = ?", row.ID, env.SourceSpaceTenantID).
-			UpdateColumns(map[string]any{"tenant_id": env.TargetTenantID, "image_info": newInfo})
+			UpdateColumns(map[string]any{
+				"tenant_id": env.TargetTenantID, "image_info": newInfo, "content": newContent,
+			})
 		if err := requireOne(result, "chunk", row.ID); err != nil {
 			return err
 		}
@@ -177,7 +183,8 @@ func updateChunks(
 		}
 	}
 	// 触发器已把 chunk_images 一并改租户；这里兜底覆盖没有触发器的表结构。
-	return tx.Table("chunk_images").Where("tenant_id = ?", env.SourceSpaceTenantID).
+	return tx.Table("chunk_images").
+		Where("tenant_id = ? AND knowledge_base_id IN ?", env.SourceSpaceTenantID, plan.IDs).
 		UpdateColumn("tenant_id", env.TargetTenantID).Error
 }
 
@@ -228,9 +235,6 @@ func updateResources(
 			}
 		}
 		backend := plan.TargetBackendID
-		if backend == "" {
-			backend = stringOrEmpty(row.BackendID)
-		}
 		result := tx.Table("resources").
 			Where("id = ? AND tenant_id = ?", row.ID, env.SourceSpaceTenantID).
 			UpdateColumns(map[string]any{
@@ -262,7 +266,7 @@ func updateBulkTenantTables(tx *gorm.DB, env *Env, plan *tenant10022Plan) error 
 	if len(plan.IDs) == 0 {
 		return nil
 	}
-	tables := []string{"knowledge_tags", "wiki_folders", "wiki_page_issues", "resource_bindings"}
+	tables := []string{"knowledge_tags", "wiki_folders", "wiki_page_issues", "wiki_log_entries"}
 	for _, table := range tables {
 		exists, err := tableExists(env, table)
 		if err != nil || !exists {
@@ -278,6 +282,13 @@ func updateBulkTenantTables(tx *gorm.DB, env *Env, plan *tenant10022Plan) error 
 		}
 		if err := query.UpdateColumn("tenant_id", env.TargetTenantID).Error; err != nil {
 			return fmt.Errorf("迁移 %s 归属失败：%w", table, err)
+		}
+	}
+	if len(plan.ResourceIDs) > 0 {
+		if err := tx.Table("resource_bindings").
+			Where("tenant_id = ? AND resource_id IN ?", env.SourceSpaceTenantID, plan.ResourceIDs).
+			UpdateColumn("tenant_id", env.TargetTenantID).Error; err != nil {
+			return fmt.Errorf("迁移 resource_bindings 失败：%w", err)
 		}
 	}
 	return nil

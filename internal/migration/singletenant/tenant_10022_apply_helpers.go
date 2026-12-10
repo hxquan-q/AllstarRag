@@ -73,8 +73,10 @@ func verifyPlanResidual(env *Env, plan *tenant10022Plan) error {
 				ids = append(ids, row.ID)
 			}
 			residual, err = countAgentSharesBySource(env, ids, env.SourceSpaceTenantID)
-		case "resources", "resource_bindings":
-			residual, _, err = countTableForTenant(env, table, env.SourceSpaceTenantID)
+		case "resources":
+			residual, err = countMigratableResources(env)
+		case "resource_bindings":
+			residual, err = countResidualBindings(env, plan)
 		default:
 			residual, _, err = countKBScopedRows(env, table, env.SourceSpaceTenantID, plan.IDs)
 		}
@@ -93,19 +95,20 @@ func countNonBuiltinAgents(env *Env, tenantID uint64) (int64, error) {
 	if err != nil || !exists {
 		return 0, err
 	}
-	query := env.DB.Table("custom_agents").Where("tenant_id = ?", tenantID)
-	if hasBuiltin, err := tableHasColumn(env, "custom_agents", "is_builtin"); err != nil {
-		return 0, err
-	} else if hasBuiltin {
-		query = query.Where("is_builtin = ?", false)
-	}
-	if hasDeleted, err := tableHasColumn(env, "custom_agents", "deleted_at"); err != nil {
-		return 0, err
-	} else if hasDeleted {
-		query = query.Where("deleted_at IS NULL")
+	for _, column := range []string{"is_builtin", "deleted_at"} {
+		ok, err := tableHasColumn(env, "custom_agents", column)
+		if err != nil {
+			return 0, err
+		}
+		if !ok {
+			return 0, fmt.Errorf("custom_agents 缺少 %s 列，无法统计自定义 agent", column)
+		}
 	}
 	var n int64
-	if err := query.Count(&n).Error; err != nil {
+	err = env.DB.Table("custom_agents").
+		Where("tenant_id = ? AND is_builtin = ? AND deleted_at IS NULL", tenantID, false).
+		Count(&n).Error
+	if err != nil {
 		return 0, fmt.Errorf("统计自定义 agent 失败：%w", err)
 	}
 	return n, nil
@@ -113,6 +116,20 @@ func countNonBuiltinAgents(env *Env, tenantID uint64) (int64, error) {
 
 func countSourceAgents(env *Env) (int64, error) {
 	return countNonBuiltinAgents(env, env.SourceSpaceTenantID)
+}
+
+func countResidualBindings(env *Env, plan *tenant10022Plan) (int64, error) {
+	if len(plan.ResourceIDs) == 0 {
+		return 0, nil
+	}
+	var n int64
+	err := env.DB.Table("resource_bindings").
+		Where("tenant_id = ? AND resource_id IN ?", env.SourceSpaceTenantID, plan.ResourceIDs).
+		Count(&n).Error
+	if err != nil {
+		return 0, fmt.Errorf("统计 resource_bindings 残留失败：%w", err)
+	}
+	return n, nil
 }
 
 func missingTenant10022Tables(env *Env) ([]string, error) {
@@ -128,6 +145,15 @@ func missingTenant10022Tables(env *Env) ([]string, error) {
 		}
 		if !exists {
 			missing = append(missing, table)
+		}
+	}
+	for _, column := range []string{"is_builtin", "config", "name", "deleted_at"} {
+		ok, err := tableHasColumn(env, "custom_agents", column)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			missing = append(missing, "custom_agents."+column)
 		}
 	}
 	return missing, nil

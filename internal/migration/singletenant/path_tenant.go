@@ -44,7 +44,9 @@ var pathReferenceExplicitColumns = [][2]string{
 	{"knowledges", "custom_metadata"},
 	{"knowledges", "last_faq_import_result"},
 	{"chunks", "image_info"},
+	{"chunks", "content"},
 	{"chunks", "source_locators"},
+	{"chunk_revisions", "content"},
 	{"custom_agents", "config"},
 	{"wiki_pages", "content"},
 	{"wiki_pages", "summary"},
@@ -103,8 +105,7 @@ func CountTenantPrefixReferences(
 		return report, err
 	}
 	report.Skipped = skipped
-	segment := regexp.MustCompile(fmt.Sprintf(`(?:^|[/\\])%d(?:[/\\]|$)|(?i)%%2f%d%%2f`,
-		tenantID, tenantID))
+	segment := tenantPathRegex(tenantID)
 	seen := map[string]bool{}
 	for _, candidate := range candidates {
 		key := candidate.table + "." + candidate.column
@@ -208,6 +209,11 @@ func scanPathColumn(
 	query := fmt.Sprintf(
 		"SELECT CAST(%s AS TEXT), CAST(%s AS TEXT) FROM %s WHERE %s IS NOT NULL AND CAST(%s AS TEXT) LIKE ?",
 		owner, column, table, column, column)
+	if hasDeleted, err := tableHasColumn(env, candidate.table, "deleted_at"); err != nil {
+		return out, err
+	} else if hasDeleted {
+		query += " AND deleted_at IS NULL"
+	}
 	rows, err := env.DB.WithContext(ctx).Raw(query, "%"+strconv.FormatUint(tenantID, 10)+"%").
 		Rows()
 	if err != nil {
@@ -263,6 +269,11 @@ func scanParentScopedReferences(
 			"SELECT CAST(p.tenant_id AS TEXT), CAST(c.%s AS TEXT) FROM %s c "+
 				"JOIN %s p ON p.%s = c.%s WHERE c.%s IS NOT NULL AND CAST(c.%s AS TEXT) LIKE ?",
 			column, child, parent, parentID, childKey, column, column)
+		if hasDeleted, err := tableHasColumn(env, spec.child, "deleted_at"); err != nil {
+			return err
+		} else if hasDeleted {
+			query += " AND c.deleted_at IS NULL"
+		}
 		rows, err := env.DB.WithContext(ctx).Raw(
 			query, "%"+strconv.FormatUint(tenantID, 10)+"%").Rows()
 		if err != nil {

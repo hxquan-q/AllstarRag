@@ -47,6 +47,9 @@ type Env struct {
 	// OnConflict 是 migrate-models 的重名策略：keep 保留原名，suffix 加确定性后缀。
 	// 空值按 suffix 处理。
 	OnConflict string
+	// ConfirmStorage 是 migrate-10022 --apply 必填的目标存储核对值
+	// （endpoint 主机；local 为 local），防止误读写生产 MinIO/S3。
+	ConfirmStorage string
 	// ExpectedSchemaVersion 是 preflight 要求的目标库 schema_migrations 版本。
 	// 0 表示未传：PG 默认 139；SQLite 必须显式传，否则 preflight 报错。
 	ExpectedSchemaVersion int64

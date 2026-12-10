@@ -10,13 +10,14 @@ import (
 type tenant10022Plan struct {
 	KBs             []kbRow
 	IDs             []string
-	Agents          []agentRow
 	MigratedAgents  []agentRow
 	BuiltinSkipped  int64
 	Tables          map[string]tablePlan
 	Moves           []objectMove
 	KnowledgeRows   []knowledgePathRow
 	ResourceRows    []resourcePathRow
+	ResourceIDs     []string
+	ExcludedRes     int64
 	ChunkRows       []chunkPathRow
 	ChunkImageRows  []chunkImagePathRow
 	ChunkRevision   []contentPathRow
@@ -25,6 +26,7 @@ type tenant10022Plan struct {
 	KBConfigRows    []kbConfigPathRow
 	TargetBackendID string
 	VectorRemap     map[string]string
+	VectorStoreMove []string
 	EmbeddingsKB    int64
 	EmbeddingsTotal int64
 	SessionsRefs    int64
@@ -76,14 +78,23 @@ func RunMigrate10022(ctx context.Context, env *Env) (StepResult, error) {
 	if err != nil {
 		return StepResult{}, err
 	}
+	mover, err := newStorageFileMover(env)
+	if err != nil {
+		return StepResult{}, err
+	}
+	plan.Notes = append(plan.Notes, storeDescriptionNotes(mover)...)
 	if env.DryRun {
 		counts := tenant10022PlanCounts(env, plan)
 		counts["planned_objects"] = int64(len(dedupeMoves(plan.Moves)))
 		counts["planned_agents"] = int64(len(plan.MigratedAgents))
 		return StepResult{Counts: counts, Notes: plan.Notes}, nil
 	}
-	return applyTenant10022(ctx, env, plan)
+	if err := confirmStorageTarget(env, mover); err != nil {
+		return StepResult{}, err
+	}
+	return applyTenant10022(ctx, env, plan, mover)
 }
+
 
 func buildTenant10022Plan(env *Env) (*tenant10022Plan, error) {
 	plan := &tenant10022Plan{
@@ -129,7 +140,10 @@ func buildTablePlan(env *Env, table string, ids []string) (tablePlan, error) {
 	item := tablePlan{}
 	var err error
 	switch table {
-	case "resources", "resource_bindings", "custom_agents":
+	case "resources":
+		item.Source, err = countMigratableResources(env)
+		item.Exists = true
+	case "resource_bindings", "custom_agents":
 		item.Source, item.Exists, err = countTableForTenant(env, table, env.SourceSpaceTenantID)
 	case "agent_shares":
 		// 由 collectAgents 计数；这里只标记表是否存在。
@@ -175,6 +189,18 @@ func collectPathRows(env *Env, plan *tenant10022Plan) error {
 	if plan.ResourceRows, err = loadResourcePaths(env); err != nil {
 		return err
 	}
+	for _, row := range plan.ResourceRows {
+		plan.ResourceIDs = append(plan.ResourceIDs, row.ID)
+	}
+	totalResources, _, err := countTableForTenant(env, "resources", env.SourceSpaceTenantID)
+	if err != nil {
+		return err
+	}
+	plan.ExcludedRes = totalResources - int64(len(plan.ResourceRows))
+	if plan.ExcludedRes > 0 {
+		plan.Notes = append(plan.Notes, fmt.Sprintf(
+			"[skip] %d 个会话附件/临时文档资源及 binding 留在 10022，随 T18 删除", plan.ExcludedRes))
+	}
 	if plan.ChunkRows, err = loadChunkPaths(env, plan.IDs); err != nil {
 		return err
 	}
@@ -207,16 +233,24 @@ func collectObjectMoves(plan *tenant10022Plan) []objectMove {
 		}
 	}
 	for _, row := range plan.KnowledgeRows {
-		add(row.Path, row.ID)
+		if !row.Deleted {
+			add(row.Path, row.ID)
+		}
 	}
 	for _, row := range plan.ResourceRows {
-		add(row.Path, "resources")
+		if !row.Deleted {
+			add(row.Path, "resources")
+		}
 	}
 	for _, row := range plan.ChunkRows {
+		if row.Deleted {
+			continue
+		}
 		segment := row.KnowledgeID
 		if segment == "" {
 			segment = "images"
 		}
+		add(row.Content, segment)
 		add(row.ImageInfo, segment)
 	}
 	for _, row := range plan.ChunkImageRows {
@@ -256,7 +290,6 @@ func collectAgents(env *Env, plan *tenant10022Plan) error {
 			plan.Notes = append(plan.Notes, fmt.Sprintf(
 				"[skip] 内置 agent %s：10024 已有内置行，不复制", row.ID))
 		default:
-			plan.Agents = append(plan.Agents, row)
 			plan.MigratedAgents = append(plan.MigratedAgents, row)
 		}
 	}
@@ -287,178 +320,6 @@ func collectAgents(env *Env, plan *tenant10022Plan) error {
 	return nil
 }
 
-func checkTargetAgentCollisions(env *Env, plan *tenant10022Plan) error {
-	for _, row := range plan.MigratedAgents {
-		var n int64
-		if err := env.DB.Table("custom_agents").
-			Where("id = ? AND tenant_id = ?", row.ID, env.TargetTenantID).Count(&n).Error; err != nil {
-			return fmt.Errorf("检查 agent 冲突失败：%w", err)
-		}
-		if n > 0 && !env.DryRun {
-			return fmt.Errorf("agent %s 在 10024 已存在（复合主键冲突），拒绝覆盖", row.ID)
-		}
-	}
-	return nil
-}
-
-// collectAgentDependencies 找出 agent 引用的 10022 MCP/sandbox/skill 行；
-// 这些行随 agent 一起重归属，保证迁移后引用不悬空。
-func collectAgentDependencies(env *Env, plan *tenant10022Plan) error {
-	for _, id := range plan.Deps.SandboxIDs {
-		moved, err := dependencyInSource(env, "tenant_sandbox_configs", id)
-		if err != nil {
-			return err
-		}
-		if moved {
-			plan.SandboxMoves = append(plan.SandboxMoves, id)
-		} else if !dependencyInTarget(env, "tenant_sandbox_configs", id) {
-			plan.Notes = append(plan.Notes, fmt.Sprintf(
-				"[warn] agent 引用的 sandbox_config_id=%s 在 10022/10024 都不存在", id))
-		}
-	}
-	for _, id := range plan.Deps.MCPIDs {
-		moved, err := dependencyInSource(env, "mcp_services", id)
-		if err != nil {
-			return err
-		}
-		if moved {
-			plan.MCPMoves = append(plan.MCPMoves, id)
-		} else if !dependencyInTarget(env, "mcp_services", id) {
-			plan.Notes = append(plan.Notes, fmt.Sprintf(
-				"[warn] agent 引用的 mcp_service_id=%s 在 10022/10024 都不存在", id))
-		}
-	}
-	skills, err := loadSkillsForConfigs(env, plan.SandboxMoves)
-	if err != nil {
-		return err
-	}
-	for _, skill := range skills {
-		if !skill.Deleted {
-			plan.SkillMoves = append(plan.SkillMoves, skill)
-		}
-	}
-	plan.Notes = append(plan.Notes, fmt.Sprintf(
-		"[agent] 自定义 agent %d 个；沙箱 %d、MCP %d、skill %d 随迁；内置跳过 %d",
-		len(plan.MigratedAgents), len(plan.SandboxMoves), len(plan.MCPMoves),
-		len(plan.SkillMoves), plan.BuiltinSkipped))
-	return nil
-}
-
-func dependencyInSource(env *Env, table, id string) (bool, error) {
-	exists, err := tableExists(env, table)
-	if err != nil || !exists {
-		return false, err
-	}
-	var n int64
-	err = env.DB.Table(table).
-		Where("id = ? AND tenant_id = ?", id, env.SourceSpaceTenantID).Count(&n).Error
-	return n > 0, err
-}
-
-func dependencyInTarget(env *Env, table, id string) bool {
-	exists, err := tableExists(env, table)
-	if err != nil || !exists {
-		return false
-	}
-	var n int64
-	err = env.DB.Table(table).
-		Where("id = ? AND tenant_id = ?", id, env.TargetTenantID).Count(&n).Error
-	return err == nil && n > 0
-}
-
-func collectReferences(env *Env, plan *tenant10022Plan) error {
-	if len(plan.IDs) == 0 {
-		return nil
-	}
-	for _, table := range kbReferencingNonMigratedTables {
-		exists, err := tableExists(env, table)
-		if err != nil {
-			return err
-		}
-		if !exists {
-			continue
-		}
-		hasKB, err := tableHasColumn(env, table, "knowledge_base_id")
-		if err != nil {
-			return err
-		}
-		if !hasKB {
-			continue
-		}
-		query := env.DB.Table(table).
-			Where("knowledge_base_id IN ?", plan.IDs)
-		if hasTenant, _ := tableHasColumn(env, table, "tenant_id"); hasTenant {
-			query = query.Where("tenant_id = ?", env.SourceSpaceTenantID)
-		}
-		var n int64
-		if err := query.Count(&n).Error; err != nil {
-			return fmt.Errorf("统计 %s 引用失败：%w", table, err)
-		}
-		if n > 0 {
-			plan.OtherRefs[table] = n
-		}
-		if table == "sessions" {
-			plan.SessionsRefs = n
-			continue
-		}
-		if n > 0 {
-			plan.Notes = append(plan.Notes, fmt.Sprintf(
-				"[warn] 非迁移表 %s 仍引用待迁 KB %d 行；T17/T18 前请人工确认", table, n))
-		}
-	}
-	// agent 引用的 KB 必须在本票迁移集合或已在 10024。
-	allowed := map[string]bool{}
-	for _, id := range plan.IDs {
-		allowed[id] = true
-	}
-	for _, id := range plan.Deps.KBIDs {
-		if allowed[id] {
-			continue
-		}
-		var n int64
-		if err := env.DB.Table("knowledge_bases").
-			Where("id = ? AND tenant_id = ?", id, env.TargetTenantID).Count(&n).Error; err != nil {
-			return fmt.Errorf("检查 agent KB 引用失败：%w", err)
-		}
-		if n == 0 {
-			plan.Notes = append(plan.Notes, fmt.Sprintf(
-				"[warn] agent 引用的 KB %s 不在迁移范围且不在 10024；verify 将 FAIL", id))
-		}
-	}
-	if plan.SessionsRefs > 0 {
-		plan.Notes = append(plan.Notes, fmt.Sprintf(
-			"[warn] sessions 仍引用待迁 KB %d 行；会话按票面留在 10022，随 T18 删除", plan.SessionsRefs))
-	}
-	return nil
-}
-
-func collectVectors(env *Env, plan *tenant10022Plan) error {
-	count, err := embeddingCountForKBs(env, plan.IDs)
-	if err != nil {
-		return err
-	}
-	plan.EmbeddingsKB = count
-	total, err := countEmbeddings(env, "")
-	if err == nil {
-		plan.EmbeddingsTotal = total
-	}
-	for _, kb := range plan.KBs {
-		newID, note, err := remapVectorStore(env, kb)
-		if err != nil {
-			if env.DryRun {
-				plan.Notes = append(plan.Notes, "[warn] vector store："+err.Error())
-				continue
-			}
-			return err
-		}
-		plan.VectorRemap[kb.ID] = newID
-		if note != "" {
-			plan.Notes = append(plan.Notes, fmt.Sprintf("[vector] KB %s：%s", kb.ID, note))
-		}
-	}
-	return nil
-}
-
 func tenant10022PlanCounts(_ *Env, plan *tenant10022Plan) map[string]int64 {
 	counts := map[string]int64{
 		"source_kbs":       int64(len(plan.IDs)),
@@ -478,21 +339,13 @@ func tenant10022PlanCounts(_ *Env, plan *tenant10022Plan) map[string]int64 {
 		counts["target_before_"+table] = item.TargetBefore
 	}
 	for _, kb := range plan.KBs {
-		counts[kbNameHashKey(kb.Name)] = 1
+		counts["kb_id_"+kb.ID] = 1
 	}
+	for _, agent := range plan.MigratedAgents {
+		counts["agent_id_"+agent.ID] = 1
+	}
+	counts["excluded_attachments"] = plan.ExcludedRes
 	return counts
 }
 
 // modelRefMissing 检查 agent config 引用的模型是否已在 10024/10000。
-func modelRefMissing(env *Env, modelID string) (bool, error) {
-	if strings.TrimSpace(modelID) == "" {
-		return false, nil
-	}
-	var n int64
-	err := env.DB.Table("models").Where("id = ? AND tenant_id IN ? AND deleted_at IS NULL",
-		modelID, ProtectedTenantIDs).Count(&n).Error
-	if err != nil {
-		return false, fmt.Errorf("检查模型引用失败：%w", err)
-	}
-	return n == 0, nil
-}

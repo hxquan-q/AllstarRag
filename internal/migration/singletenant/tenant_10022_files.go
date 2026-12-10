@@ -37,6 +37,7 @@ type storageFileMover struct {
 	env          *Env
 	sourceTenant uint64
 	targetTenant uint64
+	target       types.StorageBackend
 	targetScoped interfaces.FileService
 	backends     []types.StorageBackend
 	rawServices  map[string]interfaces.FileService
@@ -72,17 +73,74 @@ func newStorageFileMover(env *Env) (*storageFileMover, error) {
 	if target.ID != "" {
 		targetSvc = file.NewBackendScopedFileService(target.ID, targetSvc)
 	}
+	mover.target = target
 	mover.targetScoped = targetSvc
 	return mover, nil
 }
 
 // targetBackendID 返回 10024 的默认后端 ID；空表示只能走环境默认。
 func (m *storageFileMover) targetBackendID() string {
-	backend, err := selectTargetBackend(m.env.DB, m.backends, m.targetTenant)
-	if err != nil {
-		return ""
+	return m.target.ID
+}
+
+// DescribeTarget 返回目标存储的可核对描述（provider/主机/bucket），不含凭据。
+func (m *storageFileMover) DescribeTarget() string {
+	return describeStorageBackend(m.target)
+}
+
+// DescribeSources 返回源空间与目标空间已加载后端的描述，供 dry-run 核对
+// 是否误连生产存储；只打印主机与 bucket。
+func (m *storageFileMover) DescribeSources() []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, backend := range m.backends {
+		if backend.TenantID != m.sourceTenant && backend.TenantID != m.targetTenant {
+			continue
+		}
+		description := describeStorageBackend(backend)
+		if seen[description] {
+			continue
+		}
+		seen[description] = true
+		out = append(out, description)
 	}
-	return backend.ID
+	if len(out) == 0 {
+		envBackend := types.StorageBackendFromEnvironment(m.sourceTenant)
+		if envBackend != nil {
+			out = append(out, describeStorageBackend(*envBackend))
+		}
+	}
+	return out
+}
+
+// TargetHost 是 --confirm-storage 比对值：目标 endpoint 主机；local 为 "local"。
+func (m *storageFileMover) TargetHost() string {
+	return storageHost(m.target)
+}
+
+func describeStorageBackend(backend types.StorageBackend) string {
+	host := storageHost(backend)
+	switch backend.Provider {
+	case "local":
+		return "local"
+	case "minio":
+		return fmt.Sprintf("minio host=%s bucket=%s", host, backend.Config.BucketName)
+	default:
+		return fmt.Sprintf("%s host=%s bucket=%s", backend.Provider, host, backend.Config.BucketName)
+	}
+}
+
+func storageHost(backend types.StorageBackend) string {
+	if backend.Provider == "local" {
+		return "local"
+	}
+	endpoint := strings.TrimSpace(backend.Config.Endpoint)
+	endpoint = strings.TrimPrefix(endpoint, "https://")
+	endpoint = strings.TrimPrefix(endpoint, "http://")
+	if idx := strings.IndexAny(endpoint, "/:"); idx > 0 {
+		endpoint = endpoint[:idx]
+	}
+	return endpoint
 }
 
 func loadStorageBackends(db *gorm.DB) ([]types.StorageBackend, error) {
@@ -242,8 +300,8 @@ func (m *storageFileMover) copyObjects(
 		}
 		newPath, size, err := m.copyOne(ctx, move)
 		if err != nil {
-			return result, fmt.Errorf("复制第 %d/%d 个对象失败：%s",
-				index+1, len(unique), scrubCopyError(err, move.Source))
+			return result, fmt.Errorf("复制第 %d/%d 个对象失败（%T）：读取/写入/校验失败",
+				index+1, len(unique), err)
 		}
 		result.Mapping[move.Source] = newPath
 		result.Objects++
@@ -382,17 +440,6 @@ func verifyTargetObject(
 	return nil
 }
 
-// scrubCopyError 去掉错误文本里的完整源/目标路径，只保留错误原因与路径类型。
-func scrubCopyError(err error, source string) string {
-	text := err.Error()
-	text = strings.ReplaceAll(text, source, "<源路径>")
-	if idx := strings.Index(text, "<源路径>"); idx >= 0 {
-		// 路径后半段也可能被单独打印（例如 bucket/key），继续按片段清理。
-		return text
-	}
-	return "路径处理失败：" + text
-}
-
 // rewritePaths 把文本中命中的旧路径替换为新路径；返回替换后的文本与命中数。
 func rewritePaths(text string, mapping map[string]string) (string, int64) {
 	var hits int64
@@ -416,4 +463,25 @@ func rewritePaths(text string, mapping map[string]string) (string, int64) {
 		}
 	}
 	return text, hits
+}
+
+func storeDescriptionNotes(mover *storageFileMover) []string {
+	notes := []string{"[storage] 目标：" + mover.DescribeTarget()}
+	for _, source := range mover.DescribeSources() {
+		notes = append(notes, "[storage] 已加载："+source)
+	}
+	return notes
+}
+
+func confirmStorageTarget(env *Env, mover *storageFileMover) error {
+	expected := strings.TrimSpace(env.ConfirmStorage)
+	if expected == "" {
+		return fmt.Errorf("migrate-10022 --apply 必须带 --confirm-storage=<目标存储 endpoint 主机>；目标：%s",
+			mover.DescribeTarget())
+	}
+	if expected != mover.TargetHost() {
+		return fmt.Errorf("--confirm-storage=%s 与目标存储主机 %s 不一致；拒绝执行",
+			expected, mover.TargetHost())
+	}
+	return nil
 }

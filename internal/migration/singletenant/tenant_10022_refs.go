@@ -3,6 +3,7 @@ package singletenant
 import (
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"sort"
 	"strings"
 
@@ -13,7 +14,7 @@ import (
 var kbScopedTenantTables = []string{
 	"knowledges", "chunks", "chunk_revisions", "chunk_images",
 	"knowledge_tags", "wiki_pages", "wiki_folders", "wiki_page_issues",
-	"wiki_page_revisions",
+	"wiki_page_revisions", "wiki_log_entries",
 }
 
 // 可能引用 KB 但 T16 不迁移的表；verify 输出计数供 T17/T18 人工确认。
@@ -37,25 +38,23 @@ type agentRow struct {
 
 type knowledgePathRow struct {
 	ID      string `gorm:"column:id"`
-	KBID    string `gorm:"column:knowledge_base_id"`
 	Path    string `gorm:"column:file_path"`
 	Deleted bool   `gorm:"column:deleted"`
 }
 
 type resourcePathRow struct {
-	ID        string  `gorm:"column:id"`
-	BackendID *string `gorm:"column:storage_backend_id"`
-	Provider  string  `gorm:"column:provider"`
-	Path      string  `gorm:"column:physical_path"`
-	Location  string  `gorm:"column:location_hash"`
-	Size      int64   `gorm:"column:size"`
-	Deleted   bool    `gorm:"column:deleted"`
+	ID      string `gorm:"column:id"`
+	Path    string `gorm:"column:physical_path"`
+	Size    int64  `gorm:"column:size"`
+	Deleted bool   `gorm:"column:deleted"`
 }
 
 type chunkPathRow struct {
 	ID          string `gorm:"column:id"`
 	KnowledgeID string `gorm:"column:knowledge_id"`
+	Content     string `gorm:"column:content"`
 	ImageInfo   string `gorm:"column:image_info"`
+	Deleted     bool   `gorm:"column:deleted"`
 }
 
 type contentPathRow struct {
@@ -86,7 +85,6 @@ type kbConfigPathRow struct {
 
 type skillRow struct {
 	ID       string `gorm:"column:id"`
-	ConfigID string `gorm:"column:sandbox_config_id"`
 	Name     string `gorm:"column:name"`
 	TenantID uint64 `gorm:"column:tenant_id"`
 	Deleted  bool   `gorm:"column:deleted"`
@@ -189,15 +187,38 @@ func loadKnowledgePaths(env *Env, ids []string) ([]knowledgePathRow, error) {
 
 func loadResourcePaths(env *Env) ([]resourcePathRow, error) {
 	var rows []resourcePathRow
+	excluded := env.DB.Table("resource_bindings").
+		Select("1").Where("resource_bindings.resource_id = resources.id").
+		Where("resource_bindings.owner_type IN ?", []string{
+			types.ResourceOwnerMessage, types.ResourceOwnerTemporaryDocument,
+		})
 	err := env.DB.Table("resources").
-		Select("id, storage_backend_id, provider, physical_path, location_hash, size, "+
-			"(deleted_at IS NOT NULL) AS deleted").
+		Select("id, physical_path, size, (deleted_at IS NOT NULL) AS deleted").
 		Where("tenant_id = ?", env.SourceSpaceTenantID).
+		Where("NOT EXISTS (?)", excluded).
 		Order("id").Scan(&rows).Error
 	if err != nil {
 		return nil, fmt.Errorf("读取 resources 路径失败：%w", err)
 	}
 	return rows, nil
+}
+
+// countMigratableResources 只统计会迁入 10024 的活动资源；会话附件/临时文档
+// 随 10022 会话留给 T18。
+func countMigratableResources(env *Env) (int64, error) {
+	excluded := env.DB.Table("resource_bindings").
+		Select("1").Where("resource_bindings.resource_id = resources.id").
+		Where("resource_bindings.owner_type IN ?", []string{
+			types.ResourceOwnerMessage, types.ResourceOwnerTemporaryDocument,
+		})
+	var n int64
+	err := env.DB.Table("resources").
+		Where("tenant_id = ? AND deleted_at IS NULL", env.SourceSpaceTenantID).
+		Where("NOT EXISTS (?)", excluded).Count(&n).Error
+	if err != nil {
+		return 0, fmt.Errorf("统计可迁移资源失败：%w", err)
+	}
+	return n, nil
 }
 
 func loadChunkPaths(env *Env, ids []string) ([]chunkPathRow, error) {
@@ -206,7 +227,7 @@ func loadChunkPaths(env *Env, ids []string) ([]chunkPathRow, error) {
 	}
 	var rows []chunkPathRow
 	err := env.DB.Table("chunks").
-		Select("id, knowledge_id, image_info").
+		Select("id, knowledge_id, content, image_info, (deleted_at IS NOT NULL) AS deleted").
 		Where("tenant_id = ? AND knowledge_base_id IN ?", env.SourceSpaceTenantID, ids).
 		Order("id").Scan(&rows).Error
 	if err != nil {
@@ -303,39 +324,9 @@ func loadKBConfigPaths(env *Env, ids []string) ([]kbConfigPathRow, error) {
 }
 
 func loadSourceAgents(env *Env) ([]agentRow, error) {
-	hasBuiltin, err := tableHasColumn(env, "custom_agents", "is_builtin")
-	if err != nil {
-		return nil, err
-	}
-	hasDeleted, err := tableHasColumn(env, "custom_agents", "deleted_at")
-	if err != nil {
-		return nil, err
-	}
-	hasName, err := tableHasColumn(env, "custom_agents", "name")
-	if err != nil {
-		return nil, err
-	}
-	hasConfig, err := tableHasColumn(env, "custom_agents", "config")
-	if err != nil {
-		return nil, err
-	}
-	builtinExpr, deletedExpr, nameExpr, configExpr := "0", "0", "''", "'{}'"
-	if hasBuiltin {
-		builtinExpr = "is_builtin"
-	}
-	if hasDeleted {
-		deletedExpr = "(deleted_at IS NOT NULL)"
-	}
-	if hasName {
-		nameExpr = "name"
-	}
-	if hasConfig {
-		configExpr = "config"
-	}
 	var rows []agentRow
-	err = env.DB.Table("custom_agents").
-		Select("id, "+nameExpr+" AS name, "+configExpr+" AS config, "+
-			builtinExpr+" AS is_builtin, "+deletedExpr+" AS deleted").
+	err := env.DB.Table("custom_agents").
+		Select("id, name, config, is_builtin, (deleted_at IS NOT NULL) AS deleted").
 		Where("tenant_id = ?", env.SourceSpaceTenantID).
 		Order("id").Scan(&rows).Error
 	if err != nil {
@@ -399,97 +390,3 @@ type agentDependencies struct {
 	invalidJSON int64
 }
 
-func parseAgentDependencies(rows []agentRow) agentDependencies {
-	deps := agentDependencies{}
-	seen := map[string]map[string]bool{
-		"kb": {}, "model": {}, "mcp": {}, "sandbox": {}, "skill": {},
-	}
-	add := func(kind, value string) {
-		value = strings.TrimSpace(value)
-		if value == "" || seen[kind][value] {
-			return
-		}
-		seen[kind][value] = true
-		switch kind {
-		case "kb":
-			deps.KBIDs = append(deps.KBIDs, value)
-		case "model":
-			deps.ModelIDs = append(deps.ModelIDs, value)
-		case "mcp":
-			deps.MCPIDs = append(deps.MCPIDs, value)
-		case "sandbox":
-			deps.SandboxIDs = append(deps.SandboxIDs, value)
-		case "skill":
-			deps.SkillNames = append(deps.SkillNames, value)
-		}
-	}
-	for _, row := range rows {
-		var config types.CustomAgentConfig
-		if strings.TrimSpace(row.Config) != "" {
-			if err := json.Unmarshal([]byte(row.Config), &config); err != nil {
-				deps.invalidJSON++
-				continue
-			}
-		}
-		for _, id := range config.KnowledgeBases {
-			add("kb", id)
-		}
-		for _, id := range []string{
-			config.ModelID, config.RerankModelID, config.VLMModelID, config.ASRModelID,
-			config.QueryUnderstandModelID,
-		} {
-			add("model", id)
-		}
-		if config.QuestionSuggestions != nil {
-			add("model", config.QuestionSuggestions.FollowUps.ModelID)
-		}
-		if config.MCPSelectionMode == "selected" {
-			for _, id := range config.MCPServices {
-				add("mcp", id)
-			}
-		}
-		if config.SkillsSelectionMode == "selected" {
-			for _, name := range config.SelectedSkills {
-				add("skill", name)
-			}
-		}
-		add("sandbox", config.SandboxConfigID)
-	}
-	sort.Strings(deps.KBIDs)
-	sort.Strings(deps.ModelIDs)
-	sort.Strings(deps.MCPIDs)
-	sort.Strings(deps.SandboxIDs)
-	sort.Strings(deps.SkillNames)
-	return deps
-}
-
-// remapVectorStore 把 10022 KB 的 vector_store_id 映射到 10024 的等价实例。
-// 空值保留（走 RETRIEVE_DRIVER 的 env store）；找不到等价实例时返回错误。
-func remapVectorStore(env *Env, kb kbRow) (newID string, note string, err error) {
-	if kb.VectorStore == nil || strings.TrimSpace(*kb.VectorStore) == "" {
-		return "", "env store（无 DB 绑定）", nil
-	}
-	sourceID := strings.TrimSpace(*kb.VectorStore)
-	var source types.VectorStore
-	if err := env.DB.Table("vector_stores").Where("id = ?", sourceID).Take(&source).Error; err != nil {
-		return "", "", fmt.Errorf("KB %s 的 vector_store_id %s 不存在", kb.ID, sourceID)
-	}
-	var candidates []types.VectorStore
-	if err := env.DB.Table("vector_stores").
-		Where("tenant_id = ? AND engine_type = ? AND deleted_at IS NULL",
-			env.TargetTenantID, source.EngineType).
-		Order("id").Find(&candidates).Error; err != nil {
-		return "", "", fmt.Errorf("读取目标空间 vector_stores 失败：%w", err)
-	}
-	for _, candidate := range candidates {
-		if candidate.Name == source.Name {
-			return candidate.ID, "按同名映射到 10024", nil
-		}
-	}
-	if len(candidates) == 1 {
-		return candidates[0].ID, "按唯一同引擎实例映射到 10024", nil
-	}
-	return "", "", fmt.Errorf(
-		"KB %s 绑定 vector_store_id=%s（引擎 %s），10024 没有同名或唯一等价实例，拒绝静默改指向",
-		kb.ID, sourceID, source.EngineType)
-}

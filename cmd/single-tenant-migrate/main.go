@@ -36,6 +36,9 @@ const usage = `用法：single-tenant-migrate <命令> [参数]
   --resume            显式接管上次中断（running）的步骤
   --confirm-db <id>   --apply 必填；PG 为 host:port/dbname@<完整 system_identifier>，
                       SQLite 为数据库绝对路径
+  --confirm-storage <host>
+                      migrate-10022 --apply 必填；目标存储 endpoint 主机
+                      （local 存储填 local），防止误连生产 MinIO/S3
   --expected-schema-version <n>
                       preflight 要求的 schema_migrations 版本；
                       PG 未传时默认 139，SQLite 必须显式传
@@ -62,6 +65,7 @@ type options struct {
 	confirmDB             string
 	expectedSchemaVersion int64
 	onConflict            string
+	confirmStorage        string
 }
 
 func main() {
@@ -117,6 +121,8 @@ func parseOptions(command string, args []string) (*options, error) {
 		"preflight 要求的 schema_migrations 版本（PG 默认 139；SQLite 必填）")
 	fs.StringVar(&opts.onConflict, "on-conflict", "",
 		"migrate-models 重名策略：keep 或 suffix（默认 suffix）")
+	fs.StringVar(&opts.confirmStorage, "confirm-storage", "",
+		"migrate-10022 --apply 必填：目标存储 endpoint 主机（local 为 local）")
 	if err := fs.Parse(args); err != nil {
 		return nil, err
 	}
@@ -149,6 +155,7 @@ func newEnv(opts *options, command string) *singletenant.Env {
 		SourceSpaceTenantID:   singletenant.DefaultSourceSpaceTenantID,
 		ExpectedSchemaVersion: opts.expectedSchemaVersion,
 		OnConflict:            opts.onConflict,
+		ConfirmStorage:        opts.confirmStorage,
 	}
 }
 

@@ -42,6 +42,10 @@ func RunBootstrapGroups(ctx context.Context, env *Env) (StepResult, error) {
 	if err != nil {
 		return StepResult{}, err
 	}
+	agentIDs, err = excludeMigratedAgents(env, agentIDs)
+	if err != nil {
+		return StepResult{}, err
+	}
 	groupID, err := findAllMembersGroup(env.DB, env.TargetTenantID)
 	if err != nil {
 		return StepResult{}, err
@@ -114,8 +118,30 @@ func listTargetIDs(env *Env, table string) ([]string, error) {
 	return ids, nil
 }
 
-func listCustomAgentIDs(env *Env) ([]string, error) {
-	query := env.DB.Table("custom_agents").Where("tenant_id = ?", env.TargetTenantID)
+func excludeMigratedAgents(env *Env, ids []string) ([]string, error) {
+	metadata, hasMetadata, err := completedStepCounts(env, "migrate-10022")
+	if err != nil {
+		return nil, err
+	}
+	if !hasMetadata {
+		return ids, nil
+	}
+	migrated := map[string]bool{}
+	for key := range metadata {
+		if strings.HasPrefix(key, "agent_id_") {
+			migrated[strings.TrimPrefix(key, "agent_id_")] = true
+		}
+	}
+	var out []string
+	for _, id := range ids {
+		if !migrated[id] {
+			out = append(out, id)
+		}
+	}
+	return out, nil
+}
+
+func listCustomAgentIDs(env *Env) ([]string, error) {	query := env.DB.Table("custom_agents").Where("tenant_id = ?", env.TargetTenantID)
 	if hasDeleted, err := tableHasColumn(env, "custom_agents", "deleted_at"); err != nil {
 		return nil, err
 	} else if hasDeleted {
@@ -152,14 +178,14 @@ func findAllMembersGroup(db *gorm.DB, tenantID uint64) (string, error) {
 func missingBindings(
 	db *gorm.DB, table, idColumn, groupID string, tenantID uint64, ids []string,
 ) ([]string, error) {
+	if groupID == "" {
+		return ids, nil
+	}
 	if len(ids) == 0 {
 		return nil, nil
 	}
 	var existing []string
-	query := db.Table(table).Where("tenant_id = ?", tenantID)
-	if groupID != "" {
-		query = query.Where("group_id = ?", groupID)
-	}
+	query := db.Table(table).Where("tenant_id = ?", tenantID).Where("group_id = ?", groupID)
 	if err := query.Pluck(idColumn, &existing).Error; err != nil {
 		return nil, fmt.Errorf("读取 %s 绑定失败：%w", table, err)
 	}
@@ -214,13 +240,23 @@ func checkT16Migration(ctx context.Context, env *Env, report *preflightReport) e
 		return err
 	}
 	report.count("t16_migrated_kbs", int64(len(kbIDs)))
+	if moved := metadata["kb_migrated"]; hasMetadata && moved > 0 && len(kbIDs) == 0 {
+		report.add("T16 KB 匹配", checkFail,
+			fmt.Sprintf("步骤记录迁移 %d 个 KB，但 metadata 中的 KB ID 在 10024 一个都找不到", moved))
+	} else if hasMetadata {
+		report.add("T16 KB 匹配", checkPass,
+			fmt.Sprintf("metadata 记录 %d 个 KB，10024 找到 %d 个", metadata["kb_migrated"], len(kbIDs)))
+	}
+	if err := checkT16Residual(env, report, hasMetadata, kbIDs); err != nil {
+		return err
+	}
 	if err := checkAgentDangling(env, report); err != nil {
 		return err
 	}
 	return checkT16PathsAndVectors(ctx, env, report, metadata, hasMetadata, kbIDs)
 }
 
-func checkT16Residual(env *Env, report *preflightReport, hasMetadata bool) error {
+func checkT16Residual(env *Env, report *preflightReport, hasMetadata bool, kbIDs []string) error {
 	if err := checkSourceResidual(env, report, "resources", "resource_bindings"); err != nil {
 		return err
 	}
@@ -230,8 +266,22 @@ func checkT16Residual(env *Env, report *preflightReport, hasMetadata bool) error
 			continue
 		}
 		var n int64
-		if err := env.DB.Table(table).Where("tenant_id = ?", env.SourceSpaceTenantID).
-			Count(&n).Error; err != nil {
+		query := env.DB.Table(table).Where("tenant_id = ?", env.SourceSpaceTenantID)
+		hasKB, err := tableHasColumn(env, table, "knowledge_base_id")
+		if err != nil {
+			return err
+		}
+		if hasKB && len(kbIDs) > 0 {
+			query = query.Where("knowledge_base_id IN ?", kbIDs)
+		}
+		hasDeleted, err := tableHasColumn(env, table, "deleted_at")
+		if err != nil {
+			return err
+		}
+		if hasDeleted {
+			query = query.Where("deleted_at IS NULL")
+		}
+		if err := query.Count(&n).Error; err != nil {
 			return fmt.Errorf("统计 %s 残留失败：%w", table, err)
 		}
 		report.count("source_"+table, n)
@@ -277,7 +327,8 @@ func checkSourceResidual(env *Env, report *preflightReport, tables ...string) er
 	return nil
 }
 
-// matchMigratedKBs 用 metadata 里的 KB 名哈希找到 10024 的对应 KB；找不到返回空。
+// matchMigratedKBs 用 metadata 里的 kb_id_<id> 字段定位 10024 的迁移 KB；
+// 不依赖名称，改名后仍能对账。找不到返回空。
 func matchMigratedKBs(env *Env, metadata map[string]int64) ([]string, error) {
 	if len(metadata) == 0 {
 		return nil, nil
@@ -288,7 +339,7 @@ func matchMigratedKBs(env *Env, metadata map[string]int64) ([]string, error) {
 	}
 	var ids []string
 	for _, row := range rows {
-		if metadata[kbNameHashKey(row.Name)] == 1 {
+		if metadata["kb_id_"+row.ID] == 1 {
 			ids = append(ids, row.ID)
 		}
 	}

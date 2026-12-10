@@ -13,13 +13,6 @@ func resourceLocationHash(path string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// kbNameHashKey 把 KB 名映射成 metadata 里的稳定计数字段，避免在步骤表
-// 存字符串 ID；verify 用它确认目标空间存在同名 KB。
-func kbNameHashKey(name string) string {
-	sum := sha256.Sum256([]byte(name))
-	return "kb_" + hex.EncodeToString(sum[:])[:12]
-}
-
 func countEmbeddings(env *Env, query string, args ...any) (int64, error) {
 	exists, err := tableExists(env, "embeddings")
 	if err != nil || !exists {
