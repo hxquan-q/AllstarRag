@@ -140,13 +140,21 @@ function onSubmit() {
 
 async function submit() {
   if (submitting.value) return
-  // formRef 未挂载时提前返回；不得用可选链静默跳过校验（A7）。
-  const formInstance = formRef.value
-  if (!formInstance) return
-  const valid = await formInstance.validate()
-  if (valid !== true) return
+  // 进入后立刻占位再校验：回车（onSubmit）与点击确认（onConfirm）在同一
+  // tick 触发时只能走一次提交，避免重复创建/改名（N2）。
   submitting.value = true
   try {
+    // formRef 未挂载时提前返回；不得用可选链静默跳过校验（A7）。
+    const formInstance = formRef.value
+    if (!formInstance) return
+    let valid = false
+    try {
+      valid = await formInstance.validate()
+    } catch {
+      // 校验自身抛错按校验不通过处理：不发起提交。
+      return
+    }
+    if (valid !== true) return
     if (props.mode === 'rename') {
       if (!props.group) throw new Error('missing group')
       await renamePermissionGroup(props.tenantId, props.group.id, form.name.trim())
@@ -165,6 +173,7 @@ async function submit() {
   } catch (error) {
     MessagePlugin.error(resolvePermissionGroupError(error))
   } finally {
+    // 正常提交、校验不通过、校验抛错都在这里复位。
     submitting.value = false
   }
 }

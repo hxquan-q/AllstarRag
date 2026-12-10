@@ -179,7 +179,9 @@ async function saveBindings() {
   try {
     if (putAgents) {
       await replacePermissionGroupAgents(props.tenantId, groupId, agentIds)
-      agentDirty.value = false
+      // 只有当前仍是发起保存的组才清脏标记；保存期间已切到别的组时，
+      // 清掉会把新组的未保存草稿误当成已保存（N1）。
+      if (props.group.id === groupId) agentDirty.value = false
     }
     if (putKnowledgeBases) {
       await replacePermissionGroupKnowledgeBases(
@@ -187,7 +189,7 @@ async function saveBindings() {
         groupId,
         knowledgeBaseIds,
       )
-      kbDirty.value = false
+      if (props.group.id === groupId) kbDirty.value = false
     }
     MessagePlugin.success(t('userManagement.permissionGroups.bindings.saveSuccess'))
     emit('saved')
