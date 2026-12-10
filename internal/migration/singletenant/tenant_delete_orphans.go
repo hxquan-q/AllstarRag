@@ -146,7 +146,11 @@ func normalizeObjectKey(token string) string {
 		}
 		token = key
 	default:
-		return ""
+		// 对象列举返回的是裸 key（如 "10024/kb/file.txt"），没有 provider scheme；
+		// 其他未知 scheme 仍然忽略。
+		if strings.Contains(token, "://") {
+			return ""
+		}
 	}
 	return strings.TrimPrefix(filepath.ToSlash(token), "./")
 }
