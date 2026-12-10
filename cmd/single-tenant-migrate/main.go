@@ -29,7 +29,7 @@ const usage = `用法：single-tenant-migrate <命令> [参数]
   delete-tenants    删除 10000/10024 之外的空间（T18 占位，硬保护）
 
 参数：
-  --apply             实际写入；缺省为 dry-run
+  --apply             实际写入；缺省为 dry-run（单步命令也按只读处理）
   --dry-run           显式 dry-run（与 --apply 互斥）
   --snapshot <path>   快照清单 JSON 或备份目录
   --rerun             强制重跑已完成的单个迁移步骤
@@ -146,7 +146,8 @@ func newEnv(opts *options, command string) *singletenant.Env {
 }
 
 func runWithDB(registry *singletenant.Registry, command string, opts *options, env *singletenant.Env) error {
-	readOnly := isReadOnly(command)
+	// 单步迁移不带 --apply 时按 dry-run/只读处理：只读连接、容忍 sysid 不可读。
+	readOnly := isReadOnly(command) || !opts.apply
 	db, dialect, err := singletenant.OpenDB(readOnly)
 	if err != nil {
 		return err
