@@ -12,8 +12,9 @@ package service
 //   - 仅外壳开启时生效，多空间零变化。
 //
 // 「首个」按登录先后，不按账号创建时间；owner 被彻底删除后，下一个登录的
-// 系统管理员成为 owner。refresh 不在本规则内自行提升（A18：重新签发不写
-// 成员关系），只延续登录时确定的角色。
+// 系统管理员成为 owner。refresh / 重新签发与其他登录入口采用同一角色判定：
+// 已有 active admin 行且默认空间无 owner 时提升为 owner；无成员行仍保持
+// tenantless（A18：重新签发不自动加入）。
 //
 // 本文件只写测试，不碰实现。
 
@@ -284,10 +285,10 @@ func TestP3D56DeletedOwnerAllowsNextSystemAdminToBecomeOwner(t *testing.T) {
 	require.Equal(t, types.TenantRoleOwner, row.Role)
 }
 
-// 11. refresh 不自行提升：已有 active admin、无 owner 时重新签发保持 admin，
-// 只延续登录时确定的角色（A18：refresh 不写成员关系）。若后续裁定 refresh
-// 也应提升，改这一条期望并在 05-tests 记录。
-func TestP3D56RefreshDoesNotPromoteAdmin(t *testing.T) {
+// 11. refresh/重新签发与登录入口同一角色判定：已有 active admin 行、默认
+// 空间无 owner 时必须提升为 owner（2026-12-09 裁决 C3-OWNER-RULE），同时
+// 仍只落默认空间、已有行不重复插入。
+func TestP3D56RefreshPromotesExistingAdmin(t *testing.T) {
 	ctx := context.Background()
 	env := newT08Env(true)
 	user := env.seedUser(t, "p3-d56-refresh@example.com", p2ExtSystemAdmin)
@@ -302,9 +303,36 @@ func TestP3D56RefreshDoesNotPromoteAdmin(t *testing.T) {
 
 	row := env.members.get(user.ID, t08DefaultTenant)
 	require.NotNil(t, row)
-	require.Equal(t, types.TenantRoleAdmin, row.Role,
-		"refresh/重新签发不得自行提升角色")
+	require.Equal(t, types.TenantRoleOwner, row.Role,
+		"无 owner 时 refresh 必须把已有 active admin 提升为 owner")
 	require.Equal(t, types.TenantMemberStatusActive, row.Status)
+
+	join, add, _ := env.members.counts()
+	require.Zero(t, join, "已有成员行时 refresh 不得 JoinDefaultSpace 重复插入")
+	require.Zero(t, add, "refresh 提升不得走 AddMember 复活/重建行")
+}
+
+// 11b. 守卫：refresh 对无成员行的系统管理员仍保持 tenantless（A18 不自动
+// 加入）。handler 侧 A18 刷新用例（p2_cp3_r5_a18_refresh_test.go）覆盖了
+// 完整 HTTP 刷新链路；这里在服务层锁 resolveLoginTenantID=0 且签发不写库。
+func TestP3D56RefreshTenantlessUserStaysTenantless(t *testing.T) {
+	ctx := context.Background()
+	env := newT08Env(true)
+	user := env.seedUser(t, "p3-d56-refresh-tenantless@example.com", p2ExtSystemAdmin)
+
+	svc := env.svc.(*userService)
+	require.Zero(t, svc.resolveLoginTenantID(ctx, user),
+		"无默认空间成员行时 refresh 必须保持 tenantless")
+
+	_, _, err := env.svc.GenerateTokens(ctx, user)
+	require.NoError(t, err)
+
+	require.Nil(t, env.members.get(user.ID, t08DefaultTenant),
+		"refresh 不得为无成员行的系统管理员自动补成员")
+	join, add, owner := env.members.counts()
+	require.Zero(t, join, "refresh 不得 JoinDefaultSpace")
+	require.Zero(t, add, "refresh 不得 AddMember")
+	require.Zero(t, owner, "refresh 不得 EnsureOwner")
 }
 
 // 12. 仅外壳开启生效：外壳关闭时系统管理员已有 active admin 行不被提升，
