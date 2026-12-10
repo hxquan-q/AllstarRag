@@ -104,9 +104,8 @@ func checkSchemaVersion(env *Env, report *preflightReport) {
 	report.count("schema_version", int64(row.Version))
 	if mustExplicit {
 		report.add("schema 版本", checkFail, fmt.Sprintf(
-			"SQLite 必须显式传 --expected-schema-version"+
-				"（SQLite 迁移链 head 与 PG 不同）；若按 PG 默认：当前 %d，要求 139；"+
-				"工具不会自动补跑迁移", row.Version))
+			"SQLite 必须显式传 --expected-schema-version（当前库版本 %d）；"+
+				"工具不自动补跑迁移", row.Version))
 		return
 	}
 	if row.Dirty {
@@ -129,11 +128,35 @@ func checkRuntimePrerequisites(env *Env, report *preflightReport) {
 	} else {
 		report.add("向量驱动", checkPass, drivers)
 	}
+	checkSystemIdentifier(env, report)
 	if ok, detail := ownerIndexIntact(env); ok {
 		report.add("owner 唯一索引", checkPass, detail)
 	} else {
 		report.add("owner 唯一索引", checkFail, detail)
 	}
+}
+
+// checkSystemIdentifier 在 preflight 提前验证 PG 执行账号能读 system_identifier，
+// 不等到 apply 才由 ConnectionInfo 报错。SQLite 不需要。
+func checkSystemIdentifier(env *Env, report *preflightReport) {
+	if env.Dialect != DialectPostgres {
+		return
+	}
+	var systemIdentifier string
+	err := env.DB.Raw("SELECT system_identifier FROM pg_control_system()").
+		Scan(&systemIdentifier).Error
+	if err != nil {
+		report.add("system_identifier", checkFail,
+			"读取 pg_control_system().system_identifier 失败；"+
+				"执行账号需要超级用户或 pg_monitor："+err.Error())
+		return
+	}
+	if strings.TrimSpace(systemIdentifier) == "" {
+		report.add("system_identifier", checkFail,
+			"system_identifier 为空；执行账号需要超级用户或 pg_monitor")
+		return
+	}
+	report.add("system_identifier", checkPass, systemIdentifier)
 }
 
 func ownerIndexIntact(env *Env) (bool, string) {

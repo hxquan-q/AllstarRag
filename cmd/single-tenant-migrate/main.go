@@ -34,7 +34,8 @@ const usage = `用法：single-tenant-migrate <命令> [参数]
   --snapshot <path>   快照清单 JSON 或备份目录
   --rerun             强制重跑已完成的单个迁移步骤
   --resume            显式接管上次中断（running）的步骤
-  --confirm-db <name> --apply 必填；必须等于当前连接的库名（current_database）
+  --confirm-db <id>   --apply 必填；PG 为 host:port/dbname@<完整 system_identifier>，
+                      SQLite 为数据库绝对路径
   --expected-schema-version <n>
                       preflight 要求的 schema_migrations 版本；
                       PG 未传时默认 139，SQLite 必须显式传
@@ -106,7 +107,8 @@ func parseOptions(command string, args []string) (*options, error) {
 	fs.StringVar(&opts.snapshot, "snapshot", "", "快照清单 JSON 或备份目录")
 	fs.BoolVar(&opts.rerun, "rerun", false, "强制重跑已完成的单个迁移步骤")
 	fs.BoolVar(&opts.resume, "resume", false, "显式接管上次中断（running）的步骤")
-	fs.StringVar(&opts.confirmDB, "confirm-db", "", "--apply 必填，等于当前连接的库名")
+	fs.StringVar(&opts.confirmDB, "confirm-db", "",
+		"--apply 必填；PG 为 host:port/dbname@<完整 system_identifier>，SQLite 为绝对路径")
 	fs.Int64Var(&opts.expectedSchemaVersion, "expected-schema-version", 0,
 		"preflight 要求的 schema_migrations 版本（PG 默认 139；SQLite 必填）")
 	if err := fs.Parse(args); err != nil {

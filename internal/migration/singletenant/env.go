@@ -123,7 +123,7 @@ func sqlitePath() string {
 }
 
 // ConnectionInfo 返回可打印的连接描述与 --confirm-db 比对用身份。
-// 描述里不含密码。PG 身份 = host:port/dbname@<system_identifier 前 8 位>，
+// 描述里不含密码。PG 身份 = host:port/dbname@<完整 system_identifier>，
 // 避免 8084/8085 同名库被确认值混淆；查不到 system_identifier 时 fail-closed。
 func ConnectionInfo(db *gorm.DB, dialect Dialect) (description, identity string, err error) {
 	if dialect == DialectSQLite {
@@ -148,12 +148,11 @@ func ConnectionInfo(db *gorm.DB, dialect Dialect) (description, identity string,
 		return "", "", fmt.Errorf(
 			"system_identifier 无效（%q），无法生成 --confirm-db 身份", systemIdentifier)
 	}
-	shortID := systemIdentifier[:8]
 	host := os.Getenv("DB_HOST")
 	port := os.Getenv("DB_PORT")
-	identity = fmt.Sprintf("%s:%s/%s@%s", host, port, database, shortID)
+	identity = fmt.Sprintf("%s:%s/%s@%s", host, port, database, systemIdentifier)
 	description = fmt.Sprintf("postgres host=%s port=%s dbname=%s sysid=%s",
-		host, port, database, shortID)
+		host, port, database, systemIdentifier)
 	return description, identity, nil
 }
 

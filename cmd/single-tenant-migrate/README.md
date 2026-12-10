@@ -90,8 +90,11 @@
 - **dry-run 不写标记表、不建表**；只读命令（preflight/snapshot-check/verify）永远不写。
 - `--rerun` 只用于强制重跑单个已完成的迁移步骤。
 - 并发保护：PG 用会话级 `pg_try_advisory_lock`；SQLite 用 `<DB_PATH>.single-tenant-migrate.lock`。
-- `--apply` 必须带 `--confirm-db=<current_database()>`，与实际连接库不一致立即停；
-  连接时会打印 host/port/dbname（不含密码）。
+- `--apply` 必须带 `--confirm-db=<连接身份>`，与实际连接不一致立即停：
+  PG 身份 = `host:port/dbname@<完整 system_identifier>`；SQLite 身份 = 数据库绝对路径。
+  `preflight` 会提前检查执行账号能否读取 `pg_control_system().system_identifier`
+  （需要超级用户或 `pg_monitor`）。连接时打印连接描述（host/port/dbname、完整 sysid），
+  不含密码，也不打印拼好的完整确认值。
 
 ## 5. 10000/10024 硬保护
 
@@ -114,7 +117,8 @@
 ./single-tenant-migrate verify
 
 # 实际执行某一步（可重复执行，按标记表断点续跑）
-./single-tenant-migrate migrate-models --apply --confirm-db WeKnora
+./single-tenant-migrate migrate-models --apply \
+  --confirm-db '<host:port/dbname@完整 system_identifier>'
 ```
 
 工具不再依赖 `migrations/` 目录，也不再自动跑迁移；schema 版本由 `preflight` 把关。
