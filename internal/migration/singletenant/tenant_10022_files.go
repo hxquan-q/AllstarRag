@@ -461,4 +461,3 @@ func rewritePaths(text string, mapping map[string]string) (string, int64) {
 	}
 	return text, hits
 }
-

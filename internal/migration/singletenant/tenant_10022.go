@@ -215,14 +215,13 @@ func collectPathRows(env *Env, plan *tenant10022Plan) error {
 			"[skip] 软删 knowledge %d、resource %d 不迁、不复制，留在 10022 随 T18 删除",
 			plan.SoftDeletedK, plan.SoftDeletedR))
 	}
-	if sourceBindings, err := countResourceBindings(
-		env, env.SourceSpaceTenantID, plan.ResourceIDs); err != nil {
+	sourceBindings, err := countResourceBindings(env, env.SourceSpaceTenantID, plan.ResourceIDs)
+	if err != nil {
 		return err
-	} else {
-		item := plan.Tables["resource_bindings"]
-		item.Source = sourceBindings
-		plan.Tables["resource_bindings"] = item
 	}
+	item := plan.Tables["resource_bindings"]
+	item.Source = sourceBindings
+	plan.Tables["resource_bindings"] = item
 	if plan.ChunkRows, err = loadChunkPaths(env, plan.IDs); err != nil {
 		return err
 	}

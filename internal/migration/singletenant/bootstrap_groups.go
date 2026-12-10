@@ -137,7 +137,7 @@ func resolveBootstrapAgents(env *Env, agentIDs *[]string) (string, error) {
 	if !hasMetadata {
 		if !env.DryRun {
 			return "", fmt.Errorf(
-				"bootstrap-groups 未找到已完成的 migrate-10022 metadata，无法区分迁入 agent；"+
+				"bootstrap-groups 未找到已完成的 migrate-10022 metadata，无法区分迁入 agent；" +
 					"请先执行 migrate-10022，或显式传 --bind-all-agents（会绑定全部 10024 自定义 agent）")
 		}
 		*agentIDs = nil
@@ -352,24 +352,6 @@ func checkT16Residual(env *Env, report *preflightReport, hasMetadata bool, kbIDs
 	return nil
 }
 
-func checkSourceResidual(env *Env, report *preflightReport, tables ...string) error {
-	for _, table := range tables {
-		n, exists, err := countTableForTenant(env, table, env.SourceSpaceTenantID)
-		if err != nil {
-			return err
-		}
-		if !exists {
-			continue
-		}
-		report.count("source_"+table, n)
-		status := checkPass
-		if n > 0 {
-			status = checkFail
-		}
-		report.add("T16 残留 "+table, status, fmt.Sprintf("%d 行仍归属 %d", n, env.SourceSpaceTenantID))
-	}
-	return nil
-}
 
 func requireT16AgentColumns(env *Env) error {
 	exists, err := tableExists(env, "custom_agents")
