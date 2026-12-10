@@ -2,15 +2,17 @@ package service
 
 // P2 外部审查合并修复轮（fix_round 9，CP3-FIX-P2-EXT-RED1）红阶段：M1 后端。
 //
-// 用户 2026-12-04 Q2 决策：系统管理员在 10024 完全没有成员行时，登录自动
-// 加入 admin（不是 viewer）；密码登录、OIDC、refresh 三处一致；已有
-// 软删/suspended/invited 行照旧不复活；普通用户仍 viewer；外壳关闭恢复旧行为。
+// 用户 2026-12-04 Q2 决策（D56 修订后）：系统管理员在 10024 完全没有成员行时，
+// 登录自动加入默认空间；D56 进一步规定默认空间**没有 owner** 时由第一个登录
+// 的系统管理员成为 owner，已有 owner 时新加入者为 admin。密码登录、OIDC、
+// refresh 三处口径一致；已有软删/suspended/invited 行照旧不复活；普通用户仍
+// viewer；外壳关闭恢复旧行为。
 //
 // 预期红：
-//   - M1-BE-1 密码登录：系统管理员无行 → 当前自动加入 viewer；
+//   - M1-BE-1 密码登录：系统管理员无行、无 owner → 当前自动加入 admin（期望 owner）；
 //   - M1-BE-2 OIDC 登录：同上；
-//   - M1-BE-3 refresh/重新签发：无 active 行仍受限（守卫），登录补 admin 后
-//     重新签发保留 10024 且成员角色为 admin。
+//   - M1-BE-3 refresh/重新签发：无 active 行仍受限（守卫），登录补成员后
+//     重新签发保留 10024 与成员角色。
 // 守卫：普通用户 viewer、软删/suspended/invited 不复活、关闭外壳旧行为。
 
 import (
@@ -50,8 +52,9 @@ func p2ExtSystemAdmin(user *types.User) {
 	user.CanAccessAllTenants = true
 }
 
-// M1-BE-1（预期红）：密码登录路径，系统管理员在 10024 无任何行 → admin。
-func TestP2ExtM1BE1PasswordLoginJoinsAdmin(t *testing.T) {
+// M1-BE-1（预期红）：密码登录路径，系统管理员在 10024 无任何行、无 owner
+// → owner（D56 首个登录的系统管理员）。
+func TestP2ExtM1BE1SystemAdminPasswordLoginJoinsOwnerWhenNoOwner(t *testing.T) {
 	env := newT08Env(true)
 	user := env.seedUser(t, "p2-ext-m1-be1@example.com", p2ExtSystemAdmin)
 
@@ -64,12 +67,12 @@ func TestP2ExtM1BE1PasswordLoginJoinsAdmin(t *testing.T) {
 	require.Equal(t, t08DefaultTenant, resp.ActiveTenant.ID)
 	require.Len(t, resp.Memberships, 1)
 	require.Equal(t, t08DefaultTenant, resp.Memberships[0].TenantID)
-	require.Equal(t, types.TenantRoleAdmin, resp.Memberships[0].Role,
-		"系统管理员无行时必须自动加入 admin，而不是 viewer")
+	require.Equal(t, types.TenantRoleOwner, resp.Memberships[0].Role,
+		"无 owner 时首个登录的系统管理员必须成为默认空间 owner")
 
 	row := env.members.get(user.ID, t08DefaultTenant)
 	require.NotNil(t, row)
-	require.Equal(t, types.TenantRoleAdmin, row.Role)
+	require.Equal(t, types.TenantRoleOwner, row.Role)
 	require.Equal(t, types.TenantMemberStatusActive, row.Status)
 }
 
@@ -122,8 +125,8 @@ func p2ExtOIDCServer(t *testing.T, email string) *config.OIDCAuthConfig {
 	}
 }
 
-// M1-BE-2（预期红）：OIDC 登录路径，系统管理员无行 → admin。
-func TestP2ExtM1BE2OIDCLoginJoinsAdmin(t *testing.T) {
+// M1-BE-2（预期红）：OIDC 登录路径，系统管理员无行、无 owner → owner。
+func TestP2ExtM1BE2SystemAdminOIDCLoginJoinsOwnerWhenNoOwner(t *testing.T) {
 	cfg := p2ExtOIDCServer(t, "p2-ext-m1-be2@example.com")
 	env := newP2ExtOIDCEnv(t, cfg)
 	user := env.seedUser(t, "p2-ext-m1-be2@example.com", p2ExtSystemAdmin)
@@ -136,12 +139,12 @@ func TestP2ExtM1BE2OIDCLoginJoinsAdmin(t *testing.T) {
 	require.NotNil(t, resp.Tenant)
 	require.Equal(t, t08DefaultTenant, resp.Tenant.ID)
 	require.Len(t, resp.Memberships, 1)
-	require.Equal(t, types.TenantRoleAdmin, resp.Memberships[0].Role,
-		"OIDC 路径同样必须自动加入 admin")
+	require.Equal(t, types.TenantRoleOwner, resp.Memberships[0].Role,
+		"OIDC 路径同样按 D56：无 owner 时首个系统管理员成为 owner")
 
 	row := env.members.get(user.ID, t08DefaultTenant)
 	require.NotNil(t, row)
-	require.Equal(t, types.TenantRoleAdmin, row.Role)
+	require.Equal(t, types.TenantRoleOwner, row.Role)
 	require.Equal(t, types.TenantMemberStatusActive, row.Status)
 }
 
@@ -163,9 +166,9 @@ func TestP2ExtM1BE3RefreshKeepsRestrictedWithoutActiveRow(t *testing.T) {
 		"GenerateTokens 不得悄悄创建成员行")
 }
 
-// M1-BE-3b（预期红）：登录自动补 admin 后，refresh/重新签发保留 10024，
-// 且成员角色仍是 admin。
-func TestP2ExtM1BE3RefreshRetainsAdminAfterLogin(t *testing.T) {
+// M1-BE-3b（预期红）：登录自动补 owner 后，refresh/重新签发保留 10024，
+// 且成员角色仍是 owner（refresh 不自行提升，只延续登录时确定的角色）。
+func TestP2ExtM1BE3bRefreshRetainsOwnerAfterLogin(t *testing.T) {
 	ctx := context.Background()
 	env := newT08Env(true)
 	user := env.seedUser(t, "p2-ext-m1-be3-b@example.com", p2ExtSystemAdmin)
@@ -178,13 +181,13 @@ func TestP2ExtM1BE3RefreshRetainsAdminAfterLogin(t *testing.T) {
 
 	row := env.members.get(user.ID, t08DefaultTenant)
 	require.NotNil(t, row)
-	require.Equal(t, types.TenantRoleAdmin, row.Role,
-		"登录自动加入必须是 admin，refresh 才能延续管理员身份")
+	require.Equal(t, types.TenantRoleOwner, row.Role,
+		"无 owner 时登录自动加入必须是 owner，refresh 才能延续主管理员身份")
 
 	svc := env.svc.(*userService)
 	require.Equal(t, t08DefaultTenant, svc.resolveLoginTenantID(ctx, user),
-		"已有 active admin 行时 refresh 必须继续落 10024")
-	require.Equal(t, types.TenantRoleAdmin,
+		"已有 active owner 行时 refresh 必须继续落 10024")
+	require.Equal(t, types.TenantRoleOwner,
 		env.members.get(user.ID, t08DefaultTenant).Role)
 }
 

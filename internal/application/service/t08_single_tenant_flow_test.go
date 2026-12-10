@@ -119,6 +119,13 @@ type t08MemberService struct {
 	joinCalls  int
 	addCalls   int
 	ownerCalls int
+
+	// D56 红阶段：owner 唯一索引冲突注入。forceOwnerConflict=true 时，
+	// 任何写 owner 的尝试都返回与生产唯一索引同语义的 duplicate 错误，
+	// 用于验证登录路径回退 admin。
+	forceOwnerConflict bool
+	forceOwnerWriteErr error
+	ownerWriteAttempts int
 }
 
 func newT08MemberService() *t08MemberService {
@@ -180,6 +187,12 @@ func (m *t08MemberService) AddMember(
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.addCalls++
+	if role == types.TenantRoleOwner {
+		m.ownerWriteAttempts++
+		if err := m.ownerWriteErrorLocked(); err != nil {
+			return nil, err
+		}
+	}
 	if row := m.rows[userID][tenantID]; row != nil {
 		return nil, errors.New("membership already exists")
 	}
@@ -201,6 +214,10 @@ func (m *t08MemberService) EnsureOwner(
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.ownerCalls++
+	m.ownerWriteAttempts++
+	if err := m.ownerWriteErrorLocked(); err != nil {
+		return nil, err
+	}
 	if row := m.rows[userID][tenantID]; row != nil {
 		cp := *row
 		return &cp, nil
@@ -225,6 +242,12 @@ func (m *t08MemberService) JoinDefaultSpace(
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.joinCalls++
+	if role == types.TenantRoleOwner {
+		m.ownerWriteAttempts++
+		if err := m.ownerWriteErrorLocked(); err != nil {
+			return nil, err
+		}
+	}
 	if row := m.rows[userID][tenantID]; row != nil {
 		cp := *row
 		return &cp, nil
@@ -245,6 +268,177 @@ func (m *t08MemberService) counts() (join, add, owner int) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.joinCalls, m.addCalls, m.ownerCalls
+}
+
+// ---------------------------------------------------------------------------
+// TenantMemberService 其余契约（D56 需要 owner 检测 / 提升 / 冲突回退）
+// ---------------------------------------------------------------------------
+
+func ownerUniqueConflictError() error {
+	return errors.New(
+		"duplicate key value violates unique constraint idx_tenant_members_tenant_owner_unique")
+}
+
+// ownerWriteErrorLocked 在写 owner 前注入测试错误。forceOwnerConflict 模拟
+// 唯一索引冲突（只这一种错误允许登录回退 admin）；forceOwnerWriteErr 模拟
+// 其它存储错误，必须原样上抛，不能吞掉后降级。
+func (m *t08MemberService) ownerWriteErrorLocked() error {
+	if m.forceOwnerConflict {
+		return ownerUniqueConflictError()
+	}
+	return m.forceOwnerWriteErr
+}
+
+func (m *t08MemberService) setForceOwnerConflict() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.forceOwnerConflict = true
+}
+
+func (m *t08MemberService) setForceOwnerWriteErr(err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.forceOwnerWriteErr = err
+}
+
+func (m *t08MemberService) ownerAttempts() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.ownerWriteAttempts
+}
+
+// ListByTenant 返回该空间未软删的成员行（含 invited/suspended，与生产
+// 仓储 ListByTenant 的 deleted_at IS NULL 语义一致）。
+func (m *t08MemberService) ListByTenant(
+	_ context.Context, tenantID uint64,
+) ([]*types.TenantMember, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	userIDs := make([]string, 0, len(m.rows))
+	for userID := range m.rows {
+		userIDs = append(userIDs, userID)
+	}
+	sort.Strings(userIDs)
+	out := make([]*types.TenantMember, 0, len(userIDs))
+	for _, userID := range userIDs {
+		row := m.rows[userID][tenantID]
+		if row == nil || row.DeletedAt.Valid {
+			continue
+		}
+		cp := *row
+		out = append(out, &cp)
+	}
+	return out, nil
+}
+
+func (m *t08MemberService) ListMembersPage(
+	ctx context.Context, tenantID uint64, _ string, page, pageSize int,
+) ([]*types.TenantMember, int64, error) {
+	rows, err := m.ListByTenant(ctx, tenantID)
+	if err != nil {
+		return nil, 0, err
+	}
+	total := int64(len(rows))
+	if page < 1 {
+		page = 1
+	}
+	if pageSize < 1 {
+		pageSize = 10
+	}
+	start := (page - 1) * pageSize
+	if start >= len(rows) {
+		return []*types.TenantMember{}, total, nil
+	}
+	end := start + pageSize
+	if end > len(rows) {
+		end = len(rows)
+	}
+	return rows[start:end], total, nil
+}
+
+func (m *t08MemberService) HasAnyMembers(ctx context.Context, tenantID uint64) (bool, error) {
+	rows, err := m.ListByTenant(ctx, tenantID)
+	if err != nil {
+		return false, err
+	}
+	return len(rows) > 0, nil
+}
+
+func (m *t08MemberService) HasRevokedAccess(
+	_ context.Context, userID string,
+) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	active, deleted := 0, 0
+	for _, row := range m.rows[userID] {
+		if row.DeletedAt.Valid {
+			deleted++
+			continue
+		}
+		if row.Status == types.TenantMemberStatusActive {
+			active++
+		}
+	}
+	return active == 0 && deleted > 0, nil
+}
+
+// UpdateRole 保留 owner 唯一语义：提升为 owner 时若空间已有未软删 owner，
+// 返回与唯一索引同语义的冲突错误。
+func (m *t08MemberService) UpdateRole(
+	_ context.Context, userID string, tenantID uint64, role types.TenantRole,
+) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if role == types.TenantRoleOwner {
+		m.ownerWriteAttempts++
+		if err := m.ownerWriteErrorLocked(); err != nil {
+			return err
+		}
+		for otherID, rows := range m.rows {
+			if otherID == userID {
+				continue
+			}
+			if other := rows[tenantID]; other != nil && !other.DeletedAt.Valid &&
+				other.Role == types.TenantRoleOwner {
+				return ownerUniqueConflictError()
+			}
+		}
+	}
+	row := m.rows[userID][tenantID]
+	if row == nil || row.DeletedAt.Valid {
+		return ErrMembershipNotFound
+	}
+	row.Role = role
+	return nil
+}
+
+func (m *t08MemberService) RemoveMember(
+	_ context.Context, userID string, tenantID uint64,
+) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	row := m.rows[userID][tenantID]
+	if row == nil || row.DeletedAt.Valid {
+		return ErrMembershipNotFound
+	}
+	if row.Role == types.TenantRoleOwner {
+		for otherID, rows := range m.rows {
+			if otherID == userID {
+				continue
+			}
+			if other := rows[tenantID]; other != nil && !other.DeletedAt.Valid &&
+				other.Role == types.TenantRoleOwner &&
+				other.Status == types.TenantMemberStatusActive {
+				row.DeletedAt.Valid = true
+				row.DeletedAt.Time = time.Now()
+				return nil
+			}
+		}
+		return ErrLastOwner
+	}
+	row.DeletedAt.Valid = true
+	row.DeletedAt.Time = time.Now()
+	return nil
 }
 
 // ---------------------------------------------------------------------------
