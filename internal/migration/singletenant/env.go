@@ -53,6 +53,9 @@ type Env struct {
 	// BindAllAgents 是 bootstrap-groups 的显式逃生口：缺少 migrate-10022 metadata
 	// 或需要全绑时启用；默认关闭，避免把迁入 agent 自动绑进全员组。
 	BindAllAgents bool
+	// LhgUser 是 transfer-owner 的目标账号：UUID 按 users.id，否则按邮箱
+	// 大小写不敏感精确匹配。dry-run 只打印脱敏标识。
+	LhgUser string
 	// ExpectedSchemaVersion 是 preflight 要求的目标库 schema_migrations 版本。
 	// 0 表示未传：PG 默认 139；SQLite 必须显式传，否则 preflight 报错。
 	ExpectedSchemaVersion int64

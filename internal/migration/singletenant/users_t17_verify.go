@@ -1,0 +1,401 @@
+package singletenant
+
+import (
+	"encoding/json"
+	"fmt"
+
+	"gorm.io/gorm"
+)
+
+// checkT17Migration 校验账号并入与 owner 交接结果。
+// 只有对应步骤 completed 后才严格判定；尚未执行时只 WARN，避免 T14/T15/T16
+// 的 verify 场景误报。
+func checkT17Migration(env *Env, report *preflightReport) error {
+	transferMeta, transferDone := t17StepMetadata(env, "transfer-owner")
+	mergeMeta, mergeDone := t17StepMetadata(env, "merge-users")
+	if !transferDone {
+		report.add("T17 owner 交接", checkWarn, "transfer-owner 未完成，跳过 owner 校验")
+	} else if err := checkT17Owner(env, report, transferMeta); err != nil {
+		return err
+	}
+	if !mergeDone {
+		report.add("T17 账号并入", checkWarn, "merge-users 未完成，跳过账号校验")
+		return nil
+	}
+	return checkT17Accounts(env, report, mergeMeta)
+}
+
+func t17StepMetadata(env *Env, name string) (map[string]int64, bool) {
+	if !env.StepsTableExists() {
+		return nil, false
+	}
+	rec, err := env.loadStep(name)
+	if err != nil || rec == nil || rec.Status != StepStatusCompleted {
+		return nil, false
+	}
+	meta := map[string]int64{}
+	if rec.Metadata != "" {
+		if err := json.Unmarshal([]byte(rec.Metadata), &meta); err != nil {
+			return nil, false
+		}
+	}
+	return meta, true
+}
+
+func checkT17Owner(env *Env, report *preflightReport, meta map[string]int64) error {
+	exists, err := tableExists(env, "tenant_members")
+	if err != nil {
+		return err
+	}
+	if !exists {
+		report.add("T17 owner 交接", checkWarn, "tenant_members 表不存在，跳过 owner 校验")
+		return nil
+	}
+	allOwners, err := countT17Rows(env.DB,
+		"SELECT COUNT(*) FROM tenant_members WHERE tenant_id = ? AND role = ? AND deleted_at IS NULL",
+		ProtectedTenantIDMain, t17RoleOwner)
+	if err != nil {
+		return err
+	}
+	activeOwners, err := countT17Rows(env.DB,
+		"SELECT COUNT(*) FROM tenant_members WHERE tenant_id = ? AND role = ? "+
+			"AND status = 'active' AND deleted_at IS NULL",
+		ProtectedTenantIDMain, t17RoleOwner)
+	if err != nil {
+		return err
+	}
+	status := checkPass
+	detail := fmt.Sprintf("active owner=%d，未软删 owner=%d", activeOwners, allOwners)
+	if activeOwners != 1 || allOwners != 1 {
+		status = checkFail
+	}
+	report.count("t17_active_owners", activeOwners)
+	report.add("T17 owner 唯一", status, detail)
+	if err := checkT17LhgIdentity(env, report); err != nil {
+		return err
+	}
+	if meta["demoted_owner"] > 0 {
+		admins, err := countT17Rows(env.DB,
+			"SELECT COUNT(*) FROM tenant_members WHERE tenant_id = ? AND role = ? "+
+				"AND status = 'active' AND deleted_at IS NULL",
+			ProtectedTenantIDMain, t17RoleAdmin)
+		if err != nil {
+			return err
+		}
+		status = checkPass
+		detail = fmt.Sprintf("active admin=%d（含原 owner 降级）", admins)
+		if admins == 0 {
+			status = checkFail
+		}
+		report.add("T17 原 owner 降 admin", status, detail)
+	}
+	if meta["owner_transferred"] > 0 {
+		if err := checkT17TransferAudit(env, report); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func checkT17LhgIdentity(env *Env, report *preflightReport) error {
+	if env.LhgUser == "" {
+		report.add("T17 owner 身份", checkWarn, "未传 --lhg-user，跳过 owner 身份核对")
+		return nil
+	}
+	lhgID, err := resolveUserReference(env.DB, env.LhgUser)
+	if err != nil {
+		report.add("T17 owner 身份", checkFail, "无法解析 --lhg-user："+err.Error())
+		return nil
+	}
+	var owners []string
+	err = env.DB.Table("tenant_members").
+		Where("tenant_id = ? AND role = ? AND status = 'active' AND deleted_at IS NULL",
+			ProtectedTenantIDMain, t17RoleOwner).
+		Pluck("user_id", &owners).Error
+	if err != nil {
+		return fmt.Errorf("读取 10024 active owner 失败：%w", err)
+	}
+	status := checkPass
+	detail := "active owner 为 lhg（" + maskUserIdentifier(lhgID) + "）"
+	if len(owners) != 1 || owners[0] != lhgID {
+		status = checkFail
+		detail = "active owner 不是 --lhg-user 指定账号"
+	}
+	report.add("T17 owner 身份", status, detail)
+	return nil
+}
+
+func checkT17TransferAudit(env *Env, report *preflightReport) error {
+	exists, err := tableExists(env, "audit_logs")
+	if err != nil {
+		return err
+	}
+	if !exists {
+		report.add("T17 owner 审计", checkWarn, "audit_logs 表不存在，跳过审计校验")
+		return nil
+	}
+	n, err := countT17Rows(env.DB,
+		"SELECT COUNT(*) FROM audit_logs WHERE tenant_id = ? AND action = ?",
+		ProtectedTenantIDMain, "rbac.owner_transferred")
+	if err != nil {
+		return err
+	}
+	status := checkPass
+	detail := fmt.Sprintf("rbac.owner_transferred=%d", n)
+	if n == 0 {
+		status = checkFail
+	}
+	report.add("T17 owner 审计", status, detail)
+	return nil
+}
+
+func checkT17Accounts(env *Env, report *preflightReport, meta map[string]int64) error {
+	for _, table := range []string{"users", "tenant_members"} {
+		exists, err := tableExists(env, table)
+		if err != nil {
+			return err
+		}
+		if !exists {
+			report.add("T17 账号并入", checkWarn, table+" 表不存在，跳过账号校验")
+			return nil
+		}
+	}
+	if err := checkT17OldActiveResidual(env, report); err != nil {
+		return err
+	}
+	if err := checkT17SingleSpace(env, report); err != nil {
+		return err
+	}
+	if err := checkT17DuplicateRows(env, report); err != nil {
+		return err
+	}
+	if err := checkT17SystemAdminRoles(env, report); err != nil {
+		return err
+	}
+	if err := checkT17HomePointers(env, report); err != nil {
+		return err
+	}
+	if err := checkT17RoleTotals(env, report, meta); err != nil {
+		return err
+	}
+	return checkT17MergeAudit(env, report, meta)
+}
+
+const t17OldActiveQuery = `SELECT COUNT(*) FROM tenant_members tm
+    JOIN users u ON u.id = tm.user_id
+    WHERE tm.status = 'active' AND tm.deleted_at IS NULL
+      AND tm.tenant_id NOT IN ?
+      AND u.deleted_at IS NULL AND u.is_active = ?
+      AND NOT EXISTS (
+          SELECT 1 FROM tenant_members m2
+          WHERE m2.user_id = tm.user_id AND m2.tenant_id = ?
+            AND m2.deleted_at IS NULL AND m2.status <> 'active')`
+
+func checkT17OldActiveResidual(env *Env, report *preflightReport) error {
+	n, err := countT17Rows(env.DB, t17OldActiveQuery,
+		ProtectedTenantIDs, true, ProtectedTenantIDMain)
+	if err != nil {
+		return err
+	}
+	status := checkPass
+	detail := "active 外部账号均已收敛到 10024"
+	if n > 0 {
+		status = checkFail
+		detail = fmt.Sprintf("%d 个 active 账号仍只/还留在待删空间", n)
+	}
+	report.count("t17_old_active_residual", n)
+	report.add("T17 旧空间 active 成员", status, detail)
+	return nil
+}
+
+const t17MultiSpaceQuery = `SELECT COUNT(*) FROM (
+    SELECT tm.user_id FROM tenant_members tm
+    JOIN users u ON u.id = tm.user_id
+    WHERE tm.status = 'active' AND tm.deleted_at IS NULL
+      AND u.deleted_at IS NULL AND u.is_active = ?
+      AND NOT (COALESCE(u.is_system_admin, FALSE) OR COALESCE(u.can_access_all_tenants, FALSE))
+      AND NOT EXISTS (
+          SELECT 1 FROM tenant_members m2
+          WHERE m2.user_id = tm.user_id AND m2.tenant_id = ?
+            AND m2.deleted_at IS NULL AND m2.status <> 'active')
+    GROUP BY tm.user_id HAVING COUNT(*) > 1) t17_multi`
+
+func checkT17SingleSpace(env *Env, report *preflightReport) error {
+	n, err := countT17Rows(env.DB, t17MultiSpaceQuery, true, ProtectedTenantIDMain)
+	if err != nil {
+		return err
+	}
+	status := checkPass
+	detail := "每个非平台用户只有 1 个 active 成员关系"
+	if n > 0 {
+		status = checkFail
+		detail = fmt.Sprintf("%d 个非平台用户仍持有多个 active 成员关系", n)
+	}
+	report.count("t17_multi_space_users", n)
+	report.add("T17 一人一空间", status, detail)
+	return nil
+}
+
+func checkT17DuplicateRows(env *Env, report *preflightReport) error {
+	n, err := countT17Rows(env.DB, `SELECT COUNT(*) FROM (
+        SELECT user_id FROM tenant_members
+        WHERE tenant_id = ? AND deleted_at IS NULL
+        GROUP BY user_id HAVING COUNT(*) > 1) t17_dup`, ProtectedTenantIDMain)
+	if err != nil {
+		return err
+	}
+	status := checkPass
+	detail := "10024 无重复成员行"
+	if n > 0 {
+		status = checkFail
+		detail = fmt.Sprintf("%d 个用户在 10024 有重复成员行", n)
+	}
+	report.add("T17 10024 成员唯一", status, detail)
+	return nil
+}
+
+func checkT17SystemAdminRoles(env *Env, report *preflightReport) error {
+	n, err := countT17Rows(env.DB, `SELECT COUNT(*) FROM tenant_members tm
+        JOIN users u ON u.id = tm.user_id
+        WHERE tm.tenant_id = ? AND tm.status = 'active' AND tm.deleted_at IS NULL
+          AND u.is_system_admin = ? AND tm.role NOT IN (?, ?)`,
+		ProtectedTenantIDMain, true, t17RoleOwner, t17RoleAdmin)
+	if err != nil {
+		return err
+	}
+	status := checkPass
+	detail := "系统管理员均为 admin 或 owner"
+	if n > 0 {
+		status = checkFail
+		detail = fmt.Sprintf("%d 个系统管理员被降为 viewer/contributor", n)
+	}
+	report.add("T17 系统管理员角色", status, detail)
+	return nil
+}
+
+func checkT17HomePointers(env *Env, report *preflightReport) error {
+	n, err := countT17Rows(env.DB, `SELECT COUNT(*) FROM users u
+        WHERE (u.tenant_id IS NULL OR u.tenant_id NOT IN ?)
+          AND EXISTS (SELECT 1 FROM tenant_members tm
+              WHERE tm.user_id = u.id AND tm.tenant_id = ?
+                AND tm.status = 'active' AND tm.deleted_at IS NULL)`,
+		ProtectedTenantIDs, ProtectedTenantIDMain)
+	if err != nil {
+		return err
+	}
+	status := checkPass
+	detail := "10024 active 成员的 home 均指向 10000/10024"
+	if n > 0 {
+		status = checkFail
+		detail = fmt.Sprintf("%d 个 10024 active 成员的 users.tenant_id 未同步", n)
+	}
+	report.count("t17_home_unsynced", n)
+	report.add("T17 users.tenant_id", status, detail)
+	return checkT17LastActive(env, report)
+}
+
+func checkT17LastActive(env *Env, report *preflightReport) error {
+	var rows []t17UserRow
+	err := env.DB.Table("users").Distinct("users.id, users.preferences").
+		Joins("JOIN tenant_members tm ON tm.user_id = users.id").
+		Where("tm.tenant_id = ? AND tm.status = 'active' AND tm.deleted_at IS NULL",
+			ProtectedTenantIDMain).Scan(&rows).Error
+	if err != nil {
+		return fmt.Errorf("读取 10024 成员偏好失败：%w", err)
+	}
+	var unsynced, invalid int64
+	for index := range rows {
+		fields := map[string]json.RawMessage{}
+		if err := json.Unmarshal([]byte(rows[index].Preferences), &fields); err != nil {
+			invalid++
+			continue
+		}
+		last := lastActiveTenantID(fields)
+		if last != nil && !IsProtectedTenant(*last) {
+			unsynced++
+		}
+	}
+	status := checkPass
+	detail := "last_active_tenant_id 均指向 10000/10024"
+	if unsynced > 0 {
+		status = checkFail
+		detail = fmt.Sprintf("%d 个账号 last_active_tenant_id 仍指向待删空间", unsynced)
+	}
+	report.count("t17_last_active_unsynced", unsynced)
+	report.add("T17 last_active_tenant_id", status, detail)
+	if invalid > 0 {
+		report.add("T17 偏好格式", checkWarn,
+			fmt.Sprintf("%d 个账号 preferences 不是合法 JSON，未计入 last_active 检查", invalid))
+	}
+	return nil
+}
+
+func checkT17RoleTotals(env *Env, report *preflightReport, meta map[string]int64) error {
+	if len(meta) == 0 {
+		report.add("T17 角色计数", checkWarn, "merge-users metadata 为空，跳过角色计数核对")
+		return nil
+	}
+	admins, err := countT17Rows(env.DB,
+		"SELECT COUNT(*) FROM tenant_members WHERE tenant_id = ? AND role = ? "+
+			"AND status = 'active' AND deleted_at IS NULL",
+		ProtectedTenantIDMain, t17RoleAdmin)
+	if err != nil {
+		return err
+	}
+	owners, err := countT17Rows(env.DB,
+		"SELECT COUNT(*) FROM tenant_members WHERE tenant_id = ? AND role = ? "+
+			"AND status = 'active' AND deleted_at IS NULL",
+		ProtectedTenantIDMain, t17RoleOwner)
+	if err != nil {
+		return err
+	}
+	status := checkPass
+	detail := fmt.Sprintf("active admin=%d，owner=%d", admins, owners)
+	if expected := meta["role_admin_total"]; expected > 0 && admins < expected {
+		status = checkFail
+		detail = fmt.Sprintf("active admin=%d，少于迁移时的 %d", admins, expected)
+	}
+	if expected := meta["from_10022"]; expected > 0 && admins+owners < expected {
+		status = checkFail
+		detail = fmt.Sprintf("10022 转 admin 后 admin+owner=%d，少于 %d", admins+owners, expected)
+	}
+	report.add("T17 角色计数", status, detail)
+	return nil
+}
+
+func checkT17MergeAudit(env *Env, report *preflightReport, meta map[string]int64) error {
+	if meta["audits_written"] == 0 && meta["joined_new"] == 0 &&
+		meta["upgraded"] == 0 && meta["removed_memberships"] == 0 {
+		return nil
+	}
+	exists, err := tableExists(env, "audit_logs")
+	if err != nil {
+		return err
+	}
+	if !exists {
+		report.add("T17 账号审计", checkWarn, "audit_logs 表不存在，跳过审计校验")
+		return nil
+	}
+	n, err := countT17Rows(env.DB, `SELECT COUNT(*) FROM audit_logs
+        WHERE actor_user_id = 'system'
+          AND action IN (?, ?, ?)`,
+		"rbac.member_added", "rbac.member_removed", "rbac.member_role_changed")
+	if err != nil {
+		return err
+	}
+	status := checkPass
+	detail := fmt.Sprintf("system 账号审计行=%d", n)
+	if n == 0 {
+		status = checkFail
+	}
+	report.add("T17 账号审计", status, detail)
+	return nil
+}
+
+func countT17Rows(db *gorm.DB, query string, args ...any) (int64, error) {
+	var n int64
+	if err := db.Raw(query, args...).Scan(&n).Error; err != nil {
+		return 0, fmt.Errorf("T17 统计失败：%w", err)
+	}
+	return n, nil
+}

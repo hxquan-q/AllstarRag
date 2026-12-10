@@ -41,12 +41,14 @@ func DefaultRegistry() *Registry {
 		{
 			Name:        "merge-users",
 			Title:       "外部账号与 10022 成员并入 10024（T17）",
-			Implemented: false,
+			Implemented: true,
+			Run:         RunMergeUsers,
 		},
 		{
 			Name:        "transfer-owner",
 			Title:       "把 10024 owner 交接给 lhg，原 owner 降 admin（T17）",
-			Implemented: false,
+			Implemented: true,
+			Run:         RunTransferOwner,
 		},
 		{
 			Name:        "delete-tenants",

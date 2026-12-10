@@ -24,8 +24,8 @@ const usage = `用法：single-tenant-migrate <命令> [参数]
   migrate-models    10001+10022 模型 → 10024（T15）
   migrate-10022     10022 资源/KB/agent/物理文件重归属（T16）
   bootstrap-groups  全员组与 KB/agent 绑定（T16）
-  merge-users       账号并入 10024（T17 占位）
-  transfer-owner    owner 交接（T17 占位）
+  merge-users       外部账号与 10022 成员并入 10024（T17）
+  transfer-owner    owner 交接给 --lhg-user，原 owner 降 admin（T17）
   delete-tenants    删除 10000/10024 之外的空间（T18 占位，硬保护）
 
 参数：
@@ -47,6 +47,9 @@ const usage = `用法：single-tenant-migrate <命令> [参数]
                       keep 保留原名（models 无 name 唯一约束）
   --bind-all-agents   bootstrap-groups 显式把 10024 全部自定义 agent（含迁入）
                       绑入全员组；默认关闭，迁入 agent 不自动进组
+  --lhg-user <id|email>
+                      transfer-owner 必填；UUID 按 users.id 精确匹配，否则按邮箱
+                      大小写不敏感精确匹配（0/多个匹配即失败）
 
 工具不会自动执行应用迁移；preflight 发现版本不符会停下并提示。
 
@@ -69,6 +72,7 @@ type options struct {
 	onConflict            string
 	confirmStorage        string
 	bindAllAgents         bool
+	lhgUser               string
 }
 
 func main() {
@@ -128,6 +132,8 @@ func parseOptions(command string, args []string) (*options, error) {
 		"migrate-10022 --apply 必填：目标存储 endpoint 主机（local 为 local）")
 	fs.BoolVar(&opts.bindAllAgents, "bind-all-agents", false,
 		"bootstrap-groups 显式绑定全部 10024 自定义 agent（含迁入），默认关闭")
+	fs.StringVar(&opts.lhgUser, "lhg-user", "",
+		"transfer-owner 必填：lhg 的用户 ID（UUID）或邮箱")
 	if err := fs.Parse(args); err != nil {
 		return nil, err
 	}
@@ -162,6 +168,7 @@ func newEnv(opts *options, command string) *singletenant.Env {
 		OnConflict:            opts.onConflict,
 		ConfirmStorage:        opts.confirmStorage,
 		BindAllAgents:         opts.bindAllAgents,
+		LhgUser:               opts.lhgUser,
 	}
 }
 

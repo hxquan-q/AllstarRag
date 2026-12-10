@@ -40,6 +40,9 @@ func RunVerify(ctx context.Context, env *Env) (StepResult, error) {
 	if err := checkBootstrapGroups(env, report); err != nil {
 		return StepResult{}, err
 	}
+	if err := checkT17Migration(env, report); err != nil {
+		return StepResult{}, err
+	}
 	checkVectors(ctx, env, report)
 	if env.PreMigration {
 		downgradeToWarnings(report)
