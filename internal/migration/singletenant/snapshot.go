@@ -112,7 +112,8 @@ func readSnapshotManifest(path string) (*SnapshotManifest, error) {
 // db dump、globals、minio/files 目录、sha256 清单，以及可选的 qdrant 目录。
 func autodetectSnapshot(dir string) *SnapshotManifest {
 	manifest := &SnapshotManifest{
-		DBDump:         firstMatch(dir, "*.dump", "*.sql", "*.sql.gz", "*.tar", "*.tar.gz"),
+		DBDump: firstMatchNonGlobals(dir,
+			"*.dump", "pg_dump*", "*.sql.gz", "*.tar", "*.tar.gz", "*.backup", "*.sql"),
 		Globals:        firstMatch(dir, "globals*", "*globals*.sql"),
 		SHA256Manifest: firstMatch(dir, "SHA256SUMS*", "*sha256*", "*.sha256", "*checksums*"),
 		FilesDir:       firstExistingDir(dir, "minio", "files", "storage", "data"),
@@ -126,16 +127,36 @@ func autodetectSnapshot(dir string) *SnapshotManifest {
 
 func firstMatch(dir string, patterns ...string) string {
 	for _, pattern := range patterns {
-		matches, err := filepath.Glob(filepath.Join(dir, pattern))
-		if err != nil {
+		if match := firstPatternMatch(dir, pattern, false); match != "" {
+			return match
+		}
+	}
+	return ""
+}
+
+// firstMatchNonGlobals 为 DB dump 专用：排除 globals.sql，避免把全局对象 dump 当成整库快照。
+func firstMatchNonGlobals(dir string, patterns ...string) string {
+	for _, pattern := range patterns {
+		if match := firstPatternMatch(dir, pattern, true); match != "" {
+			return match
+		}
+	}
+	return ""
+}
+
+func firstPatternMatch(dir, pattern string, skipGlobals bool) string {
+	matches, err := filepath.Glob(filepath.Join(dir, pattern))
+	if err != nil {
+		return ""
+	}
+	sort.Strings(matches)
+	for _, match := range matches {
+		if skipGlobals && strings.Contains(strings.ToLower(filepath.Base(match)), "globals") {
 			continue
 		}
-		sort.Strings(matches)
-		for _, match := range matches {
-			info, statErr := os.Stat(match)
-			if statErr == nil && !info.IsDir() {
-				return match
-			}
+		info, statErr := os.Stat(match)
+		if statErr == nil && !info.IsDir() {
+			return match
 		}
 	}
 	return ""
