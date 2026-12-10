@@ -95,6 +95,9 @@
   `preflight` 会提前检查执行账号能否读取 `pg_control_system().system_identifier`
   （需要超级用户或 `pg_monitor`）。连接时打印连接描述（host/port/dbname、完整 sysid），
   不含密码，也不打印拼好的完整确认值。
+- 只读命令（preflight/verify/snapshot-check/dry-run）在受限账号下仍可运行：
+  读不到 sysid 时描述写 `sysid=<不可读>`，preflight 会把该权限问题报 FAIL，
+  verify 可继续做残留检查。`--apply` 仍 fail-closed：identity 为空直接拒绝。
 
 ## 5. 10000/10024 硬保护
 

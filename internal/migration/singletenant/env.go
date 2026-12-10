@@ -124,8 +124,15 @@ func sqlitePath() string {
 
 // ConnectionInfo 返回可打印的连接描述与 --confirm-db 比对用身份。
 // 描述里不含密码。PG 身份 = host:port/dbname@<完整 system_identifier>，
-// 避免 8084/8085 同名库被确认值混淆；查不到 system_identifier 时 fail-closed。
-func ConnectionInfo(db *gorm.DB, dialect Dialect) (description, identity string, err error) {
+// 避免 8084/8085 同名库被确认值混淆。
+//
+// 默认严格模式（apply）：读不到 system_identifier 时 fail-closed。
+// 只读命令传 readOnly=true：描述写 sysid=<不可读>、identity 留空，不返回错误，
+// 让 preflight/verify 继续诊断；preflight 自己会把 sysid 不可读报 FAIL。
+func ConnectionInfo(
+	db *gorm.DB, dialect Dialect, readOnly ...bool,
+) (description, identity string, err error) {
+	tolerateUnreadable := len(readOnly) > 0 && readOnly[0]
 	if dialect == DialectSQLite {
 		abs, err := filepath.Abs(sqlitePath())
 		if err != nil {
@@ -137,19 +144,30 @@ func ConnectionInfo(db *gorm.DB, dialect Dialect) (description, identity string,
 	if err := db.Raw("SELECT current_database()").Scan(&database).Error; err != nil {
 		return "", "", fmt.Errorf("读取 current_database() 失败：%w", err)
 	}
+	host := os.Getenv("DB_HOST")
+	port := os.Getenv("DB_PORT")
 	var systemIdentifier string
 	if err := db.Raw("SELECT system_identifier FROM pg_control_system()").
 		Scan(&systemIdentifier).Error; err != nil {
+		if tolerateUnreadable {
+			description = fmt.Sprintf("postgres host=%s port=%s dbname=%s sysid=<不可读>",
+				host, port, database)
+			return description, "", nil
+		}
 		return "", "", fmt.Errorf(
-			"读取 pg_control_system().system_identifier 失败（--confirm-db 需要系统标识）：%w", err)
+			"读取 pg_control_system().system_identifier 失败"+
+				"（--confirm-db 需要系统标识；执行账号需要超级用户或 pg_monitor）：%w", err)
 	}
 	systemIdentifier = strings.TrimSpace(systemIdentifier)
 	if len(systemIdentifier) < 8 {
+		if tolerateUnreadable {
+			description = fmt.Sprintf("postgres host=%s port=%s dbname=%s sysid=<不可读>",
+				host, port, database)
+			return description, "", nil
+		}
 		return "", "", fmt.Errorf(
 			"system_identifier 无效（%q），无法生成 --confirm-db 身份", systemIdentifier)
 	}
-	host := os.Getenv("DB_HOST")
-	port := os.Getenv("DB_PORT")
 	identity = fmt.Sprintf("%s:%s/%s@%s", host, port, database, systemIdentifier)
 	description = fmt.Sprintf("postgres host=%s port=%s dbname=%s sysid=%s",
 		host, port, database, systemIdentifier)

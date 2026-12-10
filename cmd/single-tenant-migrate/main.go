@@ -152,14 +152,20 @@ func runWithDB(registry *singletenant.Registry, command string, opts *options, e
 		return err
 	}
 	env.DB, env.Dialect = db, dialect
-	description, identity, err := singletenant.ConnectionInfo(db, dialect)
+	description, identity, err := singletenant.ConnectionInfo(db, dialect, readOnly)
 	if err != nil {
 		return err
 	}
 	env.Logf("[db] %s", description)
-	if opts.apply && !readOnly && opts.confirmDB != identity {
-		return fmt.Errorf("--apply 必须带 --confirm-db，且值与当前连接身份一致；当前连接：%s",
-			description)
+	if opts.apply && !readOnly {
+		if identity == "" {
+			return fmt.Errorf("--apply 拒绝执行：当前连接读不到 system_identifier"+
+				"（执行账号需要超级用户或 pg_monitor）；当前连接：%s", description)
+		}
+		if opts.confirmDB != identity {
+			return fmt.Errorf("--apply 必须带 --confirm-db，且值与当前连接身份一致；当前连接：%s",
+				description)
+		}
 	}
 	runOpts := singletenant.RunOptions{}
 	if command != "dry-run" {
