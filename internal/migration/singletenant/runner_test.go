@@ -33,7 +33,7 @@ func TestDryRunWritesNothing(t *testing.T) {
 	require.EqualValues(t, 1, knowledges, "dry-run 不得删除/改写业务行")
 
 	out := buf.String()
-	require.Contains(t, out, "[todo] migrate-models", "未实现步骤应打印计划")
+	require.Contains(t, out, "[plan] migrate-models", "已实现步骤应打印 dry-run 计划")
 	require.Contains(t, out, "WARN", "迁移前残留应降级为 WARN")
 	require.NotContains(t, out, "[start]", "dry-run 不得真正执行持久化步骤")
 }

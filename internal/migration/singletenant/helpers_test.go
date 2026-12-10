@@ -155,7 +155,9 @@ var dryRunFixtureDDL = []string{
 	`CREATE TABLE tenant_members (user_id TEXT, tenant_id INTEGER, role TEXT, status TEXT, deleted_at DATETIME)`,
 	`CREATE UNIQUE INDEX idx_tenant_members_tenant_owner_unique ON tenant_members(tenant_id) ` +
 		`WHERE role = 'owner' AND deleted_at IS NULL`,
-	`CREATE TABLE models (id TEXT PRIMARY KEY, tenant_id INTEGER, name TEXT, deleted_at DATETIME)`,
+	`CREATE TABLE models (id TEXT PRIMARY KEY, tenant_id INTEGER, name TEXT, type TEXT, ` +
+		`is_builtin BOOLEAN NOT NULL DEFAULT 0, managed_by TEXT NOT NULL DEFAULT '', ` +
+		`is_default BOOLEAN NOT NULL DEFAULT 0, deleted_at DATETIME, updated_at DATETIME)`,
 	`CREATE TABLE knowledge_bases (id TEXT PRIMARY KEY, tenant_id INTEGER, ` +
 		`embedding_model_id TEXT, summary_model_id TEXT, deleted_at DATETIME)`,
 	`CREATE TABLE knowledges (id TEXT PRIMARY KEY, tenant_id INTEGER, knowledge_base_id TEXT, ` +
