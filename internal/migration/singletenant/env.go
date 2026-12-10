@@ -11,6 +11,7 @@ import (
 	"gorm.io/driver/postgres"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 
 	"github.com/Tencent/WeKnora/internal/database"
 )
@@ -83,7 +84,7 @@ func openPostgres(skipMigrations bool) (*gorm.DB, Dialect, error) {
 		os.Getenv("DB_HOST"), os.Getenv("DB_PORT"), os.Getenv("DB_USER"),
 		os.Getenv("DB_PASSWORD"), os.Getenv("DB_NAME"),
 	)
-	db, err := gorm.Open(postgres.Open(gormDSN), &gorm.Config{NowFunc: utcNow})
+	db, err := gorm.Open(postgres.Open(gormDSN), gormConfig())
 	if err != nil {
 		return nil, "", fmt.Errorf("连接 PostgreSQL 失败：%w", err)
 	}
@@ -100,7 +101,7 @@ func openSQLite(skipMigrations bool) (*gorm.DB, Dialect, error) {
 	if dbPath == "" {
 		dbPath = "./data/weknora.db"
 	}
-	db, err := gorm.Open(sqlite.Open(dbPath+"?_journal_mode=WAL&_busy_timeout=5000"), &gorm.Config{NowFunc: utcNow})
+	db, err := gorm.Open(sqlite.Open(dbPath+"?_journal_mode=WAL&_busy_timeout=5000"), gormConfig())
 	if err != nil {
 		return nil, "", fmt.Errorf("打开 SQLite 失败：%w", err)
 	}
@@ -143,4 +144,13 @@ func runMigrations(migrateDSN, sqliteDBPath string) error {
 
 func utcNow() time.Time {
 	return time.Now().UTC()
+}
+
+// gormConfig 关闭 GORM 的 SQL 日志：CLI 自己打印步骤与计数，
+// 也避免把查询参数（可能含账号 id）混进日志。
+func gormConfig() *gorm.Config {
+	return &gorm.Config{
+		NowFunc: utcNow,
+		Logger:  logger.Default.LogMode(logger.Silent),
+	}
 }
