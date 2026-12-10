@@ -35,6 +35,7 @@ type agentRow struct {
 type knowledgePathRow struct {
 	ID      string `gorm:"column:id"`
 	Path    string `gorm:"column:file_path"`
+	Source  string `gorm:"column:source"`
 	Deleted bool   `gorm:"column:deleted"`
 }
 
@@ -177,7 +178,7 @@ func loadKnowledgePaths(env *Env, ids []string) ([]knowledgePathRow, error) {
 	}
 	var rows []knowledgePathRow
 	err := env.DB.Table("knowledges").
-		Select("id, knowledge_base_id, file_path, (deleted_at IS NOT NULL) AS deleted").
+		Select("id, knowledge_base_id, file_path, source, (deleted_at IS NOT NULL) AS deleted").
 		Where("tenant_id = ? AND knowledge_base_id IN ? AND deleted_at IS NULL",
 			env.SourceSpaceTenantID, ids).
 		Order("id").Scan(&rows).Error

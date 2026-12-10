@@ -137,9 +137,14 @@ func updateKnowledges(
 ) error {
 	for _, row := range plan.KnowledgeRows {
 		newPath := replacePath(row.Path, mapping)
+		// source 也是路径/来源列（file 类型保存原对象路径），verify 会按
+		// 真实 schema 扫描到它；只改 file_path 会留下 10022 前缀引用。
+		newSource := replacePath(row.Source, mapping)
 		result := tx.Table("knowledges").
 			Where("id = ? AND tenant_id = ?", row.ID, env.SourceSpaceTenantID).
-			UpdateColumns(map[string]any{"tenant_id": env.TargetTenantID, "file_path": newPath})
+			UpdateColumns(map[string]any{
+				"tenant_id": env.TargetTenantID, "file_path": newPath, "source": newSource,
+			})
 		if err := requireOne(result, "knowledge", row.ID); err != nil {
 			return err
 		}
