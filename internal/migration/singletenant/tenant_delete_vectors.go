@@ -25,7 +25,7 @@ func loadTargetKnowledgeBaseIDs(env *Env, tenantID uint64) ([]string, error) {
 // purgeTargetVectors 只按删除前收集的 KB ID 列表删除 Qdrant 点；PG 向量
 // 随 knowledges 行删除，不需要额外动作。
 func purgeTargetVectors(
-	ctx context.Context, env *Env, kbIDs []string,
+	ctx context.Context, kbIDs []string,
 ) (map[string]int64, error) {
 	counts := map[string]int64{}
 	if len(kbIDs) == 0 || !retrieveDrivers()["qdrant"] {

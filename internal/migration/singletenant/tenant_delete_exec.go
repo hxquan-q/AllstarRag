@@ -20,11 +20,11 @@ func applyTenantDeletions(
 		return nil, fmt.Errorf("孤儿账号数量在执行期间发生变化（计划 %d，当前 %d），请重新 dry-run",
 			plan.OrphanUsers, env.AcceptOrphanUsers)
 	}
-	if cleaned, err := applyMemberDuplicateCleanup(env); err != nil {
+	cleaned, err := applyMemberDuplicateCleanup(env)
+	if err != nil {
 		return nil, err
-	} else {
-		deleted["member_duplicates_removed"] = cleaned
 	}
+	deleted["member_duplicates_removed"] = cleaned
 	cross, err := deleteCrossTenantRefs(env, plan.AllIDs)
 	if err != nil {
 		return nil, err
@@ -93,14 +93,14 @@ func deleteOneTenant(ctx context.Context, env *Env, target tenantDeleteTarget) (
 	for key, value := range dbCounts {
 		counts[key] += value
 	}
-	vectorCounts, err := purgeTargetVectors(ctx, env, target.VectorKBIDs)
+	vectorCounts, err := purgeTargetVectors(ctx, target.VectorKBIDs)
 	if err != nil {
 		return nil, err
 	}
 	for key, value := range vectorCounts {
 		counts[key] += value
 	}
-	objectCounts, err := purgeTargetObjects(ctx, env, target)
+	objectCounts, err := purgeTargetObjects(ctx, target)
 	if err != nil {
 		return nil, err
 	}

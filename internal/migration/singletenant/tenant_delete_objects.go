@@ -208,7 +208,7 @@ func countTenantObjectsOnStores(
 
 // purgeTargetObjects 删除目标空间的对象前缀；删除后重新列举，残留必须为 0。
 func purgeTargetObjects(
-	ctx context.Context, env *Env, target tenantDeleteTarget,
+	ctx context.Context, target tenantDeleteTarget,
 ) (map[string]int64, error) {
 	counts := map[string]int64{}
 	for _, store := range target.Stores {
@@ -260,7 +260,7 @@ func purgeLocalPrefix(store objectStoreConfig, tenantID uint64) (int64, int64, e
 
 func countLocalFiles(root string) (int64, error) {
 	var count int64
-	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+	err := filepath.WalkDir(root, func(_ string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
