@@ -345,6 +345,10 @@ func loadSourceAgents(env *Env) ([]agentRow, error) {
 }
 
 func countAgentShares(env *Env, agentIDs []string) (int64, error) {
+	return countAgentSharesBySource(env, agentIDs, 0)
+}
+
+func countAgentSharesBySource(env *Env, agentIDs []string, sourceTenant uint64) (int64, error) {
 	if len(agentIDs) == 0 {
 		return 0, nil
 	}
@@ -352,9 +356,12 @@ func countAgentShares(env *Env, agentIDs []string) (int64, error) {
 	if err != nil || !exists {
 		return 0, err
 	}
+	query := env.DB.Table("agent_shares").Where("agent_id IN ?", agentIDs)
+	if sourceTenant != 0 {
+		query = query.Where("source_tenant_id = ?", sourceTenant)
+	}
 	var n int64
-	err = env.DB.Table("agent_shares").Where("agent_id IN ?", agentIDs).Count(&n).Error
-	if err != nil {
+	if err := query.Count(&n).Error; err != nil {
 		return 0, fmt.Errorf("统计 agent_shares 失败：%w", err)
 	}
 	return n, nil

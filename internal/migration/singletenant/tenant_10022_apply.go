@@ -3,7 +3,9 @@ package singletenant
 import (
 	"context"
 	"fmt"
+	"io"
 
+	"github.com/Tencent/WeKnora/internal/logger"
 	"gorm.io/gorm"
 )
 
@@ -14,6 +16,9 @@ func applyTenant10022(ctx context.Context, env *Env, plan *tenant10022Plan) (Ste
 		return StepResult{}, err
 	}
 	plan.TargetBackendID = mover.targetBackendID()
+	// 存储驱动会以 App logger 打印完整对象路径；迁移 CLI 自己只输出计数，
+	// 这里静音应用日志，避免把租户文件布局写进终端/日志文件。
+	logger.SetOutput(io.Discard)
 	copied, err := mover.copyObjects(ctx, plan.Moves)
 	if err != nil {
 		return StepResult{}, err

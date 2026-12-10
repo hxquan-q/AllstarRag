@@ -72,7 +72,7 @@ func verifyPlanResidual(env *Env, plan *tenant10022Plan) error {
 			for _, row := range plan.MigratedAgents {
 				ids = append(ids, row.ID)
 			}
-			residual, err = countAgentShares(env, ids)
+			residual, err = countAgentSharesBySource(env, ids, env.SourceSpaceTenantID)
 		case "resources", "resource_bindings":
 			residual, _, err = countTableForTenant(env, table, env.SourceSpaceTenantID)
 		default:
