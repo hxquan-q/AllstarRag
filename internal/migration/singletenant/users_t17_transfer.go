@@ -75,7 +75,7 @@ func planT17Transfer(env *Env, lhgID string) (StepResult, error) {
 	if err != nil {
 		return StepResult{}, err
 	}
-	if err := validateT17OwnerState(state, lhgID); err != nil {
+	if err := validateT17OwnerState(state); err != nil {
 		return StepResult{}, err
 	}
 	oldRows, err := loadT17ActiveOutsideProtected(env.DB, lhgID)
@@ -113,7 +113,7 @@ func planT17Transfer(env *Env, lhgID string) (StepResult, error) {
 	return StepResult{Counts: counts, Notes: []string{"dry-run 只打印交接计划"}}, nil
 }
 
-func validateT17OwnerState(state *t17OwnerState, lhgID string) error {
+func validateT17OwnerState(state *t17OwnerState) error {
 	if len(state.owners) > 1 {
 		return fmt.Errorf("10024 存在 %d 个未软删 owner 行，违反唯一 owner 约束；先人工修复",
 			len(state.owners))
@@ -175,7 +175,7 @@ func applyT17Transfer(env *Env, lhgID string) (map[string]int64, error) {
 		if err != nil {
 			return err
 		}
-		if err := validateT17OwnerState(state, lhgID); err != nil {
+		if err := validateT17OwnerState(state); err != nil {
 			return err
 		}
 		oldRows, err = loadT17ActiveOutsideProtected(tx, lhgID)
