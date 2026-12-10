@@ -352,7 +352,6 @@ func checkT16Residual(env *Env, report *preflightReport, hasMetadata bool, kbIDs
 	return nil
 }
 
-
 func requireT16AgentColumns(env *Env) error {
 	exists, err := tableExists(env, "custom_agents")
 	if err != nil {
