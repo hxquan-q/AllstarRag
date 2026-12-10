@@ -182,7 +182,11 @@ func (c *ConnectionConfig) Scan(value interface{}) error {
 	}
 	b, ok := value.([]byte)
 	if !ok {
-		return nil
+		text, textOK := value.(string)
+		if !textOK {
+			return nil
+		}
+		b = []byte(text)
 	}
 	if err := json.Unmarshal(b, c); err != nil {
 		return err

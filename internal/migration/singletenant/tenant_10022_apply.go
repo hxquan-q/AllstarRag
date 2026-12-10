@@ -266,7 +266,7 @@ func updateBulkTenantTables(tx *gorm.DB, env *Env, plan *tenant10022Plan) error 
 	if len(plan.IDs) == 0 {
 		return nil
 	}
-	tables := []string{"knowledge_tags", "wiki_folders", "wiki_page_issues", "wiki_log_entries"}
+	tables := []string{"knowledge_tags", "wiki_folders", "wiki_page_issues"}
 	for _, table := range tables {
 		exists, err := tableExists(env, table)
 		if err != nil || !exists {

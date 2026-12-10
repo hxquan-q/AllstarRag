@@ -80,9 +80,16 @@ func checkT16Counts(
 		if !ok {
 			continue
 		}
+		exists, err := tableExists(env, table)
+		if err != nil {
+			return err
+		}
+		if !exists {
+			report.add("T16 计数 "+table, checkWarn, "表在当前 schema 不存在，跳过")
+			continue
+		}
 		before := metadata["target_before_"+table]
 		var actual int64
-		var err error
 		if table == "resources" || table == "resource_bindings" {
 			actual, _, err = countTableForTenant(env, table, env.TargetTenantID)
 		} else if len(kbIDs) > 0 {

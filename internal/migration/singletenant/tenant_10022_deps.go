@@ -3,7 +3,6 @@ package singletenant
 import (
 	"encoding/json"
 	"fmt"
-	"reflect"
 	"sort"
 	"strings"
 
@@ -285,9 +284,13 @@ func remapVectorStore(env *Env, kb kbRow) (newID, note string, move bool, err er
 		return "", "", false, fmt.Errorf("读取目标空间 vector_stores 失败：%w", err)
 	}
 	for _, candidate := range candidates {
-		if candidate.Name == source.Name ||
-			reflect.DeepEqual(candidate.ConnectionConfig, source.ConnectionConfig) {
-			return candidate.ID, "按同名/同连接配置映射到 10024", false, nil
+		if candidate.Name == source.Name {
+			return candidate.ID, "按同名映射到 10024", false, nil
+		}
+		sourceKey := vectorStoreConnectionKey(source)
+		candidateKey := vectorStoreConnectionKey(candidate)
+		if sourceKey != "" && sourceKey == candidateKey {
+			return candidate.ID, "按连接配置一致映射到 10024", false, nil
 		}
 	}
 	if source.TenantID == env.SourceSpaceTenantID {
@@ -296,4 +299,17 @@ func remapVectorStore(env *Env, kb kbRow) (newID, note string, move bool, err er
 	return "", "", false, fmt.Errorf(
 		"KB %s 绑定 vector_store_id=%s（引擎 %s，租户 %d），10024 无同名/同连接配置实例，拒绝静默改指向",
 		kb.ID, sourceID, source.EngineType, source.TenantID)
+}
+
+// vectorStoreConnectionKey 只用可比较的连接字段，忽略凭据/版本；零值配置返回
+// 空字符串，避免两个空配置被误判为同一实例。
+func vectorStoreConnectionKey(store types.VectorStore) string {
+	config := store.ConnectionConfig
+	endpoint := config.GetEndpoint()
+	if endpoint == "" && config.GrpcAddress == "" && !config.UseDefaultConnection {
+		return ""
+	}
+	return fmt.Sprintf("%s|%s|%s|%s|%t|%d",
+		store.EngineType, endpoint, config.GrpcAddress, config.Scheme,
+		config.UseDefaultConnection, config.HTTPPort)
 }

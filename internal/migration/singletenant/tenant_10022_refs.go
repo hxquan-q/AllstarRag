@@ -10,7 +10,7 @@ import (
 var kbScopedTenantTables = []string{
 	"knowledges", "chunks", "chunk_revisions", "chunk_images",
 	"knowledge_tags", "wiki_pages", "wiki_folders", "wiki_page_issues",
-	"wiki_page_revisions", "wiki_log_entries",
+	"wiki_page_revisions",
 }
 
 // 可能引用 KB 但 T16 不迁移的表；verify 输出计数供 T17/T18 人工确认。
@@ -159,6 +159,11 @@ func countKBScopedRows(env *Env, table string, tenantID uint64, ids []string) (i
 	} else {
 		query = query.Where("1 = 0")
 	}
+	if hasDeleted, err := tableHasColumn(env, table, "deleted_at"); err != nil {
+		return 0, true, err
+	} else if hasDeleted {
+		query = query.Where("deleted_at IS NULL")
+	}
 	var n int64
 	if err := query.Count(&n).Error; err != nil {
 		return 0, true, fmt.Errorf("统计 %s 失败：%w", table, err)
@@ -173,7 +178,8 @@ func loadKnowledgePaths(env *Env, ids []string) ([]knowledgePathRow, error) {
 	var rows []knowledgePathRow
 	err := env.DB.Table("knowledges").
 		Select("id, knowledge_base_id, file_path, (deleted_at IS NOT NULL) AS deleted").
-		Where("tenant_id = ? AND knowledge_base_id IN ?", env.SourceSpaceTenantID, ids).
+		Where("tenant_id = ? AND knowledge_base_id IN ? AND deleted_at IS NULL",
+			env.SourceSpaceTenantID, ids).
 		Order("id").Scan(&rows).Error
 	if err != nil {
 		return nil, fmt.Errorf("读取 knowledges 路径失败：%w", err)
@@ -190,7 +196,7 @@ func loadResourcePaths(env *Env) ([]resourcePathRow, error) {
 		})
 	err := env.DB.Table("resources").
 		Select("id, physical_path, size, (deleted_at IS NOT NULL) AS deleted").
-		Where("tenant_id = ?", env.SourceSpaceTenantID).
+		Where("tenant_id = ? AND deleted_at IS NULL", env.SourceSpaceTenantID).
 		Where("NOT EXISTS (?)", excluded).
 		Order("id").Scan(&rows).Error
 	if err != nil {

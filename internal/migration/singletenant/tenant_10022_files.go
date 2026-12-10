@@ -140,6 +140,7 @@ func (m *storageFileMover) SourceHosts() []string {
 	return hosts
 }
 
+func loadStorageBackends(db *gorm.DB) ([]types.StorageBackend, error) {
 	var backends []types.StorageBackend
 	err := db.Table("storage_backends").
 		Where("deleted_at IS NULL").

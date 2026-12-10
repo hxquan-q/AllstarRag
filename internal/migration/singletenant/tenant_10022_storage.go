@@ -32,7 +32,6 @@ func storageHost(backend types.StorageBackend) string {
 	return endpoint
 }
 
-func loadStorageBackends(db *gorm.DB) ([]types.StorageBackend, error) {
 func storeDescriptionNotes(mover *storageFileMover) []string {
 	notes := []string{"[storage] 目标：" + mover.DescribeTarget()}
 	for _, source := range mover.DescribeSources() {

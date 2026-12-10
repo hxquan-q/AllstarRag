@@ -18,6 +18,8 @@ type tenant10022Plan struct {
 	ResourceRows    []resourcePathRow
 	ResourceIDs     []string
 	ExcludedRes     int64
+	SoftDeletedK    int64
+	SoftDeletedR    int64
 	ChunkRows       []chunkPathRow
 	ChunkImageRows  []chunkImagePathRow
 	ChunkRevision   []contentPathRow
@@ -200,6 +202,19 @@ func collectPathRows(env *Env, plan *tenant10022Plan) error {
 		plan.Notes = append(plan.Notes, fmt.Sprintf(
 			"[skip] %d 个会话附件/临时文档资源及 binding 留在 10022，随 T18 删除", plan.ExcludedRes))
 	}
+	plan.SoftDeletedK, err = countSoftDeleted(env, "knowledges", "knowledge_base_id IN ?", plan.IDs)
+	if err != nil {
+		return err
+	}
+	plan.SoftDeletedR, _, err = countTableDeleted(env, "resources")
+	if err != nil {
+		return err
+	}
+	if plan.SoftDeletedK+plan.SoftDeletedR > 0 {
+		plan.Notes = append(plan.Notes, fmt.Sprintf(
+			"[skip] 软删 knowledge %d、resource %d 不迁、不复制，留在 10022 随 T18 删除",
+			plan.SoftDeletedK, plan.SoftDeletedR))
+	}
 	if plan.ChunkRows, err = loadChunkPaths(env, plan.IDs); err != nil {
 		return err
 	}
@@ -344,6 +359,8 @@ func tenant10022PlanCounts(_ *Env, plan *tenant10022Plan) map[string]int64 {
 		counts["agent_id_"+agent.ID] = 1
 	}
 	counts["excluded_attachments"] = plan.ExcludedRes
+	counts["excluded_soft_deleted_knowledges"] = plan.SoftDeletedK
+	counts["excluded_soft_deleted_resources"] = plan.SoftDeletedR
 	return counts
 }
 

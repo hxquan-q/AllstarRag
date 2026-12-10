@@ -60,3 +60,25 @@ func stringOrEmpty(value *string) string {
 	}
 	return *value
 }
+
+func countSoftDeleted(env *Env, table, where string, args ...any) (int64, error) {
+	var n int64
+	query := env.DB.Table(table).Where("tenant_id = ? AND deleted_at IS NOT NULL",
+		env.SourceSpaceTenantID)
+	if where != "" {
+		query = query.Where(where, args...)
+	}
+	if err := query.Count(&n).Error; err != nil {
+		return 0, fmt.Errorf("统计 %s 软删行失败：%w", table, err)
+	}
+	return n, nil
+}
+
+func countTableDeleted(env *Env, table string) (int64, bool, error) {
+	exists, err := tableExists(env, table)
+	if err != nil || !exists {
+		return 0, false, err
+	}
+	n, err := countSoftDeleted(env, table, "")
+	return n, true, err
+}
