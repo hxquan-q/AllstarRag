@@ -143,11 +143,11 @@ func buildTenantDeletePlan(env *Env) (*tenantDeletePlan, error) {
 		}
 		target.Stores = stores
 		plan.Notes = append(plan.Notes, notes...)
-		if kbIDs, err := loadTargetKnowledgeBaseIDs(env, id); err != nil {
+		kbIDs, err := loadTargetKnowledgeBaseIDs(env, id)
+		if err != nil {
 			return nil, err
-		} else {
-			target.VectorKBIDs = kbIDs
 		}
+		target.VectorKBIDs = kbIDs
 		plan.Targets = append(plan.Targets, target)
 	}
 	if plan.OrphanUsers > 0 {

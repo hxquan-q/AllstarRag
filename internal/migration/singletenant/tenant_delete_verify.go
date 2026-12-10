@@ -257,15 +257,15 @@ func checkT18Objects(
 // crossTenantChangedTables 是 T18 会合法改动的保护空间表（清理跨租户共享/组织/
 // 收藏置顶），不参与「10000/10024 行数不变」对账。
 var crossTenantChangedTables = map[string]bool{
-	"kb_shares":                   true,
-	"agent_shares":                true,
+	"kb_shares":                     true,
+	"agent_shares":                  true,
 	"tenant_disabled_shared_agents": true,
-	"organizations":               true,
-	"organization_tenant_members": true,
-	"organization_members":        true,
-	"organization_join_requests":  true,
-	"user_resource_favorites":     true,
-	"user_kb_pins":                true,
+	"organizations":                 true,
+	"organization_tenant_members":   true,
+	"organization_members":          true,
+	"organization_join_requests":    true,
+	"user_resource_favorites":       true,
+	"user_kb_pins":                  true,
 }
 
 func checkT18ProtectedCounts(env *Env, report *preflightReport, meta map[string]int64) error {
