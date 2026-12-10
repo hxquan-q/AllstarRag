@@ -201,6 +201,6 @@ func unknownDepartmentAnomaly(employee yunzhijia.Employee) types.YunzhijiaSyncAn
 		Kind:   types.YunzhijiaAnomalyUnknownDepartment,
 		OpenID: employee.OpenID,
 		Name:   employee.Name,
-		Detail: "部门为空，已归入默认系统",
+		Detail: "部门为空，未加入任何部门组",
 	}
 }

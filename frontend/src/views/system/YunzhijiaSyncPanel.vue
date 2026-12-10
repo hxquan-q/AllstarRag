@@ -48,7 +48,10 @@
     <p v-if="previewing" class="yzj-sync__muted yzj-sync__hint">
       {{ t('system.globalSettings.yunzhijiaSync.previewHint') }}
     </p>
-    <p v-if="syncResult" class="yzj-sync__muted yzj-sync__hint">
+    <p
+      v-if="syncResult && syncResult.created_group_count !== undefined"
+      class="yzj-sync__muted yzj-sync__hint"
+    >
       {{ t('system.globalSettings.yunzhijiaSync.manualSyncSummary', {
         groups: syncResult.created_group_count,
         transferred: syncResult.transferred_count,
@@ -109,6 +112,7 @@
     <YunzhijiaPreviewDialog
       :visible="previewResult !== null"
       :result="previewResult"
+      :single-tenant="singleTenant"
       @close="previewResult = null"
     />
   </div>
@@ -141,7 +145,7 @@ const YunzhijiaGroupOverview = defineAsyncComponent({
   errorComponent: { name: 'YunzhijiaGroupOverviewFallback', render: () => null },
 })
 
-const props = defineProps<{ tenantId?: number | null }>()
+const props = defineProps<{ tenantId?: number | null; singleTenant?: boolean }>()
 
 const { t, te, locale } = useI18n()
 
@@ -266,8 +270,8 @@ async function onSync() {
   syncResult.value = null
   try {
     const run = await runYunzhijiaSync()
-    // 新建组数/调岗数只在本次响应里有值；缺失时不出摘要行。
-    syncResult.value = typeof run.created_group_count === 'number' ? run : null
+    // 新建组数/调岗数只在本次响应里有值，后端字段没有 omitempty，直接展示。
+    syncResult.value = run
     // 同步可能新建部门组：成功后就地重拉权限组概览，无需切走再回来（A3）。
     if (props.tenantId) await loadGroups(props.tenantId)
     MessagePlugin.success(t('system.globalSettings.yunzhijiaSync.messages.syncSuccess'))

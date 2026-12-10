@@ -129,7 +129,7 @@ func (s *YunzhijiaSyncService) Run(
 		return s.failRun(ctx, run, err)
 	}
 	anomalies = append(anomalies, missingAnomalies...)
-	s.fillSummaryCounts(ctx, run, baseline, plan.active)
+	s.fillSummaryCounts(ctx, run, baseline, plan.active, counters)
 
 	encoded, err := marshalAnomalies(anomalies)
 	if err != nil {
@@ -231,6 +231,12 @@ func (s *YunzhijiaSyncService) applyActive(
 	// 先计数再记异常：账号已开但后续步骤失败时返回 Created+err，开号数
 	// 不能少算；返回 None 时 add 自然不计（L2）。
 	counters.add(result)
+	// 只有生命周期成功（err=nil）返回 Updated/Migrated 才算调岗候选；组写入
+	// 失败、封禁等不计（L4）。部门是否真的变化由 fillSummaryCounts 叠加判断。
+	if err == nil && (result == types.YunzhijiaAccountResultUpdated ||
+		result == types.YunzhijiaAccountResultMigrated) {
+		counters.markTransferred(employee.OpenID)
+	}
 	if err != nil {
 		return []types.YunzhijiaSyncAnomaly{lifecycleAnomaly(persisted, err)}
 	}

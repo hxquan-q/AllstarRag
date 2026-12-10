@@ -70,6 +70,6 @@ const { t } = useI18n()
 }
 
 .yzj-groups__key {
-  font-family: var(--app-font-family-mono);
+  font-family: var(--app-font-family);
 }
 </style>

@@ -69,7 +69,7 @@ func (l *YunzhijiaLifecycle) ApplyEmployee(
 		// 开号可能按合成邮箱命中管理员已封禁的账号（provisioner 原样返回、
 		// 不报错）。这类账号不得写部门组，也不得计作新开号：交给同步按
 		// banned_skipped 记录，与已有账号分支的封禁语义一致（L4）。
-		if user == nil || !user.IsActive {
+		if !user.IsActive {
 			return types.YunzhijiaAccountResultNone, ErrYunzhijiaAccountBanned
 		}
 		// 开号与部门组写入属于同一次 ApplyEmployee 处理单元；账号已经创建，

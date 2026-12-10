@@ -23,6 +23,9 @@ type yzjRunCounters struct {
 	updated  int
 	disabled int
 	migrated int
+	// transferred 记录本轮 ApplyEmployee 成功（err=nil）返回 Updated/Migrated
+	// 的 open_id；Run 的调岗数再叠加部门变化条件后从这里取（L4）。
+	transferred map[string]struct{}
 }
 
 // add 按生命周期结果累加对应计数，none 不计。
@@ -37,6 +40,14 @@ func (c *yzjRunCounters) add(result types.YunzhijiaAccountResult) {
 	case types.YunzhijiaAccountResultMigrated:
 		c.migrated++
 	}
+}
+
+// markTransferred 记录生命周期确认成功更新/迁移的员工。
+func (c *yzjRunCounters) markTransferred(openID string) {
+	if c.transferred == nil {
+		c.transferred = make(map[string]struct{})
+	}
+	c.transferred[openID] = struct{}{}
 }
 
 // WithPermissionGroups 注入只读统计用的权限组管理仓储（T11）。
@@ -100,14 +111,17 @@ func (s *YunzhijiaSyncService) previewSummaryCounts(
 	return newGroups, countTransferred(active, indexActiveEmployees(rows)), nil
 }
 
-// fillSummaryCounts 在同步写完后求差：已新建组数按运行前后组集合、调岗
-// 人数按运行前旧部门与本次目标部门。组读取失败只记警告，不把已成功的
-// 同步改成失败。
+// fillSummaryCounts 在同步写完后求差：已新建组数按运行前后组集合；调岗
+// 人数按 ApplyEmployee 成功结果集合叠加部门变化。组读取失败只记警告，
+// 不把已成功的同步改成失败。
 func (s *YunzhijiaSyncService) fillSummaryCounts(
 	ctx context.Context, run *types.YunzhijiaSyncRun,
 	baseline *yzjSummaryBaseline, active []yunzhijia.Employee,
+	counters *yzjRunCounters,
 ) {
-	run.TransferredCount = countTransferred(active, baseline.oldEmployees)
+	run.TransferredCount = countSuccessfulTransfers(
+		active, baseline.oldEmployees, counters.transferred,
+	)
 	if s.permissionGroups == nil || baseline.existing == nil {
 		return
 	}
@@ -175,7 +189,8 @@ func indexActiveEmployees(
 
 // countTransferred 只统计已有本地账号（user_id 非空）、未被封禁且部门
 // 发生变化的人，即「部门字段变化的已开号人数」。blocked 员工上游部门变化
-// 每轮都会命中，必须跳过，否则会被重复计入调岗数。
+// 每轮都会命中，必须跳过，否则会被重复计入调岗数。这是 Preview 的估算
+// 口径；Run 按生命周期实际动作计数，见 countSuccessfulTransfers。
 func countTransferred(
 	active []yunzhijia.Employee,
 	oldEmployees map[string]*types.YunzhijiaEmployee,
@@ -184,6 +199,30 @@ func countTransferred(
 	for _, employee := range active {
 		old, ok := oldEmployees[employee.OpenID]
 		if !ok || old.UserID == nil || old.Blocked {
+			continue
+		}
+		if strings.TrimSpace(old.Department) != strings.TrimSpace(employee.Department) {
+			count++
+		}
+	}
+	return count
+}
+
+// countSuccessfulTransfers 统计本轮 ApplyEmployee 成功（err=nil）返回
+// Updated/Migrated、且部门 trim 后确有变化的人（L4）。组写入失败、封禁等
+// 未成功更新的员工不在成功集合里；没想到账的更新也不计调岗。
+func countSuccessfulTransfers(
+	active []yunzhijia.Employee,
+	oldEmployees map[string]*types.YunzhijiaEmployee,
+	succeeded map[string]struct{},
+) int {
+	count := 0
+	for _, employee := range active {
+		if _, ok := succeeded[employee.OpenID]; !ok {
+			continue
+		}
+		old, ok := oldEmployees[employee.OpenID]
+		if !ok {
 			continue
 		}
 		if strings.TrimSpace(old.Department) != strings.TrimSpace(employee.Department) {

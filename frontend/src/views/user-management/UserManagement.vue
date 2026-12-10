@@ -114,6 +114,7 @@
       <YunzhijiaSyncPanel
         v-if="isSystemAdmin && activeTab === 'sync'"
         :tenant-id="tenantId"
+        :single-tenant="singleTenant"
         class="user-management__sync"
       />
 

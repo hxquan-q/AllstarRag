@@ -35,15 +35,18 @@ func (l *YunzhijiaLifecycle) WithPermissionGroups(
 
 // departmentGroupDisplayName 从部门路径派生自动建组用的显示名。
 //
-// 优先级：按 `\` 或 `/` 取最后一段（去首尾空白）；没有分隔符或末段为空
-// 时用整串；最终按 rune 截断到 permission_groups.name 的 255 上限。部门键
-// 始终由调用方传完整 trim 后的路径，不受这里影响。
+// 用户裁决 OQ1(b)：完整 trim 路径在 rune 长度 ≤255 时原样保留（信息不丢，
+// 同名末段可凭完整路径区分）；超过 255 时才按 `\` 或 `/` 取最后一段，
+// 末段为空（或无分隔符）则用整串，再按 rune 截断到 permission_groups.name
+// 的 255 上限。部门键始终由调用方传完整 trim 后的路径，不受这里影响。
 func departmentGroupDisplayName(department string) string {
 	trimmed := strings.TrimSpace(department)
 	name := trimmed
-	if index := strings.LastIndexAny(trimmed, `\/`); index >= 0 {
-		if segment := strings.TrimSpace(trimmed[index+1:]); segment != "" {
-			name = segment
+	if utf8.RuneCountInString(name) > departmentGroupNameMaxRunes {
+		if index := strings.LastIndexAny(trimmed, `\/`); index >= 0 {
+			if segment := strings.TrimSpace(trimmed[index+1:]); segment != "" {
+				name = segment
+			}
 		}
 	}
 	if utf8.RuneCountInString(name) <= departmentGroupNameMaxRunes {

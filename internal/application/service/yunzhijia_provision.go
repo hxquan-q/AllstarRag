@@ -218,7 +218,7 @@ func (p *YunzhijiaProvisioner) reuseExistingAccount(
 		}
 		if deferred {
 			// M1：成员行交给 ensureDefaultSpaceMembership 补写（系统管理员
-			// admin / pending 受限 / 普通员工 viewer），但仍要回填员工绑定。
+			// owner/admin / pending 受限 / 普通员工 viewer），但仍要回填员工绑定。
 			if err := p.employeeRepo.SetUserID(ctx, employee.OpenID, user.ID); err != nil {
 				return nil, err
 			}
@@ -248,9 +248,10 @@ func (p *YunzhijiaProvisioner) loginDefaultSpaceRestricted(
 // loginDefaultSpaceHandoff 判断登录路径是否应跳过本包的遗留 viewer 写入：
 //   - restricted=true：默认空间已有非 active（含软删）成员行，直接签受限会话；
 //   - deferred=true：尚无成员行且员工目标空间就是默认空间，写入交给
-//     ensureDefaultSpaceMembership，由它决定系统管理员 admin、pending 邀请
-//     受限或普通员工 viewer（R12-R3 M1）。先写 viewer 会抢在这些分支之前
-//     把成员激活。
+//     ensureDefaultSpaceMembership，由它决定系统管理员 owner/admin（无
+//     owner → owner，有 owner → admin；refresh 不新建行，只提升已有 active
+//     admin，云之家同一判定）、pending 邀请受限或普通员工 viewer（R12-R3
+//     M1）。先写 viewer 会抢在这些分支之前把成员激活。
 //
 // 普通多空间路径（外壳关闭/未接线、员工目标空间非默认空间）两者皆 false，
 // 调用方继续按 employee.TenantID 补 viewer，行为不变。

@@ -147,7 +147,7 @@ async function load() {
     }
   } catch (error) {
     if (seq !== loadSeq) return
-    groups.value = []
+    // 重拉失败保留已有列表：清空会让编辑器卸载、未保存勾选丢失（L5）。
     loadError.value = resolvePermissionGroupError(error)
   } finally {
     if (seq === loadSeq) loading.value = false

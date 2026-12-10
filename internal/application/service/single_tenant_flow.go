@@ -97,8 +97,7 @@ func (s *userService) singleTenantLoginTenantID(
 			user.ID, tenantID, promoteErr)
 		promoted = member
 	}
-	if promoted == nil || promoted.DeletedAt.Valid ||
-		promoted.Status != types.TenantMemberStatusActive {
+	if promoted.DeletedAt.Valid || promoted.Status != types.TenantMemberStatusActive {
 		return 0
 	}
 	return tenantID
@@ -221,11 +220,11 @@ func (s *userService) SingleTenantSession(
 // pendingInvitation = true，由调用方签发受限会话，让用户先接受邀请
 // （A6/A11/B-M1）。
 //
-// 用户 2026-12-04 Q2 / 2026-12-10 D56：系统管理员在默认空间完全没有行时
-// 自动加入 admin（不是 viewer），密码登录、OIDC、refresh 三处一致；普通
-// 用户仍是 viewer。D56 在 Q2 之上再收紧 owner 唯一性：默认空间无 owner 时
-// 首个登录的系统管理员成为 owner（已有 active admin 行则提升），已有 owner
-// 时新加入的系统管理员仍是 admin；owner 唯一索引冲突只回退 admin。
+// 用户 2026-12-04 Q2 / 2026-12-10 D56：系统管理员在默认空间的角色只由
+// 「空间是否已有未软删 owner」决定——无 owner → owner，有 owner → admin；
+// 密码登录、OIDC、refresh 与云之家入口同一判定。refresh 不新建成员行，只把
+// 已有的 active admin 提升为 owner；普通用户仍是 viewer。owner 唯一索引冲突
+// 只回退 admin，其它错误上抛。
 func (s *userService) ensureDefaultSpaceMembership(
 	ctx context.Context,
 	user *types.User,
@@ -265,46 +264,39 @@ func (s *userService) ensureDefaultSpaceMembership(
 	return joined, false, err
 }
 
-// activeOwnerCounter 是会员服务「只数 active、未软删 owner」的窄接口。
-// 真实服务必须实现它；缺失时按「已有 owner」处理，不做列表回落。
-type activeOwnerCounter interface {
-	CountActiveOwners(ctx context.Context, tenantID uint64) (int64, error)
-}
-
-// defaultSpaceHasActiveOwner 判断默认空间是否已有 active owner。
-// D56 的「无 owner」只数 active、未软删 owner。计数接口缺失或出错时
-// 记录告警并按「已有 owner」处理：登录不阻断，但系统管理员保持 admin，
-// 绝不冒发第二个 owner（fail-closed）。
+// defaultSpaceHasActiveOwner 判断默认空间是否已有未软删 owner。
+// D56 的「无 owner」与迁移 000137 的部分唯一索引同口径：ListByTenant 已
+// 排除软删行，suspended/invited 的 owner 行同样占位，不能再看 status。
+// 列表读取失败时记录告警并按「已有 owner」处理：登录不阻断，但系统管理员
+// 保持 admin，绝不冒发第二个 owner（fail-closed）。
 func (s *userService) defaultSpaceHasActiveOwner(ctx context.Context, tenantID uint64) bool {
-	counter, ok := s.memberService.(activeOwnerCounter)
-	if !ok {
-		logger.Warnf(ctx,
-			"single-tenant login: membership service lacks active owner count for workspace %d, fall back to admin",
-			tenantID)
-		return true
-	}
-	count, err := counter.CountActiveOwners(ctx, tenantID)
+	members, err := s.memberService.ListByTenant(ctx, tenantID)
 	if err != nil {
 		logger.Warnf(ctx,
-			"single-tenant login: active owner count failed for workspace %d, fall back to admin: %v",
+			"single-tenant login: owner membership list failed for workspace %d, fall back to admin: %v",
 			tenantID, err)
 		return true
 	}
-	return count > 0
+	for _, member := range members {
+		if member.Role == types.TenantRoleOwner {
+			return true
+		}
+	}
+	return false
 }
 
 // promoteDefaultSpaceSystemAdmin 把系统管理员已有的 active admin 行提升为
-// owner（D56）。仅当空间无 active owner 时尝试，用 UpdateRole 做条件更新；
+// owner（D56）。仅当空间无未软删 owner 时尝试，用 UpdateRole 做条件更新；
 // 派生 system 身份上下文，让目标保护放行且审计 actor 记为 system。
-// owner 唯一索引冲突时重读成员行按实际角色（通常 admin）返回，不阻断登录；
-// 其它错误上抛。
+// owner 唯一索引冲突或并发后到的 ErrMembershipChanged 都重读成员行按实际
+// 角色（通常 admin）返回，不阻断登录；其它错误上抛。
 func (s *userService) promoteDefaultSpaceSystemAdmin(
 	ctx context.Context,
 	user *types.User,
 	member *types.TenantMember,
 	tenantID uint64,
 ) (*types.TenantMember, error) {
-	if user == nil || member == nil || !user.IsSystemAdmin {
+	if !user.IsSystemAdmin {
 		return member, nil
 	}
 	if member.DeletedAt.Valid || member.Status != types.TenantMemberStatusActive ||
@@ -321,10 +313,11 @@ func (s *userService) promoteDefaultSpaceSystemAdmin(
 		promoted.Role = types.TenantRoleOwner
 		return &promoted, nil
 	}
-	if !isDuplicateMembership(err) {
+	if !isDuplicateMembership(err) && !errors.Is(err, ErrMembershipChanged) {
 		return nil, err
 	}
-	// 并发已有 owner：重读当前行，按实际角色（admin）返回。
+	// 唯一索引冲突 / 并发后到（别人已拿到 owner）：重读当前行，按实际角色
+	// （admin）返回。
 	refreshed, readErr := s.defaultSpaceMembership(ctx, user.ID, tenantID)
 	if readErr != nil {
 		return nil, readErr
@@ -364,11 +357,17 @@ func (s *userService) joinDefaultSpaceForLogin(
 			role = types.TenantRoleOwner
 		}
 	}
-	joined, err := joiner.JoinDefaultSpace(ctx, user.ID, tenantID, role)
+	// 以 owner 加入是系统行为：派生 system 上下文，让审计 actor 记 system，
+	// 「首个系统管理员成为 owner」能在审计里查到（L2）。
+	joinCtx := ctx
+	if role == types.TenantRoleOwner {
+		joinCtx = singleTenantSystemContext(ctx)
+	}
+	joined, err := joiner.JoinDefaultSpace(joinCtx, user.ID, tenantID, role)
 	if err == nil || role != types.TenantRoleOwner || !isDuplicateMembership(err) {
 		return joined, err
 	}
-	return joiner.JoinDefaultSpace(ctx, user.ID, tenantID, types.TenantRoleAdmin)
+	return joiner.JoinDefaultSpace(joinCtx, user.ID, tenantID, types.TenantRoleAdmin)
 }
 
 // hasPendingDefaultInvitation 检查默认空间是否有待接受邀请。未接线邀请
