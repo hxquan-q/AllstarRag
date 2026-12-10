@@ -158,7 +158,7 @@ func normalizeConflictPolicy(raw string) (string, error) {
 func loadSourceModels(db *gorm.DB, sources []uint64) ([]modelRow, error) {
 	var rows []modelRow
 	err := db.Table("models").
-		Select("id, tenant_id, name, type, is_builtin, managed_by, is_default, " +
+		Select("id, tenant_id, name, type, is_builtin, managed_by, is_default, "+
 			"(deleted_at IS NOT NULL) AS deleted").
 		Where("tenant_id IN ?", sources).
 		Order("tenant_id, id").

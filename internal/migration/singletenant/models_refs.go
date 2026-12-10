@@ -253,7 +253,7 @@ func countReferencesByModelID(env *Env, ids []string) (map[string]int64, error) 
 		}
 		expression := modelRefExpression(env, ref)
 		query := env.DB.Table(ref.table).
-			Select(expression + " AS model_id, COUNT(*) AS cnt").
+			Select(expression+" AS model_id, COUNT(*) AS cnt").
 			Where(expression+" IN ?", ids).
 			Group(expression)
 		hasDeletedAt, err := tableHasColumn(env, ref.table, "deleted_at")
