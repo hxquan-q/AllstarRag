@@ -108,8 +108,7 @@ const actionLabel = (action: string) => {
   // 单租户下角色口径统一为「主管理员」，交接动作跟着改口径；多空间仍显示
   // 「交接所有权」，其它动作两种模式都用同一套成员动作文案。
   if (props.singleTenant && action === 'rbac.owner_transferred') {
-    const bag = tm('singleTenant.tenantMember.audit.action') as unknown as Record<string, unknown> | null
-    const label = bag?.ownerTransferred
+    const label = tm('singleTenant.tenantMember.audit.action.ownerTransferred')
     if (typeof label === 'string') return label
   }
   return auditActionLabel({ tm }, AUDIT_ACTION_I18N_ROOTS.tenantMember, action)
