@@ -11,8 +11,9 @@ package service
 // 预期红：
 //   - M1-BE-1 密码登录：系统管理员无行、无 owner → 当前自动加入 admin（期望 owner）；
 //   - M1-BE-2 OIDC 登录：同上；
-//   - M1-BE-3 refresh/重新签发：无 active 行仍受限（守卫），登录补成员后
-//     重新签发保留 10024 与成员角色。
+//   - M1-BE-3 refresh/重新签发：无 active 行仍受限（守卫）；已有 active admin
+//     行且默认空间无 owner 时与登录同口径提升为 owner；登录补成员后重新签发
+//     保留 10024 与成员角色。
 // 守卫：普通用户 viewer、软删/suspended/invited 不复活、关闭外壳旧行为。
 
 import (
@@ -167,7 +168,10 @@ func TestP2ExtM1BE3RefreshKeepsRestrictedWithoutActiveRow(t *testing.T) {
 }
 
 // M1-BE-3b（预期红）：登录自动补 owner 后，refresh/重新签发保留 10024，
-// 且成员角色仍是 owner（refresh 不自行提升，只延续登录时确定的角色）。
+// 且成员角色仍是 owner。refresh 与登录同口径：已有 active admin 行且默认
+// 空间无 owner 时同样提升为 owner（2026-12-09 C3-OWNER-RULE，见
+// TestP3D56RefreshPromotesExistingAdmin）；本用例先登录成为 owner，refresh
+// 只延续该行。
 func TestP2ExtM1BE3bRefreshRetainsOwnerAfterLogin(t *testing.T) {
 	ctx := context.Background()
 	env := newT08Env(true)

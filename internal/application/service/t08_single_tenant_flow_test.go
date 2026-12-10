@@ -331,6 +331,27 @@ func (m *t08MemberService) ListByTenant(
 	return out, nil
 }
 
+// CountActiveOwners 对应生产服务同名方法：只数 role=owner、status=active、
+// 未软删的成员行（D56「无 owner」口径）。实现该窄接口后，登录路径对本替身
+// 走真实 owner 计数，而不是回落到 ListByTenant 统计。
+func (m *t08MemberService) CountActiveOwners(
+	_ context.Context, tenantID uint64,
+) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var count int64
+	for _, rows := range m.rows {
+		row := rows[tenantID]
+		if row == nil || row.DeletedAt.Valid {
+			continue
+		}
+		if row.Role == types.TenantRoleOwner && row.Status == types.TenantMemberStatusActive {
+			count++
+		}
+	}
+	return count, nil
+}
+
 func (m *t08MemberService) ListMembersPage(
 	ctx context.Context, tenantID uint64, _ string, page, pageSize int,
 ) ([]*types.TenantMember, int64, error) {
