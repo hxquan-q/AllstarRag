@@ -326,6 +326,40 @@ func checkAgentShareDangling(env *Env, report *preflightReport) error {
 	return nil
 }
 
+func countTargetACLResources(env *Env) (int64, int64, error) {
+	var kbs int64
+	if err := env.DB.Table("knowledge_bases").
+		Where("tenant_id = ? AND deleted_at IS NULL", env.TargetTenantID).Count(&kbs).Error; err != nil {
+		return 0, 0, fmt.Errorf("统计目标 KB 失败：%w", err)
+	}
+	var agents int64
+	exists, err := tableExists(env, "custom_agents")
+	if err != nil {
+		return 0, 0, err
+	}
+	if exists {
+		query := env.DB.Table("custom_agents").Where("tenant_id = ?", env.TargetTenantID)
+		hasDeleted, err := tableHasColumn(env, "custom_agents", "deleted_at")
+		if err != nil {
+			return 0, 0, err
+		}
+		if hasDeleted {
+			query = query.Where("deleted_at IS NULL")
+		}
+		hasBuiltin, err := tableHasColumn(env, "custom_agents", "is_builtin")
+		if err != nil {
+			return 0, 0, err
+		}
+		if hasBuiltin {
+			query = query.Where("is_builtin = ?", false)
+		}
+		if err := query.Count(&agents).Error; err != nil {
+			return 0, 0, fmt.Errorf("统计目标 agent 失败：%w", err)
+		}
+	}
+	return kbs, agents, nil
+}
+
 // checkBootstrapGroups 校验全员组存在、10024 KB 全部至少绑定一个权限组。
 func checkBootstrapGroups(env *Env, report *preflightReport) error {
 	for _, table := range []string{
@@ -343,6 +377,14 @@ func checkBootstrapGroups(env *Env, report *preflightReport) error {
 	groupID, err := findAllMembersGroup(env.DB, env.TargetTenantID)
 	if err != nil {
 		report.add("全员组", checkFail, err.Error())
+		return nil
+	}
+	kbCount, agentCount, err := countTargetACLResources(env)
+	if err != nil {
+		return err
+	}
+	if kbCount == 0 && agentCount == 0 {
+		report.add("权限组", checkWarn, "10024 没有 KB/agent，跳过全员组绑定检查")
 		return nil
 	}
 	status := checkPass

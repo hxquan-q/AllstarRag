@@ -229,6 +229,10 @@ func checkT16Migration(ctx context.Context, env *Env, report *preflightReport) e
 		report.add("T16 迁移", checkWarn, "knowledge_bases 表不存在，跳过 T16 检查")
 		return nil
 	}
+	if err := requireT16AgentColumns(env); err != nil {
+		report.add("T16 迁移", checkWarn, err.Error())
+		return nil
+	}
 	metadata, hasMetadata, err := completedStepCounts(env, "migrate-10022")
 	if err != nil {
 		return err
@@ -321,6 +325,26 @@ func checkSourceResidual(env *Env, report *preflightReport, tables ...string) er
 			status = checkFail
 		}
 		report.add("T16 残留 "+table, status, fmt.Sprintf("%d 行仍归属 %d", n, env.SourceSpaceTenantID))
+	}
+	return nil
+}
+
+func requireT16AgentColumns(env *Env) error {
+	exists, err := tableExists(env, "custom_agents")
+	if err != nil {
+		return err
+	}
+	if !exists {
+		return fmt.Errorf("custom_agents 表不存在，跳过 T16 检查")
+	}
+	for _, column := range []string{"is_builtin", "deleted_at", "config"} {
+		ok, err := tableHasColumn(env, "custom_agents", column)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return fmt.Errorf("custom_agents 缺少 %s 列，schema 不完整，跳过 T16 检查", column)
+		}
 	}
 	return nil
 }
