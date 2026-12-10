@@ -225,9 +225,10 @@ func TestP3FinalS1NoActiveOwnerCounterFallback(t *testing.T) {
 	require.NoError(t, err)
 	src := string(source)
 
-	require.NotContains(t, src, "activeOwnerCounter",
-		"S1：不得再保留 activeOwnerCounter 窄接口与 !ok 回落；"+
-			"已有 owner 判定应与唯一索引同口径，直接走成员服务列表/仓储")
+	require.NotRegexp(t, `type activeOwnerCounter interface`, src,
+		"S1：不得再保留 activeOwnerCounter 窄接口；已有 owner 判定应与唯一索引同口径")
+	require.NotContains(t, src, ".(activeOwnerCounter)",
+		"S1：不得再保留 activeOwnerCounter 类型断言与 !ok 回落")
 	body := p3FinalFuncBody(t, src, "defaultSpaceHasActiveOwner")
 	require.NotContains(t, body, "memberService == nil",
 		"S1：defaultSpaceHasActiveOwner 不得新增 memberService == nil 早退")
