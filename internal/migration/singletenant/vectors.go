@@ -115,7 +115,7 @@ func checkQdrantVectors(ctx context.Context, report *preflightReport) {
 		report.add("Qdrant 抽样", checkFail, err.Error())
 		return
 	}
-	defer client.Close()
+	defer func() { _ = client.Close() }()
 	collections, err := client.ListCollections(ctx)
 	if err != nil {
 		report.add("Qdrant 抽样", checkFail, fmt.Sprintf("列出 collection 失败：%v", err))
@@ -152,7 +152,7 @@ func sampleQdrantCollection(ctx context.Context, collection string, limit uint32
 	if err != nil {
 		return qdrantSample{}, err
 	}
-	defer client.Close()
+	defer func() { _ = client.Close() }()
 	return sampleQdrantCollectionWithClient(ctx, client, collection, limit)
 }
 

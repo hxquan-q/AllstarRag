@@ -53,7 +53,7 @@ func (e *Env) Logf(format string, args ...any) {
 	if out == nil {
 		out = os.Stdout
 	}
-	fmt.Fprintf(out, format+"\n", args...)
+	_, _ = fmt.Fprintf(out, format+"\n", args...)
 }
 
 // IsSQLite 报告当前是否为 SQLite 方言。

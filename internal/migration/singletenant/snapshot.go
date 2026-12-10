@@ -212,7 +212,7 @@ func checkSHA256Manifest(report *preflightReport, path string) {
 		report.add("SHA256 清单格式", checkFail, err.Error())
 		return
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	scanner := bufio.NewScanner(file)
 	valid, lines := 0, 0
 	for scanner.Scan() && lines < sha256ManifestEntryLimit {
@@ -278,7 +278,7 @@ func readHead(path string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	buf := make([]byte, 1)
 	n, err := file.Read(buf)
 	if err != nil && n == 0 {
