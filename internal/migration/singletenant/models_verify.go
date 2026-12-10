@@ -157,6 +157,38 @@ func countSourceModelCategories(env *Env, source uint64) (sourceModelCounts, err
 	return counts, nil
 }
 
+// countMigratableModelResidual 是 verify 通用残留表检查对 models 的特例：
+// 只有可迁移行（非内置、非托管、未软删）才算残留；跳过行随 T18 清理。
+func countMigratableModelResidual(env *Env) (int64, error) {
+	query := env.DB.Table("models").Where("tenant_id NOT IN ?", ProtectedTenantIDs)
+	hasDeleted, err := tableHasColumn(env, "models", "deleted_at")
+	if err != nil {
+		return 0, err
+	}
+	if hasDeleted {
+		query = query.Where("deleted_at IS NULL")
+	}
+	hasBuiltin, err := tableHasColumn(env, "models", "is_builtin")
+	if err != nil {
+		return 0, err
+	}
+	if hasBuiltin {
+		query = query.Where("is_builtin = ?", false)
+	}
+	hasManaged, err := tableHasColumn(env, "models", "managed_by")
+	if err != nil {
+		return 0, err
+	}
+	if hasManaged {
+		query = query.Where("managed_by = ?", "")
+	}
+	var n int64
+	if err := query.Count(&n).Error; err != nil {
+		return 0, fmt.Errorf("统计可迁移模型残留失败：%w", err)
+	}
+	return n, nil
+}
+
 func checkModelTargetCount(
 	report *preflightReport, metadata map[string]int64, hasMetadata bool,
 	sourceResidual, actual int64,

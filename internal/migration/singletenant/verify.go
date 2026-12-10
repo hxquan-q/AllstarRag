@@ -68,9 +68,15 @@ func checkResidualTables(env *Env, report *preflightReport) error {
 		if err != nil {
 			return err
 		}
-		residual, err := residualByColumn(env.DB, table, "tenant_id")
-		if err != nil {
-			return err
+		var residual int64
+		var residualErr error
+		if table == "models" {
+			residual, residualErr = countMigratableModelResidual(env)
+		} else {
+			residual, residualErr = residualByColumn(env.DB, table, "tenant_id")
+		}
+		if residualErr != nil {
+			return residualErr
 		}
 		report.count(table+".total", total)
 		report.count(table+".residual", residual)
