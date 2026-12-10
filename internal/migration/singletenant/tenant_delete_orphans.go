@@ -86,7 +86,9 @@ func collectProtectedObjectRefs(env *Env) (map[string]bool, error) {
 }
 
 func scanProtectedValues(env *Env, table, column string) ([]string, error) {
-	query := fmt.Sprintf("SELECT CAST(%s AS TEXT) FROM %s WHERE tenant_id IN ? AND %s LIKE ?",
+	// jsonb 列不能直接 LIKE（PG 报 operator does not exist: jsonb ~~ unknown），
+	// SELECT 与 WHERE 都先转成文本。
+	query := fmt.Sprintf("SELECT CAST(%s AS TEXT) FROM %s WHERE tenant_id IN ? AND CAST(%s AS TEXT) LIKE ?",
 		quoteIdentifier(env, column), quoteIdentifier(env, table), quoteIdentifier(env, column))
 	var values []string
 	if err := env.DB.Raw(query, ProtectedTenantIDs, "%10024%").
