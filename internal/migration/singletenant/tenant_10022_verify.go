@@ -379,6 +379,18 @@ func checkBootstrapGroups(env *Env, report *preflightReport) error {
 		report.add("全员组", checkFail, err.Error())
 		return nil
 	}
+	_, t16Done, err := completedStepCounts(env, "migrate-10022")
+	if err != nil {
+		return err
+	}
+	_, bootstrapDone, err := completedStepCounts(env, "bootstrap-groups")
+	if err != nil {
+		return err
+	}
+	if !t16Done && !bootstrapDone {
+		report.add("权限组", checkWarn, "未执行 migrate-10022/bootstrap-groups，跳过全员组检查")
+		return nil
+	}
 	kbCount, agentCount, err := countTargetACLResources(env)
 	if err != nil {
 		return err
