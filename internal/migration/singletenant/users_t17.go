@@ -49,10 +49,10 @@ type t17UserRow struct {
 
 // t17Membership 是 tenant_members 的一行；DeletedAt 非空表示软删。
 type t17Membership struct {
-	UserID   string     `gorm:"column:user_id"`
-	TenantID uint64     `gorm:"column:tenant_id"`
-	Role     string     `gorm:"column:role"`
-	Status   string     `gorm:"column:status"`
+	UserID    string     `gorm:"column:user_id"`
+	TenantID  uint64     `gorm:"column:tenant_id"`
+	Role      string     `gorm:"column:role"`
+	Status    string     `gorm:"column:status"`
 	DeletedAt *time.Time `gorm:"column:deleted_at"`
 }
 
@@ -93,15 +93,15 @@ type t17MergePlan struct {
 
 func (p *t17MergePlan) counts() map[string]int64 {
 	counts := map[string]int64{
-		"source_candidates":    int64(len(p.moves) + len(p.skipped)),
-		"joined_new":           p.joinedNew,
-		"already_members":      int64(len(p.alreadyIDs)),
-		"upgraded":             p.upgraded,
-		"removed_memberships":  p.removedMemberships,
-		"from_10022":           int64(len(p.from10022IDs)),
-		"system_admins":        int64(len(p.systemAdminIDs)),
-		"external_viewers":     p.externalViewers,
-		"skipped_total":        int64(len(p.skipped)),
+		"source_candidates":   int64(len(p.moves) + len(p.skipped)),
+		"joined_new":          p.joinedNew,
+		"already_members":     int64(len(p.alreadyIDs)),
+		"upgraded":            p.upgraded,
+		"removed_memberships": p.removedMemberships,
+		"from_10022":          int64(len(p.from10022IDs)),
+		"system_admins":       int64(len(p.systemAdminIDs)),
+		"external_viewers":    p.externalViewers,
+		"skipped_total":       int64(len(p.skipped)),
 	}
 	for _, skip := range p.skipped {
 		counts["skipped_"+skip.reason]++
@@ -124,8 +124,10 @@ func RunMergeUsers(_ context.Context, env *Env) (StepResult, error) {
 		detail := "缺少 " + strings.Join(missing, ",")
 		if env.DryRun {
 			env.Logf("[skip] merge-users：%s；dry-run 只记录", detail)
-			return StepResult{Counts: map[string]int64{"schema_missing": int64(len(missing))},
-				Notes: []string{"merge-users 跳过：" + detail}}, nil
+			return StepResult{
+				Counts: map[string]int64{"schema_missing": int64(len(missing))},
+				Notes:  []string{"merge-users 跳过：" + detail},
+			}, nil
 		}
 		return StepResult{}, fmt.Errorf("merge-users 无法执行：%s", detail)
 	}
@@ -163,8 +165,10 @@ func t17MergeSchemaReady(env *Env) (bool, []string, error) {
 	if len(missing) > 0 {
 		return false, missing, nil
 	}
-	userColumns := []string{"id", "tenant_id", "is_active", "is_system_admin",
-		"can_access_all_tenants", "deleted_at", "preferences"}
+	userColumns := []string{
+		"id", "tenant_id", "is_active", "is_system_admin",
+		"can_access_all_tenants", "deleted_at", "preferences",
+	}
 	memberColumns := []string{"user_id", "tenant_id", "role", "status", "deleted_at"}
 	for _, column := range userColumns {
 		ok, err := tableHasColumn(env, "users", column)
@@ -238,7 +242,7 @@ func t17CandidateUserIDs(env *Env) ([]string, error) {
 func loadT17Users(env *Env, ids []string) (map[string]*t17UserRow, error) {
 	var rows []t17UserRow
 	err := env.DB.Table("users").
-		Select("id, tenant_id, is_active, is_system_admin, can_access_all_tenants, " +
+		Select("id, tenant_id, is_active, is_system_admin, can_access_all_tenants, "+
 			"deleted_at, preferences").
 		Where("id IN ?", ids).Scan(&rows).Error
 	if err != nil {
@@ -372,8 +376,10 @@ func sortT17Plan(plan *t17MergePlan) {
 
 func printT17MergePlan(env *Env, plan *t17MergePlan) {
 	counts := plan.counts()
-	for _, key := range []string{"source_candidates", "external_viewers", "from_10022",
-		"system_admins", "already_members", "joined_new", "upgraded", "removed_memberships"} {
+	for _, key := range []string{
+		"source_candidates", "external_viewers", "from_10022",
+		"system_admins", "already_members", "joined_new", "upgraded", "removed_memberships",
+	} {
 		env.Logf("[plan] %s=%d", key, counts[key])
 	}
 	for _, id := range plan.externalIDs {

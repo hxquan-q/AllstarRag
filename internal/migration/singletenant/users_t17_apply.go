@@ -285,8 +285,10 @@ func writeT17MergeAudits(tx *gorm.DB, plan *t17MergePlan, metrics *t17MergeMetri
 		}
 		if move.existing == nil {
 			if err := t17Audit(tx, ProtectedTenantIDMain, types.AuditActionMemberAdded,
-				move.user.ID, map[string]string{"role": move.desired,
-					"reason": "single_tenant_merge"}); err != nil {
+				move.user.ID, map[string]string{
+					"role":   move.desired,
+					"reason": "single_tenant_merge",
+				}); err != nil {
 				return err
 			}
 			metrics.auditsWritten++
@@ -294,8 +296,10 @@ func writeT17MergeAudits(tx *gorm.DB, plan *t17MergePlan, metrics *t17MergeMetri
 		}
 		if move.upgrade {
 			if err := t17Audit(tx, ProtectedTenantIDMain, types.AuditActionMemberRoleChanged,
-				move.user.ID, map[string]string{"old_role": move.existing.Role,
-					"new_role": move.desired, "reason": "single_tenant_merge"}); err != nil {
+				move.user.ID, map[string]string{
+					"old_role": move.existing.Role,
+					"new_role": move.desired, "reason": "single_tenant_merge",
+				}); err != nil {
 				return err
 			}
 			metrics.auditsWritten++

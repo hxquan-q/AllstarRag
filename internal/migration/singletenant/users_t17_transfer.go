@@ -216,8 +216,10 @@ func promoteT17Lhg(tx *gorm.DB, state *t17OwnerState, lhgID string,
 		res := tx.Table("tenant_members").
 			Where("user_id = ? AND tenant_id = ? AND deleted_at IS NULL",
 				lhgID, ProtectedTenantIDMain).
-			UpdateColumns(map[string]any{"role": t17RoleOwner, "status": "active",
-				"updated_at": now})
+			UpdateColumns(map[string]any{
+				"role": t17RoleOwner, "status": "active",
+				"updated_at": now,
+			})
 		if err := requireOne(res, "tenant_members.promote", lhgID); err != nil {
 			return err
 		}
@@ -227,8 +229,10 @@ func promoteT17Lhg(tx *gorm.DB, state *t17OwnerState, lhgID string,
 		res := tx.Table("tenant_members").
 			Where("user_id = ? AND tenant_id = ? AND deleted_at IS NOT NULL",
 				lhgID, ProtectedTenantIDMain).
-			UpdateColumns(map[string]any{"deleted_at": nil, "role": t17RoleOwner,
-				"status": "active", "updated_at": now})
+			UpdateColumns(map[string]any{
+				"deleted_at": nil, "role": t17RoleOwner,
+				"status": "active", "updated_at": now,
+			})
 		if err := requireOne(res, "tenant_members.restore-owner", lhgID); err != nil {
 			return err
 		}
@@ -269,8 +273,10 @@ func writeT17TransferAudits(tx *gorm.DB, state *t17OwnerState, lhgID string,
 		return nil
 	}
 	if err := t17Audit(tx, ProtectedTenantIDMain, types.AuditActionOwnerTransferred,
-		lhgID, map[string]string{"from": from, "to": maskUserIdentifier(lhgID),
-			"reason": "single_tenant_migration"}); err != nil {
+		lhgID, map[string]string{
+			"from": from, "to": maskUserIdentifier(lhgID),
+			"reason": "single_tenant_migration",
+		}); err != nil {
 		return err
 	}
 	metrics.auditsWritten++
@@ -288,8 +294,10 @@ func writeT17DemoteAudits(tx *gorm.DB, state *t17OwnerState, lhgID string,
 			continue
 		}
 		if err := t17Audit(tx, ProtectedTenantIDMain, types.AuditActionMemberRoleChanged,
-			owner.UserID, map[string]string{"old_role": t17RoleOwner,
-				"new_role": t17RoleAdmin, "reason": "single_tenant_transfer"}); err != nil {
+			owner.UserID, map[string]string{
+				"old_role": t17RoleOwner,
+				"new_role": t17RoleAdmin, "reason": "single_tenant_transfer",
+			}); err != nil {
 			return err
 		}
 		metrics.auditsWritten++
@@ -302,8 +310,10 @@ func writeT17LhgAudit(tx *gorm.DB, state *t17OwnerState, lhgID string,
 ) error {
 	if metrics.created {
 		if err := t17Audit(tx, ProtectedTenantIDMain, types.AuditActionMemberAdded,
-			lhgID, map[string]string{"role": t17RoleOwner,
-				"reason": "single_tenant_transfer"}); err != nil {
+			lhgID, map[string]string{
+				"role":   t17RoleOwner,
+				"reason": "single_tenant_transfer",
+			}); err != nil {
 			return err
 		}
 		metrics.auditsWritten++
@@ -317,8 +327,10 @@ func writeT17LhgAudit(tx *gorm.DB, state *t17OwnerState, lhgID string,
 		oldRole = state.lhgRow.Role
 	}
 	if err := t17Audit(tx, ProtectedTenantIDMain, types.AuditActionMemberRoleChanged,
-		lhgID, map[string]string{"old_role": oldRole, "new_role": t17RoleOwner,
-			"reason": "single_tenant_transfer"}); err != nil {
+		lhgID, map[string]string{
+			"old_role": oldRole, "new_role": t17RoleOwner,
+			"reason": "single_tenant_transfer",
+		}); err != nil {
 		return err
 	}
 	metrics.auditsWritten++
