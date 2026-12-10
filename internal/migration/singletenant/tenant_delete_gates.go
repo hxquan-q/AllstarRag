@@ -256,7 +256,6 @@ func gateProtectedKBBreakage(env *Env, targets []uint64) error {
 		{"会话引用待删 KB", "sessions", "knowledge_base_id", "tenant_id"},
 		{"IM 渠道引用待删 KB", "im_channels", "knowledge_base_id", "tenant_id"},
 		{"数据源引用待删 KB", "data_sources", "knowledge_base_id", "tenant_id"},
-		{"收藏引用待删 KB", "user_resource_favorites", "resource_id", "tenant_id"},
 		{"置顶引用待删 KB", "user_kb_pins", "kb_id", "tenant_id"},
 	}
 	for _, check := range checks {
@@ -270,9 +269,6 @@ func gateProtectedKBBreakage(env *Env, targets []uint64) error {
 		query := "SELECT COUNT(*) FROM " + quoteIdentifier(env, check.table) +
 			" WHERE " + quoteIdentifier(env, check.scope) + " IN ? AND " +
 			quoteIdentifier(env, check.column) + " IN ?"
-		if check.table == "user_resource_favorites" {
-			query += " AND resource_type IN ('kb', 'knowledge_base')"
-		}
 		var n int64
 		if err := env.DB.Raw(query, ProtectedTenantIDs, targetKBs).Scan(&n).Error; err != nil {
 			return fmt.Errorf("检查 %s 失败：%w", check.label, err)
