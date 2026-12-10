@@ -400,12 +400,23 @@ func tableExists(env *Env, table string) (bool, error) {
 	return env.DB.Migrator().HasTable(table), nil
 }
 
+// tableExistsOn 与 tableExists 相同，但使用传入的连接（事务内必须用它，
+// 否则 PG 单连接池会等待事务持有的唯一连接而永久阻塞）。
+func tableExistsOn(db *gorm.DB, table string) bool {
+	return db.Migrator().HasTable(table)
+}
+
 // tableHasColumn 按方言精确判断列：PG 查 information_schema，SQLite 查 pragma_table_info。
 // GORM 的 SQLite HasColumn 是子串匹配，会把 source_tenant_id 误判成 tenant_id（PITFALLS D-12）。
 func tableHasColumn(env *Env, table, column string) (bool, error) {
+	return tableHasColumnOn(env.DB, env, table, column)
+}
+
+// tableHasColumnOn 与 tableHasColumn 相同，但使用传入的连接（事务内必须用它）。
+func tableHasColumnOn(db *gorm.DB, env *Env, table, column string) (bool, error) {
 	if env.Dialect == DialectPostgres {
 		var n int64
-		err := env.DB.Raw(`SELECT COUNT(*) FROM information_schema.columns
+		err := db.Raw(`SELECT COUNT(*) FROM information_schema.columns
 			WHERE table_schema = current_schema() AND table_name = ? AND column_name = ?`,
 			table, column).Scan(&n).Error
 		if err != nil {
@@ -414,7 +425,7 @@ func tableHasColumn(env *Env, table, column string) (bool, error) {
 		return n > 0, nil
 	}
 	var names []string
-	if err := env.DB.Raw("SELECT name FROM pragma_table_info(?)", table).
+	if err := db.Raw("SELECT name FROM pragma_table_info(?)", table).
 		Scan(&names).Error; err != nil {
 		return false, fmt.Errorf("读取 %s 列信息失败：%w", table, err)
 	}

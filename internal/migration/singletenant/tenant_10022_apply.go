@@ -268,11 +268,10 @@ func updateBulkTenantTables(tx *gorm.DB, env *Env, plan *tenant10022Plan) error 
 	}
 	tables := []string{"knowledge_tags", "wiki_folders", "wiki_page_issues"}
 	for _, table := range tables {
-		exists, err := tableExists(env, table)
-		if err != nil || !exists {
+		if !tableExistsOn(tx, table) {
 			continue
 		}
-		hasKB, err := tableHasColumn(env, table, "knowledge_base_id")
+		hasKB, err := tableHasColumnOn(tx, env, table, "knowledge_base_id")
 		if err != nil {
 			return err
 		}
@@ -317,8 +316,7 @@ func updateAgentDependencies(tx *gorm.DB, env *Env, plan *tenant10022Plan) error
 		}
 	}
 	if len(plan.SandboxMoves) > 0 {
-		exists, _ := tableExists(env, "tenant_skill_snapshots")
-		if exists {
+		if tableExistsOn(tx, "tenant_skill_snapshots") {
 			if err := tx.Table("tenant_skill_snapshots").
 				Where("tenant_id = ? AND sandbox_config_id IN ?",
 					env.SourceSpaceTenantID, plan.SandboxMoves).
@@ -423,8 +421,7 @@ func finishAgentShares(tx *gorm.DB, env *Env, plan *tenant10022Plan, staged bool
 }
 
 func updateTenantDisabledShares(tx *gorm.DB, env *Env, plan *tenant10022Plan) error {
-	exists, _ := tableExists(env, "tenant_disabled_shared_agents")
-	if !exists || len(plan.MigratedAgents) == 0 {
+	if !tableExistsOn(tx, "tenant_disabled_shared_agents") || len(plan.MigratedAgents) == 0 {
 		return nil
 	}
 	ids := make([]string, 0, len(plan.MigratedAgents))
@@ -456,8 +453,7 @@ func updateShareSourceTenants(tx *gorm.DB, env *Env, plan *tenant10022Plan) erro
 	if len(plan.IDs) == 0 {
 		return nil
 	}
-	exists, _ := tableExists(env, "kb_shares")
-	if !exists {
+	if !tableExistsOn(tx, "kb_shares") {
 		return nil
 	}
 	err := tx.Table("kb_shares").
