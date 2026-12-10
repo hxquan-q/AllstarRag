@@ -340,7 +340,7 @@ func checkT16Residual(env *Env, report *preflightReport, hasMetadata bool, kbIDs
 		return err
 	}
 	report.count("source_custom_agents_nonbuiltin", agents)
-	status := checkPass
+	status = checkPass
 	if agents > 0 {
 		status = checkFail
 	}
