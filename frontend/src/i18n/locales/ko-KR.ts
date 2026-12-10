@@ -9913,6 +9913,11 @@ export default {
       permissionsDesc: '각 역할이 현재 시스템에서 할 수 있는 일. 서버에서 강제하며 UI는 표시용입니다.',
       manageTenantConfig: '시스템 설정 변경',
       readAll: '시스템 콘텐츠 조회',
+      audit: {
+        action: {
+          ownerTransferred: '주 관리자 인계',
+        },
+      },
     },
   },
 }

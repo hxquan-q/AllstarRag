@@ -9913,6 +9913,11 @@ export default {
       permissionsDesc: '各ロールが現在のシステム内でできること。サーバー側で強制され、UI は表示のみです。',
       manageTenantConfig: 'システム設定を変更',
       readAll: 'システムのコンテンツを表示',
+      audit: {
+        action: {
+          ownerTransferred: '主管理者の交代',
+        },
+      },
     },
   },
 }

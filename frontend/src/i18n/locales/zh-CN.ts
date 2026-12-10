@@ -9912,6 +9912,11 @@ export default {
       permissionsDesc: '每个角色在当前系统内能做的事情。服务端强制执行，UI 控件仅作展示。',
       manageTenantConfig: '修改系统配置',
       readAll: '查看系统内容',
+      audit: {
+        action: {
+          ownerTransferred: '交接主管理员',
+        },
+      },
     },
   },
 }

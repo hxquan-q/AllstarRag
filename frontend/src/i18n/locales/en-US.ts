@@ -9919,6 +9919,11 @@ export default {
       permissionsDesc: 'What each role can do in this system. Enforced by the server; UI controls are display-only.',
       manageTenantConfig: 'Edit system settings',
       readAll: 'View system content',
+      audit: {
+        action: {
+          ownerTransferred: 'Transfer primary administrator',
+        },
+      },
     },
   },
 }

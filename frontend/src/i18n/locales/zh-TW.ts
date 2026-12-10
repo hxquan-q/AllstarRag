@@ -9909,6 +9909,11 @@ export default {
       permissionsDesc: '每個角色在目前系統內能做的事情。伺服器強制執行，UI 控制項僅作展示。',
       manageTenantConfig: '修改系統設定',
       readAll: '查看系統內容',
+      audit: {
+        action: {
+          ownerTransferred: '交接主管理員',
+        },
+      },
     },
   },
 }
