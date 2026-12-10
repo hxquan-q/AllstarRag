@@ -59,7 +59,18 @@ func (s *tenantMemberService) JoinDefaultSpace(
 	}
 	if err := s.repo.Create(ctx, member); err != nil {
 		if isDuplicateMembership(err) {
-			return s.repo.Get(ctx, userID, tenantID)
+			// duplicate 可能是 (user,tenant) 重复，也可能是 owner 全局唯一
+			// 索引冲突。只有本用户已有行才能当幂等返回；查无行说明是
+			// owner 索引领冲突（如 suspended owner 占位），必须把错误
+			// 交回上层按 admin 重试，不能吞成 (nil, nil) 让登录静默失败。
+			conflictRow, getErr := s.repo.Get(ctx, userID, tenantID)
+			if getErr != nil {
+				return nil, getErr
+			}
+			if conflictRow != nil {
+				return conflictRow, nil
+			}
+			return nil, err
 		}
 		return nil, err
 	}
