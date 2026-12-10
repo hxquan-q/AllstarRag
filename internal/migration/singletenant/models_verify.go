@@ -304,7 +304,10 @@ func modelRefExpression(env *Env, ref modelReference) string {
 		return base
 	}
 	if env.Dialect == DialectSQLite {
-		return fmt.Sprintf("json_extract(%s, '$.%s')", base, ref.jsonPath)
+		// SQLite 的 JSON 列是 TEXT，历史行可能是空串/非 JSON；json_valid 先挡住。
+		return fmt.Sprintf(
+			"CASE WHEN json_valid(%s) THEN json_extract(%s, '$.%s') END",
+			base, base, ref.jsonPath)
 	}
 	return fmt.Sprintf("(%s->>'%s')", base, ref.jsonPath)
 }
