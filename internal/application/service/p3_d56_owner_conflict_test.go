@@ -38,6 +38,8 @@ type p3D56RealEnv struct {
 	userRepo   interfaces.UserRepository
 	memberRepo interfaces.TenantMemberRepository
 	tenantRepo interfaces.TenantRepository
+	// audit 供 P3 终态 L2 断言「首个 owner 加入」的审计 actor。
+	audit *AuditLogService
 }
 
 // newP3D56RealEnv 建真实仓储 + 真实服务 + sqlite，并安装生产同款的
@@ -90,6 +92,7 @@ func newP3D56RealEnv(t *testing.T) *p3D56RealEnv {
 		userRepo:   userRepo,
 		memberRepo: memberRepo,
 		tenantRepo: tenantRepo,
+		audit:      auditSvc,
 	}
 }
 

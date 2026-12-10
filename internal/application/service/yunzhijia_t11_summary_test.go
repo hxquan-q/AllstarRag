@@ -147,7 +147,10 @@ func TestYunzhijiaT11WithoutGroupRepo(t *testing.T) {
 		require.NoError(t, err, "未注入组仓储不得把同步判失败")
 		require.Equal(t, types.YunzhijiaSyncStatusSuccess, run.Status)
 		require.Equal(t, 0, run.CreatedGroupCount)
-		require.Equal(t, 1, run.TransferredCount, "调岗数仍按员工表计算")
+		// L4（P3 终态）：Run 调岗数改为按 ApplyEmployee 实际动作计数；
+		// 该替身生命周期未配置动作，统一返回 none，故不计调岗。
+		require.Equal(t, 0, run.TransferredCount,
+			"L4：替身生命周期返回 none 时不得按部门差计为调岗")
 	})
 }
 

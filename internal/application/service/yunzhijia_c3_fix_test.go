@@ -162,8 +162,9 @@ func TestYunzhijiaC3L1DisplayNameUsesLastPathSegment(t *testing.T) {
 	group := groups.groupByDept(yzjT10TenantDefault, department)
 	require.NotNil(t, group)
 	require.Equal(t, department, group.DepartmentKey, "department_key 保留完整路径")
-	require.Equal(t, "人力资源部", group.Name,
-		"C-L1：多级路径的自动显示名取末段，而不是整条路径")
+	// OQ1 用户裁决 (b)：完整路径 ≤255 时显示名保留完整路径，超长才取末段。
+	require.Equal(t, department, group.Name,
+		"OQ1b：短时间内多级路径的自动显示名保留完整路径，不再取末段")
 }
 
 // ---------------------------------------------------------------------------
