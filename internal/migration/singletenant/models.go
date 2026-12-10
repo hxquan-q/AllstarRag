@@ -31,6 +31,13 @@ type modelRow struct {
 	IsBuiltin bool   `gorm:"column:is_builtin"`
 	ManagedBy string `gorm:"column:managed_by"`
 	IsDefault bool   `gorm:"column:is_default"`
+	Deleted   bool   `gorm:"column:deleted"`
+}
+
+// skippedModel 记录被跳过的模型与原因，供 dry-run 列出引用风险。
+type skippedModel struct {
+	row    modelRow
+	reason string
 }
 
 // modelMove 是一个模型的迁移计划：只改 tenant_id、name、is_default、updated_at
@@ -43,15 +50,18 @@ type modelMove struct {
 
 // modelPlan 汇总迁移计划与 dry-run 需要列出的明细。
 type modelPlan struct {
-	moves          []modelMove
-	skippedBuiltin int64
-	skippedManaged int64
-	nameConflicts  int64
-	renamed        int64
-	defaultSet     int64
-	defaultKept    int64
-	defaultCleared int64
-	notes          []string
+	moves             []modelMove
+	skipped           []skippedModel
+	skippedBuiltin    int64
+	skippedManaged    int64
+	skippedSoftDelete int64
+	skippedReferenced int64
+	nameConflicts     int64
+	renamed           int64
+	defaultSet        int64
+	defaultKept       int64
+	defaultCleared    int64
+	notes             []string
 }
 
 // RunMigrateModels 把 10001/10022 的自定义模型原地迁到 10024：
@@ -113,6 +123,9 @@ func RunMigrateModels(ctx context.Context, env *Env) (StepResult, error) {
 	if err != nil {
 		return StepResult{}, err
 	}
+	if err := annotateSkippedReferences(env, plan); err != nil {
+		return StepResult{}, err
+	}
 
 	counts := modelPlanCounts(env, rows, plan, targetBefore, policy)
 	if env.DryRun {
@@ -145,8 +158,9 @@ func normalizeConflictPolicy(raw string) (string, error) {
 func loadSourceModels(db *gorm.DB, sources []uint64) ([]modelRow, error) {
 	var rows []modelRow
 	err := db.Table("models").
-		Select("id, tenant_id, name, type, is_builtin, managed_by, is_default").
-		Where("tenant_id IN ? AND deleted_at IS NULL", sources).
+		Select("id, tenant_id, name, type, is_builtin, managed_by, is_default, " +
+			"(deleted_at IS NOT NULL) AS deleted").
+		Where("tenant_id IN ?", sources).
 		Order("tenant_id, id").
 		Scan(&rows).Error
 	if err != nil {
@@ -178,14 +192,25 @@ func buildModelPlan(env *Env, rows []modelRow, policy string) (*modelPlan, error
 	}
 	plan := &modelPlan{moves: make([]modelMove, 0, len(rows))}
 	for _, row := range rows {
+		if row.Deleted {
+			plan.skippedSoftDelete++
+			plan.skipped = append(plan.skipped, skippedModel{row: row, reason: "deleted_at 非空"})
+			plan.notes = append(plan.notes, fmt.Sprintf(
+				"[skip] %d/%s %q：已软删，跳过", row.TenantID, row.ID, row.Name))
+			continue
+		}
 		if row.IsBuiltin {
 			plan.skippedBuiltin++
+			plan.skipped = append(plan.skipped, skippedModel{row: row, reason: "is_builtin=true"})
 			plan.notes = append(plan.notes, fmt.Sprintf(
 				"[skip] %d/%s %q：is_builtin=true，硬保护跳过", row.TenantID, row.ID, row.Name))
 			continue
 		}
 		if strings.TrimSpace(row.ManagedBy) != "" {
 			plan.skippedManaged++
+			plan.skipped = append(plan.skipped, skippedModel{
+				row: row, reason: "managed_by=" + row.ManagedBy,
+			})
 			plan.notes = append(plan.notes, fmt.Sprintf(
 				"[skip] %d/%s %q：managed_by=%s，由声明式加载器管理，跳过",
 				row.TenantID, row.ID, row.Name, row.ManagedBy))
@@ -198,14 +223,15 @@ func buildModelPlan(env *Env, rows []modelRow, policy string) (*modelPlan, error
 				move.newName = fmt.Sprintf("%s (%d)", row.Name, row.TenantID)
 				plan.renamed++
 				plan.notes = append(plan.notes, fmt.Sprintf(
-					"[rename] %d/%s %q → %q（与目标重名，策略 suffix）",
+					"[rename] %d/%s %q → %q（与目标/已排入模型重名，策略 suffix）",
 					row.TenantID, row.ID, row.Name, move.newName))
 			} else {
 				plan.notes = append(plan.notes, fmt.Sprintf(
-					"[keep] %d/%s %q（与目标重名，策略 keep，保留原名）",
+					"[keep] %d/%s %q（与目标/已排入模型重名，策略 keep，保留原名）",
 					row.TenantID, row.ID, row.Name))
 			}
 		}
+		targetNames[move.newName] = true
 		plan.moves = append(plan.moves, move)
 	}
 	applyDefaultPlan(plan, targetDefaults)
@@ -290,11 +316,13 @@ func modelPlanCounts(
 	env *Env, rows []modelRow, plan *modelPlan, targetBefore int64, policy string,
 ) map[string]int64 {
 	counts := map[string]int64{
-		"source_10001_models": countRowsByTenant(rows, env.SourceModelTenantID),
-		"source_10022_models": countRowsByTenant(rows, env.SourceSpaceTenantID),
+		"source_10001_models": countActiveRowsByTenant(rows, env.SourceModelTenantID),
+		"source_10022_models": countActiveRowsByTenant(rows, env.SourceSpaceTenantID),
 		"eligible":            int64(len(plan.moves)),
 		"skipped_builtin":     plan.skippedBuiltin,
 		"skipped_managed":     plan.skippedManaged,
+		"skipped_deleted":     plan.skippedSoftDelete,
+		"skipped_referenced":  plan.skippedReferenced,
 		"name_conflicts":      plan.nameConflicts,
 		"renamed":             plan.renamed,
 		"default_set":         plan.defaultSet,
@@ -310,10 +338,10 @@ func modelPlanCounts(
 	return counts
 }
 
-func countRowsByTenant(rows []modelRow, tenantID uint64) int64 {
+func countActiveRowsByTenant(rows []modelRow, tenantID uint64) int64 {
 	var n int64
 	for _, row := range rows {
-		if row.TenantID == tenantID {
+		if row.TenantID == tenantID && !row.Deleted {
 			n++
 		}
 	}
@@ -369,9 +397,6 @@ func fillAppliedModelCounts(env *Env, counts map[string]int64) error {
 
 // tableExists 判断表是否存在；只用 HasTable，不用子串匹配的 HasColumn。
 func tableExists(env *Env, table string) (bool, error) {
-	if env.DB == nil {
-		return false, fmt.Errorf("检查表 %s 需要数据库连接", table)
-	}
 	return env.DB.Migrator().HasTable(table), nil
 }
 

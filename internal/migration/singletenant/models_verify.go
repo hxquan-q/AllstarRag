@@ -7,40 +7,6 @@ import (
 	"strings"
 )
 
-// modelReference 描述一处可能引用 models.id 的列或 JSON 字段。
-type modelReference struct {
-	table    string
-	column   string
-	jsonPath string
-}
-
-// modelReferences 覆盖 KB、会话、agent、automation 与空间默认设置的已知模型引用。
-// 列不存在时按方言精确探测后跳过。
-var modelReferences = []modelReference{
-	{table: "knowledge_bases", column: "embedding_model_id"},
-	{table: "knowledge_bases", column: "summary_model_id"},
-	{table: "knowledge_bases", column: "rerank_model_id"},
-	{table: "knowledge_bases", column: "vlm_config", jsonPath: "model_id"},
-	{table: "knowledge_bases", column: "image_processing_config", jsonPath: "model_id"},
-	{table: "knowledges", column: "embedding_model_id"},
-	{table: "sessions", column: "embedding_model_id"},
-	{table: "sessions", column: "summary_model_id"},
-	{table: "sessions", column: "rerank_model_id"},
-	{table: "custom_agents", column: "config", jsonPath: "model_id"},
-	{table: "custom_agents", column: "config", jsonPath: "rerank_model_id"},
-	{table: "custom_agents", column: "config", jsonPath: "vlm_model_id"},
-	{table: "custom_agents", column: "config", jsonPath: "asr_model_id"},
-	{table: "custom_agents", column: "config", jsonPath: "query_understand_model_id"},
-	{table: "automations", column: "model_id"},
-	{table: "tenants", column: "default_settings", jsonPath: "chat_model_id"},
-	{table: "tenants", column: "default_settings", jsonPath: "utility_model_id"},
-	{table: "tenants", column: "default_settings", jsonPath: "embedding_model_id"},
-	{table: "tenants", column: "default_settings", jsonPath: "rerank_model_id"},
-	{table: "tenants", column: "default_settings", jsonPath: "vlm_model_id"},
-	{table: "tenants", column: "default_settings", jsonPath: "asr_model_id"},
-	{table: "tenants", column: "chat_history_config", jsonPath: "embedding_model_id"},
-}
-
 // checkModelMigration 校验 T15 结果：源残留、目标计数、默认唯一、重名策略与悬空引用。
 func checkModelMigration(env *Env, report *preflightReport) error {
 	exists, err := tableExists(env, "models")
@@ -55,17 +21,23 @@ func checkModelMigration(env *Env, report *preflightReport) error {
 	if err != nil {
 		return err
 	}
-	if err := checkModelSourceResidual(env, report, metadata, hasMetadata); err != nil {
+	sourceResidual, err := checkModelSourceResidual(env, report)
+	if err != nil {
 		return err
 	}
-	if err := checkModelTargetCount(env, report, metadata, hasMetadata); err != nil {
+	targetActual, err := countEffectiveModels(env.DB, env.TargetTenantID)
+	if err != nil {
 		return err
 	}
+	checkModelTargetCount(report, metadata, hasMetadata, sourceResidual, targetActual)
 	if err := checkModelDefaults(env, report); err != nil {
 		return err
 	}
-	checkModelNamePolicy(report, metadata, hasMetadata)
-	return checkDanglingModelRefs(env, report)
+	checkModelNamePolicy(report, metadata, hasMetadata, sourceResidual > 0 || targetActual > 0)
+	if err := checkDanglingModelRefs(env, report); err != nil {
+		return err
+	}
+	return checkModelTenantConsistency(env, report)
 }
 
 // completedStepCounts 读取已完成迁移步骤的 metadata 计数 JSON。
@@ -90,47 +62,115 @@ func completedStepCounts(env *Env, step string) (map[string]int64, bool, error) 
 	return counts, true, nil
 }
 
-func checkModelSourceResidual(
-	env *Env, report *preflightReport, metadata map[string]int64, hasMetadata bool,
-) error {
-	var total int64
+// sourceModelCounts 按可迁移/跳过原因拆分源空间模型。
+type sourceModelCounts struct {
+	migratable  int64
+	builtin     int64
+	managed     int64
+	softDeleted int64
+}
+
+// checkModelSourceResidual 只把可迁移行算残留：内置、managed_by、软删行
+// 单独计数并随 T18 删除空间清理，不判 FAIL。
+func checkModelSourceResidual(env *Env, report *preflightReport) (int64, error) {
+	var residual, skippedBuiltin, skippedManaged, skippedDeleted int64
 	for _, source := range env.sourceTenantIDs() {
-		n, err := countEffectiveModels(env.DB, source)
+		counts, err := countSourceModelCategories(env, source)
 		if err != nil {
-			return err
+			return 0, err
 		}
-		report.count(fmt.Sprintf("source_%d_models", source), n)
-		total += n
+		prefix := fmt.Sprintf("source_%d", source)
+		report.count(prefix+"_migratable", counts.migratable)
+		report.count(prefix+"_skipped_builtin", counts.builtin)
+		report.count(prefix+"_skipped_managed", counts.managed)
+		report.count(prefix+"_skipped_deleted", counts.softDeleted)
+		residual += counts.migratable
+		skippedBuiltin += counts.builtin
+		skippedManaged += counts.managed
+		skippedDeleted += counts.softDeleted
 	}
-	status := checkPass
-	detail := "0 个未删除模型"
-	if total > 0 {
+	status, detail := checkPass, "可迁移残留 0"
+	if residual > 0 {
 		status = checkFail
-		detail = fmt.Sprintf("%d 个未删除模型", total)
-		if hasMetadata {
-			skipped := metadata["skipped_builtin"] + metadata["skipped_managed"]
-			if skipped > 0 {
-				detail += fmt.Sprintf("（migrate-models 记录跳过 builtin=%d managed=%d）",
-					metadata["skipped_builtin"], metadata["skipped_managed"])
-			}
-		}
+		detail = fmt.Sprintf("可迁移残留 %d", residual)
+	}
+	if skipped := skippedBuiltin + skippedManaged + skippedDeleted; skipped > 0 {
+		detail += fmt.Sprintf("；跳过 builtin=%d managed=%d 软删=%d（随 T18 删除空间清理）",
+			skippedBuiltin, skippedManaged, skippedDeleted)
 	}
 	report.add("模型源空间残留", status, detail)
-	return nil
+	return residual, nil
+}
+
+// countSourceModelCategories 按真实 schema 的列拆分计数；缺列时对应类别为 0。
+func countSourceModelCategories(env *Env, source uint64) (sourceModelCounts, error) {
+	var counts sourceModelCounts
+	hasDeleted, err := tableHasColumn(env, "models", "deleted_at")
+	if err != nil {
+		return counts, err
+	}
+	hasBuiltin, err := tableHasColumn(env, "models", "is_builtin")
+	if err != nil {
+		return counts, err
+	}
+	hasManaged, err := tableHasColumn(env, "models", "managed_by")
+	if err != nil {
+		return counts, err
+	}
+	migratable := env.DB.Table("models").Where("tenant_id = ?", source)
+	if hasDeleted {
+		migratable = migratable.Where("deleted_at IS NULL")
+	}
+	if hasBuiltin {
+		migratable = migratable.Where("is_builtin = ?", false)
+	}
+	if hasManaged {
+		migratable = migratable.Where("managed_by = ?", "")
+	}
+	if err := migratable.Count(&counts.migratable).Error; err != nil {
+		return counts, fmt.Errorf("统计空间 %d 可迁移模型失败：%w", source, err)
+	}
+	if hasBuiltin && hasDeleted {
+		query := env.DB.Table("models").
+			Where("tenant_id = ? AND is_builtin = ? AND deleted_at IS NULL", source, true)
+		if err := query.Count(&counts.builtin).Error; err != nil {
+			return counts, fmt.Errorf("统计空间 %d 内置模型失败：%w", source, err)
+		}
+	}
+	if hasManaged && hasDeleted {
+		query := env.DB.Table("models").
+			Where("tenant_id = ? AND managed_by <> ? AND deleted_at IS NULL", source, "")
+		if hasBuiltin {
+			query = query.Where("is_builtin = ?", false)
+		}
+		if err := query.Count(&counts.managed).Error; err != nil {
+			return counts, fmt.Errorf("统计空间 %d 托管模型失败：%w", source, err)
+		}
+	}
+	if hasDeleted {
+		query := env.DB.Table("models").
+			Where("tenant_id = ? AND deleted_at IS NOT NULL", source)
+		if err := query.Count(&counts.softDeleted).Error; err != nil {
+			return counts, fmt.Errorf("统计空间 %d 软删模型失败：%w", source, err)
+		}
+	}
+	return counts, nil
 }
 
 func checkModelTargetCount(
-	env *Env, report *preflightReport, metadata map[string]int64, hasMetadata bool,
-) error {
-	actual, err := countEffectiveModels(env.DB, env.TargetTenantID)
-	if err != nil {
-		return err
-	}
+	report *preflightReport, metadata map[string]int64, hasMetadata bool,
+	sourceResidual, actual int64,
+) {
 	report.count("target_models", actual)
 	if !hasMetadata {
-		report.add("目标模型计数", checkWarn, fmt.Sprintf(
-			"目标空间 %d 个模型；未找到已完成的 migrate-models 步骤记录，无法核对", actual))
-		return nil
+		if sourceResidual == 0 && actual == 0 {
+			report.add("目标模型计数", checkWarn,
+				"源/目标迁移计数均为 0；未找到 migrate-models 步骤记录，跳过对账")
+			return
+		}
+		report.add("目标模型计数", checkFail, fmt.Sprintf(
+			"目标空间 %d 个模型；缺少已完成的 migrate-models metadata，无法对账", actual))
+		return
 	}
 	expected := metadata["target_before"] + metadata["migrated"]
 	status := checkPass
@@ -143,7 +183,6 @@ func checkModelTargetCount(
 		detail += fmt.Sprintf("；步骤记录 target_after=%d", after)
 	}
 	report.add("目标模型计数", status, detail)
-	return nil
 }
 
 func checkModelDefaults(env *Env, report *preflightReport) error {
@@ -203,10 +242,16 @@ func checkModelDefaults(env *Env, report *preflightReport) error {
 }
 
 func checkModelNamePolicy(
-	report *preflightReport, metadata map[string]int64, hasMetadata bool,
+	report *preflightReport, metadata map[string]int64, hasMetadata bool, strict bool,
 ) {
 	if !hasMetadata {
-		report.add("重名策略执行", checkWarn, "无 migrate-models 步骤记录，无法核对")
+		if strict {
+			report.add("重名策略执行", checkFail,
+				"缺少已完成的 migrate-models metadata，无法核对重名策略")
+			return
+		}
+		report.add("重名策略执行", checkWarn,
+			"源/目标迁移计数均为 0；无 migrate-models 步骤记录，跳过")
 		return
 	}
 	switch {
@@ -229,92 +274,4 @@ func checkModelNamePolicy(
 	default:
 		report.add("重名策略执行", checkWarn, "步骤记录缺少重名策略")
 	}
-}
-
-func checkDanglingModelRefs(env *Env, report *preflightReport) error {
-	modelsHasDeletedAt, err := tableHasColumn(env, "models", "deleted_at")
-	if err != nil {
-		return err
-	}
-	var total, checked int64
-	var failing []string
-	for _, ref := range modelReferences {
-		exists, err := tableExists(env, ref.table)
-		if err != nil {
-			return err
-		}
-		if !exists {
-			continue
-		}
-		columnExists, err := tableHasColumn(env, ref.table, ref.column)
-		if err != nil {
-			return err
-		}
-		if !columnExists {
-			continue
-		}
-		n, err := countDanglingModelRefs(env, ref, modelsHasDeletedAt)
-		if err != nil {
-			return err
-		}
-		report.count("dangling_"+ref.countKey(), n)
-		checked++
-		total += n
-		if n > 0 {
-			failing = append(failing, fmt.Sprintf("%s=%d", ref.countKey(), n))
-		}
-	}
-	status, detail := checkPass, fmt.Sprintf("检查 %d 组模型引用，无悬空", checked)
-	if total > 0 {
-		status = checkFail
-		sort.Strings(failing)
-		detail = fmt.Sprintf("%d 处悬空（%s）", total, strings.Join(failing, ", "))
-	}
-	report.add("模型引用悬空", status, detail)
-	return nil
-}
-
-func countDanglingModelRefs(env *Env, ref modelReference, modelsHasDeletedAt bool) (int64, error) {
-	expression := modelRefExpression(env, ref)
-	conditions := []string{expression + " IS NOT NULL", expression + " <> ''"}
-	hasDeletedAt, err := tableHasColumn(env, ref.table, "deleted_at")
-	if err != nil {
-		return 0, err
-	}
-	if hasDeletedAt {
-		conditions = append(conditions, ref.table+".deleted_at IS NULL")
-	}
-	subquery := "SELECT 1 FROM models AS m WHERE m.id = " + expression
-	if modelsHasDeletedAt {
-		subquery += " AND m.deleted_at IS NULL"
-	}
-	statement := fmt.Sprintf(
-		"SELECT COUNT(*) FROM %s WHERE %s AND NOT EXISTS (%s)",
-		ref.table, strings.Join(conditions, " AND "), subquery)
-	var n int64
-	if err := env.DB.Raw(statement).Scan(&n).Error; err != nil {
-		return 0, fmt.Errorf("检查 %s 模型引用失败：%w", ref.countKey(), err)
-	}
-	return n, nil
-}
-
-func modelRefExpression(env *Env, ref modelReference) string {
-	base := ref.table + "." + ref.column
-	if ref.jsonPath == "" {
-		return base
-	}
-	if env.Dialect == DialectSQLite {
-		// SQLite 的 JSON 列是 TEXT，历史行可能是空串/非 JSON；json_valid 先挡住。
-		return fmt.Sprintf(
-			"CASE WHEN json_valid(%s) THEN json_extract(%s, '$.%s') END",
-			base, base, ref.jsonPath)
-	}
-	return fmt.Sprintf("(%s->>'%s')", base, ref.jsonPath)
-}
-
-func (r modelReference) countKey() string {
-	if r.jsonPath == "" {
-		return r.table + "_" + r.column
-	}
-	return r.table + "_" + r.column + "_" + r.jsonPath
 }
