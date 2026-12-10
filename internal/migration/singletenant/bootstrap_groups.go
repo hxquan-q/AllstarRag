@@ -1,0 +1,292 @@
+package singletenant
+
+import (
+	"context"
+	"fmt"
+	"strings"
+
+	"github.com/google/uuid"
+	"gorm.io/gorm"
+)
+
+const allMembersGroupName = "全员"
+
+// RunBootstrapGroups 幂等创建 10024 的全员组，并把现有 KB/agent 与本票迁入的
+// 人力 KB 绑定到全员组。只写绑定行，不写成员行，因此不会覆盖部门组的同步成员。
+func RunBootstrapGroups(ctx context.Context, env *Env) (StepResult, error) {
+	if env.DB == nil {
+		return StepResult{}, fmt.Errorf("bootstrap-groups 需要数据库连接")
+	}
+	for _, table := range []string{
+		"permission_groups", "permission_group_knowledge_bases", "permission_group_agents",
+	} {
+		exists, err := tableExists(env, table)
+		if err != nil {
+			return StepResult{}, err
+		}
+		if !exists {
+			if env.DryRun {
+				return StepResult{
+					Counts: map[string]int64{"schema_missing_tables": 1},
+					Notes:  []string{"权限组表不存在（schema 未到 139/000056），dry-run 跳过"},
+				}, nil
+			}
+			return StepResult{}, fmt.Errorf("表 %s 不存在，无法执行 bootstrap-groups", table)
+		}
+	}
+	kbIDs, err := listTargetIDs(env, "knowledge_bases")
+	if err != nil {
+		return StepResult{}, err
+	}
+	agentIDs, err := listCustomAgentIDs(env)
+	if err != nil {
+		return StepResult{}, err
+	}
+	groupID, err := findAllMembersGroup(env.DB, env.TargetTenantID)
+	if err != nil {
+		return StepResult{}, err
+	}
+	missingKB, err := missingBindings(env.DB, "permission_group_knowledge_bases", "kb_id", groupID, env.TargetTenantID, kbIDs)
+	if err != nil {
+		return StepResult{}, err
+	}
+	missingAgent, err := missingBindings(env.DB, "permission_group_agents", "agent_id", groupID, env.TargetTenantID, agentIDs)
+	if err != nil {
+		return StepResult{}, err
+	}
+	counts := map[string]int64{
+		"target_kbs":          int64(len(kbIDs)),
+		"target_agents":       int64(len(agentIDs)),
+		"existing_group":      boolCount(groupID != ""),
+		"planned_kb_bindings": int64(len(missingKB)),
+		"planned_agent_binds": int64(len(missingAgent)),
+	}
+	if env.DryRun {
+		return StepResult{Counts: counts, Notes: []string{
+			"[plan] 全员组已存在则复用；只补缺失的 KB/agent 绑定，不写成员行",
+		}}, nil
+	}
+	created := false
+	if err := env.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if groupID == "" {
+			groupID = uuid.NewString()
+			created = true
+			if err := tx.Table("permission_groups").Create(map[string]any{
+				"id": groupID, "tenant_id": env.TargetTenantID, "name": allMembersGroupName,
+				"department_key": "", "is_all_members": true,
+			}).Error; err != nil {
+				return fmt.Errorf("创建全员组失败：%w", err)
+			}
+		}
+		for _, kbID := range missingKB {
+			if err := insertBinding(tx, "permission_group_knowledge_bases", groupID, "kb_id", kbID, env.TargetTenantID); err != nil {
+				return err
+			}
+		}
+		for _, agentID := range missingAgent {
+			if err := insertBinding(tx, "permission_group_agents", groupID, "agent_id", agentID, env.TargetTenantID); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		return StepResult{}, err
+	}
+	counts["group_created"] = boolCount(created)
+	counts["kb_bindings"] = int64(len(missingKB))
+	counts["agent_bindings"] = int64(len(missingAgent))
+	return StepResult{Counts: counts, Notes: []string{
+		fmt.Sprintf("[done] 全员组 %s；新增 KB 绑定 %d、agent 绑定 %d",
+			groupID, len(missingKB), len(missingAgent)),
+	}}, nil
+}
+
+func listTargetIDs(env *Env, table string) ([]string, error) {
+	var ids []string
+	if err := env.DB.Table(table).Where("tenant_id = ? AND deleted_at IS NULL", env.TargetTenantID).
+		Order("id").Pluck("id", &ids).Error; err != nil {
+		return nil, fmt.Errorf("读取目标 %s 失败：%w", table, err)
+	}
+	return ids, nil
+}
+
+func listCustomAgentIDs(env *Env) ([]string, error) {
+	var ids []string
+	err := env.DB.Table("custom_agents").
+		Where("tenant_id = ? AND deleted_at IS NULL AND is_builtin = ?", env.TargetTenantID, false).
+		Order("id").Pluck("id", &ids).Error
+	if err != nil {
+		return nil, fmt.Errorf("读取目标自定义 agent 失败：%w", err)
+	}
+	return ids, nil
+}
+
+func findAllMembersGroup(db *gorm.DB, tenantID uint64) (string, error) {
+	var ids []string
+	err := db.Table("permission_groups").Where("tenant_id = ? AND is_all_members = ?", tenantID, true).
+		Order("id").Pluck("id", &ids).Error
+	if err != nil {
+		return "", fmt.Errorf("读取全员组失败：%w", err)
+	}
+	if len(ids) > 1 {
+		return "", fmt.Errorf("10024 存在 %d 个全员组（预期至多 1）", len(ids))
+	}
+	if len(ids) == 0 {
+		return "", nil
+	}
+	return strings.TrimSpace(ids[0]), nil
+}
+
+func missingBindings(
+	db *gorm.DB, table, idColumn, groupID string, tenantID uint64, ids []string,
+) ([]string, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	var existing []string
+	query := db.Table(table).Where("tenant_id = ?", tenantID)
+	if groupID != "" {
+		query = query.Where("group_id = ?", groupID)
+	}
+	if err := query.Pluck(idColumn, &existing).Error; err != nil {
+		return nil, fmt.Errorf("读取 %s 绑定失败：%w", table, err)
+	}
+	bound := map[string]bool{}
+	for _, id := range existing {
+		bound[id] = true
+	}
+	var missing []string
+	for _, id := range ids {
+		if !bound[id] {
+			missing = append(missing, id)
+		}
+	}
+	return missing, nil
+}
+
+func insertBinding(tx *gorm.DB, table, groupID, idColumn, id string, tenantID uint64) error {
+	query := fmt.Sprintf("INSERT INTO %s (group_id, %s, tenant_id) VALUES (?, ?, ?) "+
+		"ON CONFLICT DO NOTHING", table, idColumn)
+	if err := tx.Exec(query, groupID, id, tenantID).Error; err != nil {
+		return fmt.Errorf("写入 %s 绑定失败：%w", table, err)
+	}
+	return nil
+}
+
+func boolCount(value bool) int64 {
+	if value {
+		return 1
+	}
+	return 0
+}
+
+// checkT16Migration 校验 T16 结果：源残留、KB 引用、路径前缀、向量、agent 依赖。
+func checkT16Migration(ctx context.Context, env *Env, report *preflightReport) error {
+	metadata, hasMetadata, err := completedStepCounts(env, "migrate-10022")
+	if err != nil {
+		return err
+	}
+	if err := checkT16Residual(env, report, hasMetadata); err != nil {
+		return err
+	}
+	kbIDs, err := matchMigratedKBs(env, metadata)
+	if err != nil {
+		return err
+	}
+	report.count("t16_migrated_kbs", int64(len(kbIDs)))
+	if err := checkAgentDangling(env, report); err != nil {
+		return err
+	}
+	return checkT16PathsAndVectors(ctx, env, report, metadata, hasMetadata, kbIDs)
+}
+
+func checkT16Residual(env *Env, report *preflightReport, hasMetadata bool) error {
+	if err := checkSourceResidual(env, report, "resources", "resource_bindings"); err != nil {
+		return err
+	}
+	for _, table := range kbScopedTenantTables {
+		exists, err := tableExists(env, table)
+		if err != nil || !exists {
+			continue
+		}
+		var n int64
+		if err := env.DB.Table(table).Where("tenant_id = ?", env.SourceSpaceTenantID).
+			Count(&n).Error; err != nil {
+			return fmt.Errorf("统计 %s 残留失败：%w", table, err)
+		}
+		report.count("source_"+table, n)
+		status := checkPass
+		if n > 0 {
+			status = checkFail
+		}
+		report.add("T16 残留 "+table, status, fmt.Sprintf("%d 行仍归属 %d", n, env.SourceSpaceTenantID))
+	}
+	agents, err := countNonBuiltinAgents(env, env.SourceSpaceTenantID)
+	if err != nil {
+		return err
+	}
+	report.count("source_custom_agents_nonbuiltin", agents)
+	status := checkPass
+	if agents > 0 {
+		status = checkFail
+	}
+	report.add("T16 残留 custom_agents", status, fmt.Sprintf("非内置 %d 行仍归属 %d（内置行跳过）",
+		agents, env.SourceSpaceTenantID))
+	if !hasMetadata && agents == 0 {
+		report.add("T16 步骤记录", checkWarn, "未找到已完成的 migrate-10022 metadata；按源残留为空降级")
+	}
+	return nil
+}
+
+func checkSourceResidual(env *Env, report *preflightReport, tables ...string) error {
+	for _, table := range tables {
+		n, exists, err := countTableForTenant(env, table, env.SourceSpaceTenantID)
+		if err != nil {
+			return err
+		}
+		if !exists {
+			continue
+		}
+		report.count("source_"+table, n)
+		status := checkPass
+		if n > 0 {
+			status = checkFail
+		}
+		report.add("T16 残留 "+table, status, fmt.Sprintf("%d 行仍归属 %d", n, env.SourceSpaceTenantID))
+	}
+	return nil
+}
+
+// matchMigratedKBs 用 metadata 里的 KB 名哈希找到 10024 的对应 KB；找不到返回空。
+func matchMigratedKBs(env *Env, metadata map[string]int64) ([]string, error) {
+	if len(metadata) == 0 {
+		return nil, nil
+	}
+	rows, err := loadTargetKBNames(env)
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	for _, row := range rows {
+		if metadata[kbNameHashKey(row.Name)] == 1 {
+			ids = append(ids, row.ID)
+		}
+	}
+	return ids, nil
+}
+
+type kbNameRow struct {
+	ID   string `gorm:"column:id"`
+	Name string `gorm:"column:name"`
+}
+
+func loadTargetKBNames(env *Env) ([]kbNameRow, error) {
+	var rows []kbNameRow
+	err := env.DB.Table("knowledge_bases").Select("id, name").
+		Where("tenant_id = ? AND deleted_at IS NULL", env.TargetTenantID).
+		Order("id").Scan(&rows).Error
+	if err != nil {
+		return nil, fmt.Errorf("读取目标 KB 失败：%w", err)
+	}
+	return rows, nil
+}

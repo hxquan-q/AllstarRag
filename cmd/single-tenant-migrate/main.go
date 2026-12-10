@@ -22,8 +22,8 @@ const usage = `用法：single-tenant-migrate <命令> [参数]
   dry-run           按顺序打印全部迁移计划（不写任何数据）
   verify            残留 SQL=0、逐表计数、向量抽样（只读）
   migrate-models    10001+10022 模型 → 10024（T15）
-  migrate-10022     10022 资源/KB/agent 重归属（T16 占位）
-  bootstrap-groups  全员组/部门组与绑定（T17 占位）
+  migrate-10022     10022 资源/KB/agent/物理文件重归属（T16）
+  bootstrap-groups  全员组与 KB/agent 绑定（T16）
   merge-users       账号并入 10024（T17 占位）
   transfer-owner    owner 交接（T17 占位）
   delete-tenants    删除 10000/10024 之外的空间（T18 占位，硬保护）

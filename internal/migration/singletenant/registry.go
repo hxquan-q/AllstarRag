@@ -29,12 +29,14 @@ func DefaultRegistry() *Registry {
 		{
 			Name:        "migrate-10022",
 			Title:       "10022 的 KB/文档/切片/资源/agent 重归属（T16）",
-			Implemented: false,
+			Implemented: true,
+			Run:         RunMigrate10022,
 		},
 		{
 			Name:        "bootstrap-groups",
-			Title:       "创建全员组/部门组并绑定现有 KB 与 agent（T17）",
-			Implemented: false,
+			Title:       "创建全员组并绑定现有 KB 与 agent（T16）",
+			Implemented: true,
+			Run:         RunBootstrapGroups,
 		},
 		{
 			Name:        "merge-users",
