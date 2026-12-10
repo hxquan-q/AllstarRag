@@ -26,7 +26,7 @@ const usage = `用法：single-tenant-migrate <命令> [参数]
   bootstrap-groups  全员组与 KB/agent 绑定（T16）
   merge-users       外部账号与 10022 成员并入 10024（T17）
   transfer-owner    owner 交接给 --lhg-user，原 owner 降 admin（T17）
-  delete-tenants    删除 10000/10024 之外的空间（T18 占位，硬保护）
+  delete-tenants    删除 10000/10024 之外的空间（T18，快照+硬保护）
 
 参数：
   --apply             实际写入；缺省为 dry-run（单步命令也按只读处理）
@@ -50,6 +50,12 @@ const usage = `用法：single-tenant-migrate <命令> [参数]
   --lhg-user <id|email>
                       transfer-owner 必填；UUID 按 users.id 精确匹配，否则按邮箱
                       大小写不敏感精确匹配（0/多个匹配即失败）
+  --confirm-tenants <count:sha12>
+                      delete-tenants --apply 必填；dry-run 打印的删除清单指纹
+                      （数量:排序后 ID 列表 sha256 前 12 位），不匹配即拒绝
+  --accept-orphan-users <n>
+                      显式接受 n 个孤儿账号（被 T17 跳过、home 仍落在待删空间）；
+                      n 必须等于实际统计数量，否则 delete-tenants 拒绝执行
 
 工具不会自动执行应用迁移；preflight 发现版本不符会停下并提示。
 
@@ -73,6 +79,8 @@ type options struct {
 	confirmStorage        string
 	bindAllAgents         bool
 	lhgUser               string
+	confirmTenants        string
+	acceptOrphanUsers     int64
 }
 
 func main() {
@@ -134,6 +142,10 @@ func parseOptions(command string, args []string) (*options, error) {
 		"bootstrap-groups 显式绑定全部 10024 自定义 agent（含迁入），默认关闭")
 	fs.StringVar(&opts.lhgUser, "lhg-user", "",
 		"transfer-owner 必填：lhg 的用户 ID（UUID）或邮箱")
+	fs.StringVar(&opts.confirmTenants, "confirm-tenants", "",
+		"delete-tenants --apply 必填：dry-run 打印的删除清单指纹 <count:sha12>")
+	fs.Int64Var(&opts.acceptOrphanUsers, "accept-orphan-users", 0,
+		"delete-tenants 显式接受的孤儿账号数量；必须等于实际统计数量")
 	if err := fs.Parse(args); err != nil {
 		return nil, err
 	}
@@ -169,6 +181,8 @@ func newEnv(opts *options, command string) *singletenant.Env {
 		ConfirmStorage:        opts.confirmStorage,
 		BindAllAgents:         opts.bindAllAgents,
 		LhgUser:               opts.lhgUser,
+		ConfirmTenants:        opts.confirmTenants,
+		AcceptOrphanUsers:     opts.acceptOrphanUsers,
 	}
 }
 

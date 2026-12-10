@@ -20,7 +20,9 @@
    T16 另查 10022 资源残留=0、KB ID/逐表计数一致、仍引用 10022 路径前缀的值=0、
    agent 依赖无悬空、全员组存在且未绑定权限组的 KB=0；T17 查 10024 唯一 active
    owner=lhg、原 owner 为 admin、旧空间 active 成员=0、一人一空间、系统管理员角色、
-   home/last_active 与审计（步骤未执行时降为 WARN）。
+   home/last_active 与审计（步骤未执行时降为 WARN）；T18 查空间只剩 10000/10024、
+   无 tenant_id 子表残留、孤儿账号=显式接受数量、对象/Qdrant 前缀残留=0、
+   10000/10024 行数与删除前一致（步骤未执行时降为 WARN）。
 9. 只读观察窗口后再放开写。
 
 **回滚截止点 = 快照时刻**：快照之后的写入在回滚时会丢失。回滚 = 恢复 DB/文件/向量 +
@@ -239,11 +241,52 @@
   owner/admin。另查 owner 唯一、一人一空间、旧空间 active 残留、home/last_active、
   系统管理员角色与审计。
 
+## 4.7 delete-tenants（T18）规则
+
+- **删除清单显式化**：dry-run 读取 `tenants` 中除 10000/10024 外的全部空间，打印
+  ID、名称、主要表行数、对象前缀与存储描述，并输出删除清单指纹
+  `<数量>:<排序后 ID 列表 sha256 前 12 位>`。apply 必须带 `--confirm-tenants=<指纹>`；
+  数量或 ID 变化即拒绝，保证只删 dry-run 看过的那一批。
+- **门禁顺序**（全部通过才删）：`--snapshot` + snapshot-check（runner 强制）→
+  `--confirm-db`（CLI 强制）→ `--confirm-storage`（所有待删空间与 10024/环境
+  存储主机必须一致）→ T16 路径前缀 `Retained=0`（任何非待删行仍引用待删前缀
+  即拒绝，含无 tenant_id 的 messages 等正文表）→ 孤儿账号数量必须等于
+  `--accept-orphan-users` → 10024 只引用 10024/10000 模型与 10024 KB、
+  无保护空间共享引用待删资源 → 10000/10024 active 成员按用户唯一。
+- **孤儿账号**：被 T17 跳过（banned、10024 suspended/invited/deleted 等）、
+  `users.tenant_id` 仍落在待删空间的非软删账号。>0 时 apply 必须显式传
+  `--accept-orphan-users=<数量>`，数量不一致即拒绝；verify 要求
+  `orphan_users_found == orphan_users_accepted` 且悬空 home 数不超过接受数。
+- **停写**（删除前逐空间执行，幂等并计数）：吊销 `tenant_api_keys`
+  （`revoked_at`）、禁用 `im_channels`（`enabled=false`）、暂停 `data_sources`
+  （`status=paused`）、取消 `sync_logs` 运行中同步（`status=canceled`）。
+  迁移窗口要求应用已停写；这些动作是防止误启应用后继续写入的兜底。
+- **DB 删除顺序**：先按父表删无 tenant_id 子表（embeddings 跟 knowledges、
+  messages/message_artifacts 跟 sessions、knowledge_tag_relations、
+  knowledge_processing_spans、resource_access_grants、沙箱分配、浏览器任务中断等），
+  再按子表→父表删 tenant_id 表（KB/切片/wiki/会话/权限组/资源/agent/MCP/
+  模型/存储/成员/API Key/IM/数据源/自动化/记忆/技能等），最后删 `tenants` 行。
+  `audit_logs` **始终保留**（原 tenant_id 语义）；`users` 不删（home 指针单独核对）；
+  未在清单中的 tenant_id 表动态补删。跨租户共享按 `source_tenant_id` 清理，
+  owner 归属待删空间的组织连同成员/申请/共享一起删除。
+- **同租户重复成员**：先确认 10000/10024 的 active 成员按用户唯一；apply 删除
+  10024 中与 active 行重复的软删成员行（保留 active 行）。
+- **对象与向量**：对象只删 `<tenantID>/` 完整路径段前缀；local 删目录、MinIO 按
+  前缀分批删并复检残留=0。其它 provider 本期 fail-closed（先用厂商工具清理）。
+  Qdrant 只按「删除前收集的目标 KB ID 列表」删点，禁止用「不属于保护 KB」的宽
+  过滤；PG 向量随 knowledges 删除。删除前再次拒绝含 10000/10024 路径段的 key。
+- **幂等/断点**：每个空间写 `delete-tenants:<tenantID>` 子步骤标记；已完成空间
+  重跑跳过，失败即停。整体步骤 metadata 汇总每空间删除计数、对象残留、
+  孤儿账号与 10000/10024 逐表计数，供 verify 对账。
+- **不可逆**：回滚只能靠快照恢复 DB/文件/向量；关闭 `single_tenant` 开关不会
+  恢复已删数据。
+
 ## 5. 10000/10024 硬保护
 
 - `delete-tenants` 执行前强制要求 `--snapshot` 并通过内联 `snapshot-check`；
   未通过快照校验或受保护空间缺失都拒绝执行。
 - 任何删除目标都要再过 `AssertNotProtected`；命中 10000/10024 直接报错。
+- 对象前缀删除前再次拒绝含 10000/10024 完整路径段的 key。
 - 删除保护不看 `single_tenant.enabled` 开关。
 
 ## 6. 常用命令
@@ -271,6 +314,15 @@
 
 # 交接后 verify 可带同一 lhg 标识核对 owner 身份
 ./single-tenant-migrate verify --lhg-user 'lhg@example.com'
+
+# 删除其余空间（先 dry-run 拿到 <count:sha12> 与孤儿账号数）
+./single-tenant-migrate delete-tenants --snapshot /backups/.../8084-2026-12-10
+./single-tenant-migrate delete-tenants --apply \
+  --snapshot /backups/.../8084-2026-12-10 \
+  --confirm-db '<host:port/dbname@完整 system_identifier>' \
+  --confirm-storage '<目标存储 endpoint 主机>' \
+  --confirm-tenants '<count:sha12>' \
+  --accept-orphan-users '<数量>'
 ```
 
 工具不再依赖 `migrations/` 目录，也不再自动跑迁移；schema 版本由 `preflight` 把关。

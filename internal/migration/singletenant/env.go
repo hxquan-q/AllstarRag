@@ -61,6 +61,12 @@ type Env struct {
 	ExpectedSchemaVersion int64
 	// SQLitePath 是 SQLite 的数据库文件路径（PostgreSQL 时为空）。
 	SQLitePath string
+	// ConfirmTenants 是 delete-tenants --apply 的删除清单确认值，
+	// 格式 <数量>:<排序后 ID 列表 sha256 前 12 位>；dry-run 会打印该值。
+	ConfirmTenants string
+	// AcceptOrphanUsers 是显式接受的孤儿账号数量：被 T17 跳过、home 仍落在
+	// 待删空间的账号。apply 时该值必须等于实际统计数量，否则拒绝删除。
+	AcceptOrphanUsers int64
 }
 
 // Logf 输出一行命令日志，不打印密码等敏感字段。

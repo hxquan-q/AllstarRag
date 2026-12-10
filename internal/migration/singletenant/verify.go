@@ -43,6 +43,9 @@ func RunVerify(ctx context.Context, env *Env) (StepResult, error) {
 	if err := checkT17Migration(env, report); err != nil {
 		return StepResult{}, err
 	}
+	if err := checkT18Deletion(ctx, env, report); err != nil {
+		return StepResult{}, err
+	}
 	checkVectors(ctx, env, report)
 	if env.PreMigration {
 		downgradeToWarnings(report)
@@ -94,6 +97,21 @@ func checkResidualTables(env *Env, report *preflightReport) error {
 	return nil
 }
 
+// residualExcludedTables 是不参与「tenant_id 残留」口径的表：
+//   - audit_logs 按计划保留原 tenant_id 语义（T17 OQ3）；
+//   - users.tenant_id 是 home 指针，不是空间数据；跳过账号由 delete-tenants
+//     的孤儿账号检查与 T17 账号检查单独核对，避免 accepted 孤儿让 verify 永远 FAIL。
+var residualExcludedTables = []string{"audit_logs", "users"}
+
+func containsString(list []string, value string) bool {
+	for _, item := range list {
+		if item == value {
+			return true
+		}
+	}
+	return false
+}
+
 // tenantScopedTables 动态列出所有含 tenant_id 的业务表；audit_logs 按计划保留。
 // 列名必须精确匹配：GORM 的 SQLite HasColumn 是子串匹配，会把
 // source_tenant_id 误判成 tenant_id，因此这里按方言查系统目录。
@@ -110,7 +128,7 @@ func postgresTenantTables(db *gorm.DB) ([]string, error) {
 		Select("table_name").
 		Where("table_schema = current_schema()").
 		Where("column_name = ?", "tenant_id").
-		Where("table_name <> ?", "audit_logs").
+		Where("table_name NOT IN ?", residualExcludedTables).
 		Pluck("table_name", &names).Error
 	if err != nil {
 		return nil, fmt.Errorf("枚举 PostgreSQL tenant_id 表失败：%w", err)
@@ -126,7 +144,7 @@ func sqliteTenantTables(db *gorm.DB) ([]string, error) {
 	}
 	var out []string
 	for _, table := range tables {
-		if table == "audit_logs" || table == StepsTable {
+		if containsString(residualExcludedTables, table) || table == StepsTable {
 			continue
 		}
 		var columns []string
