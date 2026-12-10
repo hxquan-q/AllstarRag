@@ -49,6 +49,7 @@ type t17UserRow struct {
 
 // t17Membership 是 tenant_members 的一行；DeletedAt 非空表示软删。
 type t17Membership struct {
+	ID        uint64     `gorm:"column:id"`
 	UserID    string     `gorm:"column:user_id"`
 	TenantID  uint64     `gorm:"column:tenant_id"`
 	Role      string     `gorm:"column:role"`
@@ -60,13 +61,12 @@ func (m *t17Membership) deleted() bool { return m != nil && m.DeletedAt != nil }
 
 // t17MergeMove 是一个候选账号的并入计划。
 type t17MergeMove struct {
-	user       *t17UserRow
-	oldActive  []t17Membership
-	existing   *t17Membership // 10024 未软删成员行（active/suspended/invited）
-	restorable *t17Membership // 10024 已软删成员行，需要恢复而不是插入
-	desired    string
-	upgrade    bool
-	from10022  bool
+	user      *t17UserRow
+	oldActive []t17Membership
+	existing  *t17Membership // 10024 未软删 active 成员行
+	desired   string
+	upgrade   bool
+	from10022 bool
 }
 
 // t17Skip 记录不并入的账号与原因。
@@ -116,20 +116,12 @@ func RunMergeUsers(_ context.Context, env *Env) (StepResult, error) {
 	if env.DB == nil {
 		return StepResult{}, fmt.Errorf("merge-users 需要数据库连接")
 	}
-	ready, missing, err := t17MergeSchemaReady(env)
-	if err != nil {
-		return StepResult{}, err
+	required := []string{"users", "tenant_members", "audit_logs"}
+	if !env.DryRun {
+		required = append(required, "auth_tokens")
 	}
-	if !ready {
-		detail := "缺少 " + strings.Join(missing, ",")
-		if env.DryRun {
-			env.Logf("[skip] merge-users：%s；dry-run 只记录", detail)
-			return StepResult{
-				Counts: map[string]int64{"schema_missing": int64(len(missing))},
-				Notes:  []string{"merge-users 跳过：" + detail},
-			}, nil
-		}
-		return StepResult{}, fmt.Errorf("merge-users 无法执行：%s", detail)
+	if err := requireT17Tables(env, required...); err != nil {
+		return StepResult{}, err
 	}
 	plan, err := buildT17MergePlan(env)
 	if err != nil {
@@ -150,45 +142,19 @@ func RunMergeUsers(_ context.Context, env *Env) (StepResult, error) {
 	return StepResult{Counts: counts, Notes: plan.notes}, nil
 }
 
-// t17MergeSchemaReady 校验 merge-users 依赖的表与列；dry-run 允许跳过。
-func t17MergeSchemaReady(env *Env) (bool, []string, error) {
-	var missing []string
-	for _, table := range []string{"users", "tenant_members"} {
-		exists, err := tableExists(env, table)
+// requireT17Tables 要求 T17 依赖的表存在；schema 版本已由 preflight 把关，
+// 缺表直接失败，不做静默跳过。
+func requireT17Tables(env *Env, names ...string) error {
+	for _, name := range names {
+		exists, err := tableExists(env, name)
 		if err != nil {
-			return false, nil, err
+			return err
 		}
 		if !exists {
-			missing = append(missing, table)
+			return fmt.Errorf("T17 缺少表 %s；preflight 要求 schema 已到预期版本", name)
 		}
 	}
-	if len(missing) > 0 {
-		return false, missing, nil
-	}
-	userColumns := []string{
-		"id", "tenant_id", "is_active", "is_system_admin",
-		"can_access_all_tenants", "deleted_at", "preferences",
-	}
-	memberColumns := []string{"user_id", "tenant_id", "role", "status", "deleted_at"}
-	for _, column := range userColumns {
-		ok, err := tableHasColumn(env, "users", column)
-		if err != nil {
-			return false, nil, err
-		}
-		if !ok {
-			missing = append(missing, "users."+column)
-		}
-	}
-	for _, column := range memberColumns {
-		ok, err := tableHasColumn(env, "tenant_members", column)
-		if err != nil {
-			return false, nil, err
-		}
-		if !ok {
-			missing = append(missing, "tenant_members."+column)
-		}
-	}
-	return len(missing) == 0, missing, nil
+	return nil
 }
 
 func buildT17MergePlan(env *Env) (*t17MergePlan, error) {
@@ -221,7 +187,7 @@ func buildT17MergePlan(env *Env) (*t17MergePlan, error) {
 		if len(oldActive) == 0 {
 			continue
 		}
-		classifyT17User(plan, user, rows, oldActive)
+		classifyT17User(plan, user, rows, oldActive, env.SourceSpaceTenantID)
 	}
 	sortT17Plan(plan)
 	return plan, nil
@@ -258,7 +224,7 @@ func loadT17Users(env *Env, ids []string) (map[string]*t17UserRow, error) {
 func loadT17Memberships(env *Env, ids []string) (map[string][]t17Membership, error) {
 	var rows []t17Membership
 	err := env.DB.Table("tenant_members").
-		Select("user_id, tenant_id, role, status, deleted_at").
+		Select("id, user_id, tenant_id, role, status, deleted_at").
 		Where("user_id IN ?", ids).Scan(&rows).Error
 	if err != nil {
 		return nil, fmt.Errorf("读取成员关系失败：%w", err)
@@ -281,7 +247,9 @@ func activeRowsOutsideProtected(rows []t17Membership) []t17Membership {
 	return out
 }
 
-func classifyT17User(plan *t17MergePlan, user *t17UserRow, rows []t17Membership, oldActive []t17Membership) {
+func classifyT17User(plan *t17MergePlan, user *t17UserRow, rows []t17Membership,
+	oldActive []t17Membership, sourceSpaceTenantID uint64,
+) {
 	if user.DeletedAt != nil {
 		plan.skipped = append(plan.skipped, t17Skip{user.ID, "soft_deleted"})
 		return
@@ -294,7 +262,7 @@ func classifyT17User(plan *t17MergePlan, user *t17UserRow, rows []t17Membership,
 		plan.skipped = append(plan.skipped, t17Skip{user.ID, skipReason})
 		return
 	}
-	from10022 := t17ContainsTenant(oldActive, envSourceSpaceTenantID())
+	from10022 := t17ContainsTenant(oldActive, sourceSpaceTenantID)
 	desired := t17RoleViewer
 	if from10022 || user.IsSystemAdmin {
 		desired = t17RoleAdmin
@@ -316,7 +284,6 @@ func classifyT17User(plan *t17MergePlan, user *t17UserRow, rows []t17Membership,
 			plan.upgradeIDs = append(plan.upgradeIDs, user.ID)
 		}
 	} else {
-		move.restorable = deletedRowForTenant(rows, ProtectedTenantIDMain)
 		plan.joinedNew++
 		if desired == t17RoleViewer {
 			plan.externalViewers++
@@ -325,8 +292,6 @@ func classifyT17User(plan *t17MergePlan, user *t17UserRow, rows []t17Membership,
 	}
 	plan.moves = append(plan.moves, move)
 }
-
-func envSourceSpaceTenantID() uint64 { return DefaultSourceSpaceTenantID }
 
 func t17ContainsTenant(rows []t17Membership, tenantID uint64) bool {
 	for _, row := range rows {
@@ -356,11 +321,16 @@ func deletedRowForTenant(rows []t17Membership, tenantID uint64) *t17Membership {
 }
 
 func nonActive10024Reason(rows []t17Membership) string {
-	row := nonDeletedRowForTenant(rows, ProtectedTenantIDMain)
-	if row == nil || row.Status == "active" {
-		return ""
+	if row := nonDeletedRowForTenant(rows, ProtectedTenantIDMain); row != nil {
+		if row.Status == "active" {
+			return ""
+		}
+		return "10024_" + row.Status
 	}
-	return "10024_" + row.Status
+	if deletedRowForTenant(rows, ProtectedTenantIDMain) != nil {
+		return "10024_deleted"
+	}
+	return ""
 }
 
 func sortT17Plan(plan *t17MergePlan) {
@@ -412,6 +382,13 @@ func RunTransferOwner(_ context.Context, env *Env) (StepResult, error) {
 			return StepResult{Notes: []string{"dry-run 未传 --lhg-user，跳过交接"}}, nil
 		}
 		return StepResult{}, fmt.Errorf("transfer-owner --apply 必须带 --lhg-user（用户 ID 或邮箱）")
+	}
+	required := []string{"users", "tenant_members", "audit_logs"}
+	if !env.DryRun {
+		required = append(required, "auth_tokens")
+	}
+	if err := requireT17Tables(env, required...); err != nil {
+		return StepResult{}, err
 	}
 	lhgID, err := resolveUserReference(env.DB, ref)
 	if err != nil {

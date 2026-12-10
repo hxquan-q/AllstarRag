@@ -48,7 +48,7 @@ func checkT17Owner(env *Env, report *preflightReport, meta map[string]int64) err
 		return err
 	}
 	if !exists {
-		report.add("T17 owner 交接", checkWarn, "tenant_members 表不存在，跳过 owner 校验")
+		report.add("T17 owner 交接", checkFail, "tenant_members 表不存在；preflight 要求 schema 已到预期版本")
 		return nil
 	}
 	allOwners, err := countT17Rows(env.DB,
@@ -99,7 +99,8 @@ func checkT17Owner(env *Env, report *preflightReport, meta map[string]int64) err
 
 func checkT17LhgIdentity(env *Env, report *preflightReport) error {
 	if env.LhgUser == "" {
-		report.add("T17 owner 身份", checkWarn, "未传 --lhg-user，跳过 owner 身份核对")
+		report.add("T17 owner 身份", checkFail,
+			"transfer-owner 已完成但未传 --lhg-user，无法核对 owner 身份")
 		return nil
 	}
 	lhgID, err := resolveUserReference(env.DB, env.LhgUser)
@@ -131,7 +132,7 @@ func checkT17TransferAudit(env *Env, report *preflightReport) error {
 		return err
 	}
 	if !exists {
-		report.add("T17 owner 审计", checkWarn, "audit_logs 表不存在，跳过审计校验")
+		report.add("T17 owner 审计", checkFail, "audit_logs 表不存在；preflight 要求 schema 已到预期版本")
 		return nil
 	}
 	n, err := countT17Rows(env.DB,
@@ -150,13 +151,14 @@ func checkT17TransferAudit(env *Env, report *preflightReport) error {
 }
 
 func checkT17Accounts(env *Env, report *preflightReport, meta map[string]int64) error {
-	for _, table := range []string{"users", "tenant_members"} {
+	for _, table := range []string{"users", "tenant_members", "audit_logs"} {
 		exists, err := tableExists(env, table)
 		if err != nil {
 			return err
 		}
 		if !exists {
-			report.add("T17 账号并入", checkWarn, table+" 表不存在，跳过账号校验")
+			report.add("T17 账号并入", checkFail,
+				table+" 表不存在；preflight 要求 schema 已到预期版本")
 			return nil
 		}
 	}
@@ -175,7 +177,7 @@ func checkT17Accounts(env *Env, report *preflightReport, meta map[string]int64) 
 	if err := checkT17HomePointers(env, report); err != nil {
 		return err
 	}
-	if err := checkT17RoleTotals(env, report, meta); err != nil {
+	if err := checkT17From10022(env, report); err != nil {
 		return err
 	}
 	return checkT17MergeAudit(env, report, meta)
@@ -187,13 +189,17 @@ const t17OldActiveQuery = `SELECT COUNT(*) FROM tenant_members tm
       AND tm.tenant_id NOT IN ?
       AND u.deleted_at IS NULL AND u.is_active = ?
       AND NOT EXISTS (
-          SELECT 1 FROM tenant_members m2
-          WHERE m2.user_id = tm.user_id AND m2.tenant_id = ?
-            AND m2.deleted_at IS NULL AND m2.status <> 'active')`
+          SELECT 1 FROM tenant_members a
+          WHERE a.user_id = tm.user_id AND a.tenant_id = ?
+            AND a.status = 'active' AND a.deleted_at IS NULL)
+      AND EXISTS (
+          SELECT 1 FROM tenant_members s
+          WHERE s.user_id = tm.user_id AND s.tenant_id = ?
+            AND (s.deleted_at IS NOT NULL OR s.status <> 'active'))`
 
 func checkT17OldActiveResidual(env *Env, report *preflightReport) error {
 	n, err := countT17Rows(env.DB, t17OldActiveQuery,
-		ProtectedTenantIDs, true, ProtectedTenantIDMain)
+		ProtectedTenantIDs, true, ProtectedTenantIDMain, ProtectedTenantIDMain)
 	if err != nil {
 		return err
 	}
@@ -215,13 +221,18 @@ const t17MultiSpaceQuery = `SELECT COUNT(*) FROM (
       AND u.deleted_at IS NULL AND u.is_active = ?
       AND NOT (COALESCE(u.is_system_admin, FALSE) OR COALESCE(u.can_access_all_tenants, FALSE))
       AND NOT EXISTS (
-          SELECT 1 FROM tenant_members m2
-          WHERE m2.user_id = tm.user_id AND m2.tenant_id = ?
-            AND m2.deleted_at IS NULL AND m2.status <> 'active')
+          SELECT 1 FROM tenant_members a
+          WHERE a.user_id = tm.user_id AND a.tenant_id = ?
+            AND a.status = 'active' AND a.deleted_at IS NULL)
+      AND EXISTS (
+          SELECT 1 FROM tenant_members s
+          WHERE s.user_id = tm.user_id AND s.tenant_id = ?
+            AND (s.deleted_at IS NOT NULL OR s.status <> 'active'))
     GROUP BY tm.user_id HAVING COUNT(*) > 1) t17_multi`
 
 func checkT17SingleSpace(env *Env, report *preflightReport) error {
-	n, err := countT17Rows(env.DB, t17MultiSpaceQuery, true, ProtectedTenantIDMain)
+	n, err := countT17Rows(env.DB, t17MultiSpaceQuery,
+		true, ProtectedTenantIDMain, ProtectedTenantIDMain)
 	if err != nil {
 		return err
 	}
@@ -330,36 +341,27 @@ func checkT17LastActive(env *Env, report *preflightReport) error {
 	return nil
 }
 
-func checkT17RoleTotals(env *Env, report *preflightReport, meta map[string]int64) error {
-	if len(meta) == 0 {
-		report.add("T17 角色计数", checkWarn, "merge-users metadata 为空，跳过角色计数核对")
-		return nil
-	}
-	admins, err := countT17Rows(env.DB,
-		"SELECT COUNT(*) FROM tenant_members WHERE tenant_id = ? AND role = ? "+
-			"AND status = 'active' AND deleted_at IS NULL",
-		ProtectedTenantIDMain, t17RoleAdmin)
-	if err != nil {
-		return err
-	}
-	owners, err := countT17Rows(env.DB,
-		"SELECT COUNT(*) FROM tenant_members WHERE tenant_id = ? AND role = ? "+
-			"AND status = 'active' AND deleted_at IS NULL",
-		ProtectedTenantIDMain, t17RoleOwner)
+func checkT17From10022(env *Env, report *preflightReport) error {
+	n, err := countT17Rows(env.DB, `SELECT COUNT(*) FROM (
+        SELECT DISTINCT tm.user_id FROM tenant_members tm
+        WHERE tm.tenant_id = ? AND tm.status = 'active') origin
+        WHERE NOT EXISTS (
+            SELECT 1 FROM tenant_members m
+            WHERE m.user_id = origin.user_id AND m.tenant_id = ?
+              AND m.status = 'active' AND m.deleted_at IS NULL
+              AND m.role IN (?, ?))`,
+		DefaultSourceSpaceTenantID, ProtectedTenantIDMain, t17RoleOwner, t17RoleAdmin)
 	if err != nil {
 		return err
 	}
 	status := checkPass
-	detail := fmt.Sprintf("active admin=%d，owner=%d", admins, owners)
-	if expected := meta["role_admin_total"]; expected > 0 && admins < expected {
+	detail := "10022 来的成员在 10024 均为 admin 或 owner"
+	if n > 0 {
 		status = checkFail
-		detail = fmt.Sprintf("active admin=%d，少于迁移时的 %d", admins, expected)
+		detail = fmt.Sprintf("%d 个 10022 来的成员不是 10024 admin/owner", n)
 	}
-	if expected := meta["from_10022"]; expected > 0 && admins+owners < expected {
-		status = checkFail
-		detail = fmt.Sprintf("10022 转 admin 后 admin+owner=%d，少于 %d", admins+owners, expected)
-	}
-	report.add("T17 角色计数", status, detail)
+	report.count("t17_from_10022_not_admin", n)
+	report.add("T17 10022 成员角色", status, detail)
 	return nil
 }
 
@@ -373,7 +375,7 @@ func checkT17MergeAudit(env *Env, report *preflightReport, meta map[string]int64
 		return err
 	}
 	if !exists {
-		report.add("T17 账号审计", checkWarn, "audit_logs 表不存在，跳过审计校验")
+		report.add("T17 账号审计", checkFail, "audit_logs 表不存在；preflight 要求 schema 已到预期版本")
 		return nil
 	}
 	n, err := countT17Rows(env.DB, `SELECT COUNT(*) FROM audit_logs

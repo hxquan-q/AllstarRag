@@ -200,10 +200,10 @@
   owner/admin；10024 viewer/contributor 若属于 10022 或系统管理员，按条件更新为
   `admin`。系统管理员在 10024 不会是 viewer/contributor（D56/H-B1）。
 - **一人一空间**：同一事务内先软删非 10000/10024 的 active 成员行，再写入 10024
-  行；10024 已有软删行时恢复该行（SQLite 的 `(user_id, tenant_id)` 唯一索引包含
-  软删行）。旧空间行只软删，随 T18 删除空间清理。
-- **skip**：用户软删、`is_active=false`、或 10024 成员行处于 suspended/invited 时
-  跳过并列出：不复活、不强制加入，也不移除其旧空间成员行。
+  行；旧空间行只软删，随 T18 删除空间清理。
+- **skip**：用户软删、`is_active=false`、或 10024 成员行处于 suspended/invited/
+  已软删时跳过并列出：不复活、不强制加入，也不移除其旧空间成员行（P2 受限会话
+  口径：被管理员移出 10024 的人不自动加回）。
 - **home 指针**：10024 active 成员的 `users.tenant_id` 与 `preferences.last_active_tenant_id`
   若指向待删空间，同事务内收敛到 10024；10000/10024 不动。
 - **会话**：被并入账号的旧 token 置 `is_revoked=true`，强制重新登录。
@@ -220,19 +220,24 @@
   的行（部分唯一索引口径）。
   - 无 owner：lhg 成为唯一 owner；若 lhg 无成员行，先移除其他空间 active 成员行，
     再加入并提升为 owner；无降级。
-  - active owner 已是 lhg：no-op；仅清理 lhg 其他空间 active 行。
+  - active owner 已是 lhg：no-op；仅清理 lhg 其他空间 active 行（逐行写
+    `rbac.member_removed`，tenant_id 用原空间）。
   - owner 是其他人：**同一事务内先降原 owner 为 admin，再提升/加入 lhg 为 owner**，
     避免撞 `idx_tenant_members_tenant_owner_unique`；原 owner 降级后仍可登录。
+  - lhg 在 10024 的成员行是 suspended/invited → **FAIL 交人工**，不自动改成 active。
+    lhg 只有已软删成员行时按**行 id** 恢复为 owner（避免多条软删行撞唯一索引）；
+    多条软删行则 FAIL 交人工。
 - **D56/H-B1**：撤销系统管理员不自动回收 owner；本步骤按实际 owner 行显式交接，
   系统管理员自己的 owner 行按本规则降为 admin。
 - **home/会话/审计**：lhg 与原 owner 的 home 指针同步到 10024，吊销旧 token；写
   `rbac.owner_transferred`（details 含脱敏 from/to）以及必要的 member_added /
-  member_role_changed，actor=`system`。
+  member_role_changed / member_removed，actor=`system`。
 - **幂等**：active owner 已是 lhg 且无旧空间 active 行时重跑 0 变更。
 - **verify**：只有 `transfer-owner` / `merge-users` 步骤 completed 后才严格校验；
-  未执行时输出 WARN，兼容 T14–T16 的 verify 场景。verify 可带 `--lhg-user` 核对
-  active owner 身份；不带则跳过身份比对但仍检查 owner 唯一、一人一空间、旧空间
-  active 残留、home/last_active、系统管理员角色与审计。
+  未执行时输出 WARN，兼容 T14–T16 的 verify 场景。transfer 已完成后 **verify 必须
+  带 `--lhg-user`**，否则 FAIL；10022 来的成员按 user_id 逐人核对必须是 10024
+  owner/admin。另查 owner 唯一、一人一空间、旧空间 active 残留、home/last_active、
+  系统管理员角色与审计。
 
 ## 5. 10000/10024 硬保护
 

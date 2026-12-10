@@ -90,24 +90,12 @@ func applyT17MergeMove(tx *gorm.DB, move *t17MergeMove,
 			Where("user_id = ? AND tenant_id = ? AND deleted_at IS NULL AND role = ?",
 				move.user.ID, ProtectedTenantIDMain, move.existing.Role).
 			UpdateColumns(updates)
-		if err := requireOne(res, "tenant_members.role", move.user.ID); err != nil {
+		if err := requireOne(res, "tenant_members.role", maskUserIdentifier(move.user.ID)); err != nil {
 			return err
 		}
 		metrics.upgraded++
 	case move.existing != nil:
 		// 已是 10024 成员且角色不低：不降级，只清理旧空间 active 行。
-	case move.restorable != nil:
-		res := tx.Table("tenant_members").
-			Where("user_id = ? AND tenant_id = ? AND deleted_at IS NOT NULL",
-				move.user.ID, ProtectedTenantIDMain).
-			UpdateColumns(map[string]any{
-				"deleted_at": nil, "role": move.desired, "status": "active",
-				"updated_at": now,
-			})
-		if err := requireOne(res, "tenant_members.restore", move.user.ID); err != nil {
-			return err
-		}
-		metrics.joinedNew++
 	default:
 		row := map[string]any{
 			"user_id": move.user.ID, "tenant_id": ProtectedTenantIDMain,
@@ -240,7 +228,7 @@ func revokeT17Tokens(tx *gorm.DB, userIDs []string) (int64, error) {
 		return 0, nil
 	}
 	if !tx.Migrator().HasTable("auth_tokens") {
-		return 0, nil
+		return 0, fmt.Errorf("T17 缺少表 auth_tokens；preflight 要求 schema 已到预期版本")
 	}
 	res := tx.Table("auth_tokens").
 		Where("user_id IN ? AND is_revoked = ?", userIDs, false).
