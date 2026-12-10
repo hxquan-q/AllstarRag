@@ -135,7 +135,7 @@ func boolToInt64(value bool) int64 {
 
 func applyT17Transfer(env *Env, lhgID string) (map[string]int64, error) {
 	metrics := &t17TransferMetrics{}
-	touched := []string{lhgID}
+	var touched []string
 	err := env.DB.Transaction(func(tx *gorm.DB) error {
 		now := utcNow()
 		state, err := loadT17OwnerState(tx, lhgID)
@@ -155,6 +155,10 @@ func applyT17Transfer(env *Env, lhgID string) (map[string]int64, error) {
 		}
 		if err := promoteT17Lhg(tx, state, lhgID, now, metrics); err != nil {
 			return err
+		}
+		if metrics.transferred || metrics.promoted || metrics.removedOld > 0 ||
+			(state.lhgRow != nil && state.lhgRow.Status != "active") {
+			touched = append(touched, lhgID)
 		}
 		homes, lastActive, err := syncT17HomePointers(tx, env, now)
 		if err != nil {

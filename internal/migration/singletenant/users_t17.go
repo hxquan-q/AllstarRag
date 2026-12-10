@@ -307,7 +307,7 @@ func classifyT17User(plan *t17MergePlan, user *t17UserRow, rows []t17Membership,
 	if user.IsSystemAdmin {
 		plan.systemAdminIDs = append(plan.systemAdminIDs, user.ID)
 	}
-	if existing := rowForTenant(rows, ProtectedTenantIDMain); existing != nil && !existing.deleted() {
+	if existing := nonDeletedRowForTenant(rows, ProtectedTenantIDMain); existing != nil {
 		move.existing = existing
 		move.upgrade = t17RoleLevel(existing.Role) < t17RoleLevel(desired)
 		plan.alreadyIDs = append(plan.alreadyIDs, user.ID)
@@ -337,9 +337,9 @@ func t17ContainsTenant(rows []t17Membership, tenantID uint64) bool {
 	return false
 }
 
-func rowForTenant(rows []t17Membership, tenantID uint64) *t17Membership {
+func nonDeletedRowForTenant(rows []t17Membership, tenantID uint64) *t17Membership {
 	for index := range rows {
-		if rows[index].TenantID == tenantID {
+		if rows[index].TenantID == tenantID && !rows[index].deleted() {
 			return &rows[index]
 		}
 	}
@@ -356,8 +356,8 @@ func deletedRowForTenant(rows []t17Membership, tenantID uint64) *t17Membership {
 }
 
 func nonActive10024Reason(rows []t17Membership) string {
-	row := rowForTenant(rows, ProtectedTenantIDMain)
-	if row == nil || row.deleted() || row.Status == "active" {
+	row := nonDeletedRowForTenant(rows, ProtectedTenantIDMain)
+	if row == nil || row.Status == "active" {
 		return ""
 	}
 	return "10024_" + row.Status
