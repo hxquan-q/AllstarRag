@@ -36,7 +36,7 @@
           <template #role="{ row }">
             <t-tooltip
               v-if="roleGate(row).reasonKey"
-              :content="t(roleGate(row).reasonKey ?? '')"
+              :content="t(localizeGateKey(roleGate(row).reasonKey, singleTenant === true) ?? '')"
               placement="top"
             >
               <span class="user-table__role-text">{{ roleLabelOf(row.role) }}</span>
@@ -105,6 +105,7 @@ import type { TenantRole } from '@/api/tenant/members'
 import type { UserManagementListScope } from '@/api/user-management'
 import {
   gateUserAction,
+  localizeGateKey,
   roleChangeOptions,
   type ActionGate,
   type UserActionPermissions,

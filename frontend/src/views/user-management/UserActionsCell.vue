@@ -97,6 +97,7 @@ import type { UserManagementListScope } from '@/api/user-management'
 import {
   canManageMembershipInScope,
   gateUserAction,
+  localizeGateKey,
   type ActionGate,
   type UserActionKind,
   type UserActionPermissions,
@@ -160,11 +161,10 @@ const transferActionLabel = computed(() =>
     : props.t('userManagement.actions.transfer'),
 )
 
-const statusTooltip = computed(() =>
-  statusGate.value.reasonKey
-    ? props.t(statusGate.value.reasonKey)
-    : statusActionLabel.value,
-)
+const statusTooltip = computed(() => {
+  const reasonKey = localizeGateKey(statusGate.value.reasonKey, props.singleTenant === true)
+  return reasonKey ? props.t(reasonKey) : statusActionLabel.value
+})
 
 /** 不能重置自己；owner 操作者不能重置其他普通管理员（与后端特权目标保护一致）。 */
 const resetPasswordAllowed = computed(() => {
