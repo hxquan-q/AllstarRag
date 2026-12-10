@@ -142,7 +142,7 @@ func ownerIndexIntact(env *Env) (bool, string) {
 			return false, fmt.Sprintf("读取 sqlite_master 失败：%v", err)
 		}
 	}
-	if !strings.Contains(definition, "role = 'owner'") {
+	if !strings.Contains(strings.ReplaceAll(definition, " ", ""), "role='owner'") {
 		return false, ownerUniqueIndex + " 存在但缺少 role='owner' 部分条件"
 	}
 	return true, ownerUniqueIndex + " 存在且为 role='owner' 部分索引"
