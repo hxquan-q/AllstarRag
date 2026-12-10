@@ -42,3 +42,21 @@ func embeddingCountForKBs(env *Env, ids []string) (int64, error) {
 	}
 	return countEmbeddings(env, "knowledge_base_id IN ?", ids)
 }
+
+// tableReady 报告表存在且所需列齐全；用于 schema 较老的环境跳过可选路径表。
+func tableReady(env *Env, table string, columns ...string) (bool, error) {
+	exists, err := tableExists(env, table)
+	if err != nil || !exists {
+		return false, err
+	}
+	for _, column := range columns {
+		ok, err := tableHasColumn(env, table, column)
+		if err != nil {
+			return false, err
+		}
+		if !ok {
+			return false, nil
+		}
+	}
+	return true, nil
+}

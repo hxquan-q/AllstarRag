@@ -249,8 +249,12 @@ func loadWikiPages(env *Env, ids []string) ([]wikiPathRow, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
+	ok, err := tableReady(env, "wiki_pages", "id", "content", "summary", "knowledge_base_id")
+	if err != nil || !ok {
+		return nil, err
+	}
 	var rows []wikiPathRow
-	err := env.DB.Table("wiki_pages").
+	err = env.DB.Table("wiki_pages").
 		Select("id, content, summary").
 		Where("tenant_id = ? AND knowledge_base_id IN ?", env.SourceSpaceTenantID, ids).
 		Order("id").Scan(&rows).Error
@@ -264,8 +268,12 @@ func loadWikiRevisions(env *Env, ids []string) ([]contentPathRow, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
+	ok, err := tableReady(env, "wiki_page_revisions", "id", "content", "knowledge_base_id")
+	if err != nil || !ok {
+		return nil, err
+	}
 	var rows []contentPathRow
-	err := env.DB.Table("wiki_page_revisions").
+	err = env.DB.Table("wiki_page_revisions").
 		Select("id, content").
 		Where("tenant_id = ? AND knowledge_base_id IN ?", env.SourceSpaceTenantID, ids).
 		Order("id").Scan(&rows).Error
@@ -279,8 +287,12 @@ func loadKBConfigPaths(env *Env, ids []string) ([]kbConfigPathRow, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
+	ok, err := tableReady(env, "knowledge_bases", "id", "wiki_config", "extract_config")
+	if err != nil || !ok {
+		return nil, err
+	}
 	var rows []kbConfigPathRow
-	err := env.DB.Table("knowledge_bases").
+	err = env.DB.Table("knowledge_bases").
 		Select("id, wiki_config, extract_config").
 		Where("tenant_id = ? AND id IN ?", env.SourceSpaceTenantID, ids).
 		Order("id").Scan(&rows).Error
