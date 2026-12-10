@@ -44,6 +44,9 @@ type Env struct {
 	SourceModelTenantID uint64
 	// SourceSpaceTenantID 是资源/账号迁移来源空间，默认 10022。
 	SourceSpaceTenantID uint64
+	// OnConflict 是 migrate-models 的重名策略：keep 保留原名，suffix 加确定性后缀。
+	// 空值按 suffix 处理。
+	OnConflict string
 	// ExpectedSchemaVersion 是 preflight 要求的目标库 schema_migrations 版本。
 	// 0 表示未传：PG 默认 139；SQLite 必须显式传，否则 preflight 报错。
 	ExpectedSchemaVersion int64

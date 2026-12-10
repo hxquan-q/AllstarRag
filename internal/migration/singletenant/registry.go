@@ -23,7 +23,8 @@ func DefaultRegistry() *Registry {
 		{
 			Name:        "migrate-models",
 			Title:       "10001 的 41 个 + 10022 的 2 个模型迁到 10024（T15）",
-			Implemented: false,
+			Implemented: true,
+			Run:         RunMigrateModels,
 		},
 		{
 			Name:        "migrate-10022",

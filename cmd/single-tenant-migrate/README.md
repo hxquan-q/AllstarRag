@@ -14,7 +14,8 @@
 5. 旧镜像下执行迁移步骤（`--apply`，逐步执行，失败即停）。
 6. `bootstrap-groups`：全员组 + 部门组 + 现有 KB/agent 绑定。
 7. 部署新镜像（`enabled=true`，ACL 恒生效）。
-8. 启动后 `verify`：残留 SQL=0、逐表计数、向量抽样、登录抽样。
+8. 启动后 `verify`：残留 SQL=0、逐表计数、向量抽样、登录抽样；T15 迁移后另查
+   模型源空间残留=0、目标模型数=原目标+迁移数、每 type 默认≤1、无悬空模型引用。
 9. 只读观察窗口后再放开写。
 
 **回滚截止点 = 快照时刻**：快照之后的写入在回滚时会丢失。回滚 = 恢复 DB/文件/向量 +
@@ -98,6 +99,29 @@
 - 只读命令（preflight/verify/snapshot-check/dry-run）以及**不带 `--apply` 的单步命令**
   在受限账号下仍可运行：读不到 sysid 时描述写 `sysid=<不可读>`，preflight 会把该权限
   问题报 FAIL，verify 可继续做残留检查。`--apply` 仍 fail-closed：identity 为空直接拒绝。
+
+## 4.1 migrate-models（T15）规则
+
+- **范围**：把 10001 与 10022 未删除的模型原地迁到 10024；`models.id` 不变，
+  只更新 `tenant_id`、`name`、`is_default`、`updated_at`。整步在单事务里执行，
+  任一模型影响行数不是 1 就整体回滚，可重跑。
+- **硬保护**：源空间包含 10000、或目标空间是 10000 时直接拒绝。
+  `is_builtin=true` 或 `managed_by` 非空的模型默认跳过；dry-run 会逐条列出
+  跳过原因。若生产库在这些空间里存在此类模型，verify 会把它算作源残留 FAIL，
+  需由队长裁决后再处理。
+- **凭据**：`parameters`（含加密的 APIKey/AppSecret）不在 SELECT/UPDATE 列表里，
+  不解密、不重加密、不打印、不写日志；模型行只改上述四类必要列。
+- **重名**：`models` 没有 name 唯一约束，重名只影响展示。`--on-conflict=suffix`
+  （默认）对与目标空间已有模型同名的迁移模型加确定性后缀 `名称 (源空间 ID)`；
+  `--on-conflict=keep` 保留原名。dry-run 会列出每一处重名与拟用名，不静默覆盖。
+- **默认模型**：以目标空间现有 `is_default=true` 且未删除的模型为准。
+  - 目标已有该 `type` 默认 → 迁移模型一律 `is_default=false`；
+  - 目标没有该 `type` 默认 → 按 `(tenant_id, id)` 稳定顺序保留一个迁移模型为默认；
+  - 其余迁移模型 `is_default=false`。
+- **幂等/断点**：迁移按源 `tenant_id` 取行，已迁走的模型不会再匹配；事务提交后
+  若步骤标记未写成 `completed`，重跑源空间为空即视为已完成（0 迁移）。
+- **步骤 metadata**：只写计数，包括源/目标数量、迁移数、跳过（builtin/managed）、
+  重名与改名数、默认设置/保留/清除数、重名策略标记。
 
 ## 5. 10000/10024 硬保护
 

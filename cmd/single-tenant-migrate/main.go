@@ -21,7 +21,7 @@ const usage = `用法：single-tenant-migrate <命令> [参数]
   snapshot-check    校验快照清单/目录（--snapshot 必填，只读）
   dry-run           按顺序打印全部迁移计划（不写任何数据）
   verify            残留 SQL=0、逐表计数、向量抽样（只读）
-  migrate-models    10001+10022 模型 → 10024（T15 占位）
+  migrate-models    10001+10022 模型 → 10024（T15）
   migrate-10022     10022 资源/KB/agent 重归属（T16 占位）
   bootstrap-groups  全员组/部门组与绑定（T17 占位）
   merge-users       账号并入 10024（T17 占位）
@@ -39,6 +39,9 @@ const usage = `用法：single-tenant-migrate <命令> [参数]
   --expected-schema-version <n>
                       preflight 要求的 schema_migrations 版本；
                       PG 未传时默认 139，SQLite 必须显式传
+  --on-conflict <keep|suffix>
+                      migrate-models 重名策略：默认 suffix 加「(源空间)」后缀，
+                      keep 保留原名（models 无 name 唯一约束）
 
 工具不会自动执行应用迁移；preflight 发现版本不符会停下并提示。
 
@@ -58,6 +61,7 @@ type options struct {
 	resume                bool
 	confirmDB             string
 	expectedSchemaVersion int64
+	onConflict            string
 }
 
 func main() {
@@ -111,6 +115,8 @@ func parseOptions(command string, args []string) (*options, error) {
 		"--apply 必填；PG 为 host:port/dbname@<完整 system_identifier>，SQLite 为绝对路径")
 	fs.Int64Var(&opts.expectedSchemaVersion, "expected-schema-version", 0,
 		"preflight 要求的 schema_migrations 版本（PG 默认 139；SQLite 必填）")
+	fs.StringVar(&opts.onConflict, "on-conflict", "",
+		"migrate-models 重名策略：keep 或 suffix（默认 suffix）")
 	if err := fs.Parse(args); err != nil {
 		return nil, err
 	}
@@ -142,6 +148,7 @@ func newEnv(opts *options, command string) *singletenant.Env {
 		SourceModelTenantID:   singletenant.DefaultSourceModelTenantID,
 		SourceSpaceTenantID:   singletenant.DefaultSourceSpaceTenantID,
 		ExpectedSchemaVersion: opts.expectedSchemaVersion,
+		OnConflict:            opts.onConflict,
 	}
 }
 
