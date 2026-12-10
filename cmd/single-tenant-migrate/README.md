@@ -1,0 +1,105 @@
+# single-tenant-migrate（P4 迁移工具）
+
+单租户合并（10001/10022 → 10024，删除其余空间）的迁移骨架。默认 dry-run；只有显式
+`--apply` 才写数据。所有迁移步骤共用 `single_tenant_migration_steps` 标记表，已完成
+步骤跳过，失败/中断可重跑，失败即停。
+
+## 1. 执行顺序（AC-34）
+
+1. **快照**：DB dump、globals、MinIO/文件目录、SHA256 清单；Qdrant 环境另加快照。
+2. `snapshot-check --snapshot <路径>`：校验存在、可读、非空、校验和清单格式。
+3. **停写**：暂停应用写请求与同步调度；避开 03:00；确认 Qdrant 无写入。
+4. 旧镜像下执行迁移步骤（`--apply`，逐步执行，失败即停）。
+5. `bootstrap-groups`：全员组 + 部门组 + 现有 KB/agent 绑定。
+6. 部署新镜像（`enabled=true`，ACL 恒生效）。
+7. 启动后 `verify`：残留 SQL=0、逐表计数、向量抽样、登录抽样。
+8. 只读观察窗口后再放开写。
+
+**回滚截止点 = 快照时刻**：快照之后的写入在回滚时会丢失。回滚 = 恢复 DB/文件/向量 +
+`single_tenant.enabled=false` + 回滚旧镜像；**关闭开关不会恢复已删除的数据**。
+
+## 2. 停写 / 恢复检查清单
+
+停写前：
+
+- [ ] 快照已完成，`snapshot-check` 通过（记录清单路径与 SHA256 条目数）。
+- [ ] 应用写请求已暂停（网关/维护页/只读模式任一）。
+- [ ] 云之家同步调度已暂停；当前时间不在 03:00 前后。
+- [ ] `RETRIEVE_DRIVER` 与实际向量存储一致（8084 为 `postgres`，向量在 DB）。
+- [ ] 目标库 `schema_migrations` 已到 000140（或允许工具自动迁移）。
+- [ ] 执行账号只连演练/目标库，不连生产库。
+
+恢复写入前：
+
+- [ ] `verify` 残留全为 0，向量抽样可读。
+- [ ] 新镜像已启动，登录抽样通过。
+- [ ] 只读观察窗口内无异常。
+- [ ] 记录本次运行的步骤标记（`single_tenant_migration_steps`）。
+
+## 3. 快照清单
+
+`--snapshot` 可以指向目录（自动识别）或 JSON 清单：
+
+```json
+{
+  "created_at": "2026-12-10T16:00:00+08:00",
+  "db_dump": "db/weknora.dump",
+  "globals": "globals.sql",
+  "files_dir": "minio",
+  "sha256_manifest": "SHA256SUMS",
+  "vector": {
+    "driver": "qdrant",
+    "directory": "qdrant",
+    "collections": ["weknora_embeddings_1024"]
+  }
+}
+```
+
+- 相对路径按清单所在目录解析。
+- 目录自动识别：`*.dump/*.sql/*.tar*`、`globals*`、`minio|files|storage|data` 目录、
+  `SHA256SUMS*/*sha256*/*.checksum*`。
+- `RETRIEVE_DRIVER` 含 `qdrant` 时，清单必须列出 `vector.collections`；工具会连现有
+  Qdrant 客户端逐 collection 抽样。`postgres` 驱动的向量在 DB dump 内，不单独要求。
+- `snapshot-check` 只校验快照，不做备份本身（备份由运维执行）。
+
+## 4. 步骤标记与幂等
+
+表结构（`migrations/versioned/000140`、`migrations/sqlite/000057`）：
+
+| 列 | 含义 |
+|---|---|
+| `step` | 步骤键，主键，禁止改名 |
+| `status` | `running` / `completed` / `failed` |
+| `started_at` / `finished_at` | 起止时间 |
+| `error` | 失败原因（截断 2000 字符） |
+| `metadata` | 计数 JSON（只写计数，不写敏感字段） |
+
+- `completed`：再次运行跳过。
+- `failed` / `running`（上次中断）：按可重跑继续；步骤实现必须幂等。
+- **dry-run 不写标记表**；只读命令（preflight/snapshot-check/verify）永远不写。
+- `--rerun` 只用于强制重跑单个已完成的迁移步骤。
+
+## 5. 10000/10024 硬保护
+
+- `delete-tenants` 执行前先过 `checkDeletionGuard`：两个空间必须存在。
+- 任何删除目标都要再过 `AssertNotProtected`；命中 10000/10024 直接报错。
+- 删除保护不看 `single_tenant.enabled` 开关。
+
+## 6. 常用命令
+
+```bash
+# dry-run（全部步骤，只读）
+./single-tenant-migrate dry-run --snapshot /backups/.../8084-2026-12-10
+
+# 快照校验（不连库）
+./single-tenant-migrate snapshot-check --snapshot /backups/.../8084-2026-12-10
+
+# 预检 / 验证（只读，需要 DB_DRIVER 等环境变量）
+./single-tenant-migrate preflight
+./single-tenant-migrate verify
+
+# 实际执行某一步（可重复执行，按标记表断点续跑）
+./single-tenant-migrate migrate-models --apply
+```
+
+所有命令都从**仓库根目录**运行（迁移文件路径 `migrations/versioned` 相对于工作目录）。

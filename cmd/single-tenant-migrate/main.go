@@ -1,0 +1,160 @@
+// single-tenant-migrate 是单租户 P4 的迁移工具骨架。
+//
+// 默认是 dry-run：只打印计划与计数，不写业务数据、不写步骤标记表。
+// 只有显式 --apply 才会写；迁移类步骤按步骤标记表断点续跑。
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+
+	singletenant "github.com/Tencent/WeKnora/internal/migration/singletenant"
+)
+
+const usage = `用法：single-tenant-migrate <命令> [参数]
+
+命令：
+  preflight         预检 10000/10024、源空间、目标计数与唯一冲突（只读）
+  snapshot-check    校验快照清单/目录（--snapshot 必填，只读）
+  dry-run           按顺序打印全部迁移计划（不写任何数据）
+  verify            残留 SQL=0、逐表计数、向量抽样（只读）
+  migrate-models    10001+10022 模型 → 10024（T15 占位）
+  migrate-10022     10022 资源/KB/agent 重归属（T16 占位）
+  bootstrap-groups  全员组/部门组与绑定（T17 占位）
+  merge-users       账号并入 10024（T17 占位）
+  transfer-owner    owner 交接（T17 占位）
+  delete-tenants    删除 10000/10024 之外的空间（T18 占位，硬保护）
+
+参数：
+  --apply             实际写入；缺省为 dry-run
+  --dry-run           显式 dry-run（与 --apply 互斥）
+  --snapshot <path>   快照清单 JSON 或备份目录
+  --rerun             强制重跑已完成的单个迁移步骤
+  --skip-migrations   apply 时不自动执行数据库迁移
+
+环境变量（不打印密码）：
+  DB_DRIVER=postgres|sqlite，DB_HOST/DB_PORT/DB_USER/DB_PASSWORD/DB_NAME，
+  DB_PATH（sqlite），RETRIEVE_DRIVER，QDRANT_HOST/QDRANT_PORT/QDRANT_API_KEY。
+
+执行顺序：快照 → snapshot-check → 停写 → 迁移 → bootstrap → 新镜像 → verify。
+回滚截止点 = 快照时刻，之后的写入会丢失；关开关不恢复已删数据。
+`
+
+type options struct {
+	apply          bool
+	dryRun         bool
+	snapshot       string
+	rerun          bool
+	skipMigrations bool
+}
+
+func main() {
+	if err := run(os.Args[1:]); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return
+		}
+		fmt.Fprintf(os.Stderr, "错误：%v\n", err)
+		os.Exit(1)
+	}
+}
+
+func run(args []string) error {
+	if len(args) == 0 {
+		printUsage()
+		return flag.ErrHelp
+	}
+	command := args[0]
+	if command == "help" || command == "-h" || command == "--help" {
+		printUsage()
+		return nil
+	}
+	opts, err := parseOptions(command, args[1:])
+	if err != nil {
+		return err
+	}
+	if opts.apply && opts.dryRun {
+		return fmt.Errorf("--apply 与 --dry-run 不能同时使用")
+	}
+	registry := singletenant.DefaultRegistry()
+	if err := rejectUnknownOrUnimplemented(registry, command); err != nil {
+		return err
+	}
+	env := newEnv(opts, command)
+	if command == "snapshot-check" {
+		_, err := singletenant.RunSnapshotCheck(context.Background(), env)
+		return err
+	}
+	return runWithDB(registry, command, opts, env)
+}
+
+func parseOptions(command string, args []string) (*options, error) {
+	fs := flag.NewFlagSet(command, flag.ContinueOnError)
+	opts := &options{}
+	fs.BoolVar(&opts.apply, "apply", false, "实际写入（缺省 dry-run）")
+	fs.BoolVar(&opts.dryRun, "dry-run", false, "显式 dry-run，不写任何数据")
+	fs.StringVar(&opts.snapshot, "snapshot", "", "快照清单 JSON 或备份目录")
+	fs.BoolVar(&opts.rerun, "rerun", false, "强制重跑已完成的单个迁移步骤")
+	fs.BoolVar(&opts.skipMigrations, "skip-migrations", false, "不自动执行数据库迁移")
+	if err := fs.Parse(args); err != nil {
+		return nil, err
+	}
+	return opts, nil
+}
+
+func rejectUnknownOrUnimplemented(registry *singletenant.Registry, command string) error {
+	if command == "dry-run" {
+		return nil
+	}
+	step, ok := registry.Find(command)
+	if !ok {
+		printUsage()
+		return fmt.Errorf("未知命令 %q", command)
+	}
+	if !step.Implemented {
+		return fmt.Errorf("命令 %s 尚未实现（%s），本轮只登记执行位", command, step.Title)
+	}
+	return nil
+}
+
+func newEnv(opts *options, command string) *singletenant.Env {
+	return &singletenant.Env{
+		Out:                 os.Stdout,
+		DryRun:              command == "dry-run" || !opts.apply,
+		SnapshotPath:        opts.snapshot,
+		TargetTenantID:      singletenant.ProtectedTenantIDMain,
+		SourceModelTenantID: singletenant.DefaultSourceModelTenantID,
+		SourceSpaceTenantID: singletenant.DefaultSourceSpaceTenantID,
+		SkipMigrations:      opts.skipMigrations,
+	}
+}
+
+func runWithDB(registry *singletenant.Registry, command string, opts *options, env *singletenant.Env) error {
+	needsMigrations := opts.apply && !isReadOnly(command)
+	db, dialect, err := singletenant.OpenDB(opts.skipMigrations || !needsMigrations)
+	if err != nil {
+		return err
+	}
+	env.DB, env.Dialect = db, dialect
+	runOpts := singletenant.RunOptions{}
+	if command != "dry-run" {
+		runOpts.Only = command
+		runOpts.Rerun = opts.rerun
+	}
+	return registry.Run(context.Background(), env, runOpts)
+}
+
+func isReadOnly(command string) bool {
+	switch command {
+	case "preflight", "snapshot-check", "verify", "dry-run":
+		return true
+	default:
+		return false
+	}
+}
+
+func printUsage() {
+	fmt.Fprint(os.Stderr, usage)
+}
