@@ -12,11 +12,13 @@
 3. **停写**：暂停应用写请求与同步调度；避开 03:00；确认 Qdrant 无写入。
 4. `preflight`：确认 schema 版本（默认 139）、10000/10024、源空间、计数与冲突。
 5. 旧镜像下执行迁移步骤（`--apply`，逐步执行，失败即停）。
-6. `bootstrap-groups`：全员组 + 部门组 + 现有 KB/agent 绑定。
+6. `bootstrap-groups`：全员组 + 现有 KB/agent 与迁入 KB 绑定（T16）。
 7. 部署新镜像（`enabled=true`，ACL 恒生效）。
 8. 启动后 `verify`：残留 SQL=0、逐表计数、向量抽样、登录抽样；T15 迁移后另查
    可迁移模型源残留=0（内置/managed/软删单列跳过，不算残留）、目标模型数=原目标+
-   迁移数、每 type 默认≤1、无悬空模型引用、10024 资源只引用 10024/10000 模型。
+   迁移数、每 type 默认≤1、无悬空模型引用、10024 资源只引用 10024/10000 模型；
+   T16 另查 10022 资源残留=0、KB ID/逐表计数一致、仍引用 10022 路径前缀的值=0、
+   agent 依赖无悬空、全员组存在且未绑定权限组的 KB=0。
 9. 只读观察窗口后再放开写。
 
 **回滚截止点 = 快照时刻**：快照之后的写入在回滚时会丢失。回滚 = 恢复 DB/文件/向量 +
@@ -132,6 +134,44 @@
   缺失时严格 FAIL，只有源可迁移残留与目标模型数都为 0 才降为 WARN。
 - **引用租户一致性**：verify 要求 10024 资源（KB、agent、空间默认设置、automation、
   记忆向量等已知引用面，含 T16 将迁入的）引用的模型属于 10024 或 10000，否则 FAIL。
+
+## 4.2 migrate-10022（T16）规则
+
+- **范围**：10022 的 1 个 KB、文档、切片、切片图片/修订、tag、resource/resource_binding、
+  2 个自定义 agent 原地改归属到 10024；`knowledge_base_id` 与各业务 ID 不变。
+  sessions/messages 不迁，留在 10022 随 T18 删除；10022 的内置 agent 行跳过（10024 已有）。
+- **物理文件**：用现有存储抽象把 `knowledges.file_path`、`resources.physical_path`、
+  `chunks.image_info`/`chunk_images` 图片、wiki 页面正文里的 10022 前缀对象流式复制到
+  10024 前缀，回读校验字节数后再在**单事务**内切换 DB 路径；`resources.location_hash`
+  用与生产相同的 sha256 算法按新路径重算。**旧对象不删除**，留给 T18 清理 10022 前缀，
+  便于回滚。
+- **幂等/断点**：复制全部成功后才开事务；中途失败 DB 不变，重跑会重新复制（可能留下
+  未引用的 10024 副本，不影响一致性）。事务提交后源空间已无待迁行，重跑为 0 迁移。
+- **存储后端**：不复制 `storage_backends` 配置；KB/资源统一指向 10024 的默认/System
+  存储后端。KB 的 `vector_store_id` 为空时保持 env store；非空时按同名或唯一同引擎
+  实例映射到 10024，找不到就拒绝静默改指向。
+- **agent 依赖**：2 个自定义 agent 的 sandbox/MCP/skill 引用若在 10022，随 agent 一起
+  重归属；10024 找不到的引用在 dry-run 列出、verify FAIL。`agent_shares` 按真实复合
+  外键先暂存后重建，`source_tenant_id` 改为 10024；`tenant_disabled_shared_agents`
+  同步搬运并处理主键冲突。
+- **日志**：迁移期间静音应用存储日志，只输出计数/表名/对象数，不打印完整路径或凭据。
+
+## 4.3 bootstrap-groups（T16）规则
+
+- 幂等创建 10024 的「全员」组（`is_all_members=true`）；已存在则复用。
+- 把 10024 现有 KB/自定义 agent 与本次迁入的人力 KB 绑定到全员组；只补缺失绑定，
+  不写 `permission_group_members`，因此不覆盖部门组的同步成员。
+- verify 输出「10024 下未绑定任何权限组的 KB 数」，迁移后必须为 0。
+
+## 4.4 T16 verify 路径前缀检查
+
+`verify` 会动态枚举真实 schema 中所有 path/url/文件/图片/配置正文列（并补充
+`chunks.image_info`、`wiki_config`、`custom_agents.config`、wiki 正文等 JSON 列），
+统计仍包含 `10022` 路径段的值：
+
+- T16 通过要求 `总引用值 = 0`；
+- 同一函数也返回「非源空间行」计数，T18 删除 10022 前缀对象前必须为 0（可复用
+  `CountTenantPrefixReferences`）。
 
 ## 5. 10000/10024 硬保护
 
