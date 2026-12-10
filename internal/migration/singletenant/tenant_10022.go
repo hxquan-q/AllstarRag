@@ -95,7 +95,6 @@ func RunMigrate10022(ctx context.Context, env *Env) (StepResult, error) {
 	return applyTenant10022(ctx, env, plan, mover)
 }
 
-
 func buildTenant10022Plan(env *Env) (*tenant10022Plan, error) {
 	plan := &tenant10022Plan{
 		Tables:      map[string]tablePlan{},

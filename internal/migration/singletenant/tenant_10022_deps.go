@@ -197,6 +197,7 @@ func modelRefMissing(env *Env, modelID string) (bool, error) {
 	}
 	return n == 0, nil
 }
+
 func parseAgentDependencies(rows []agentRow) agentDependencies {
 	deps := agentDependencies{}
 	seen := map[string]map[string]bool{

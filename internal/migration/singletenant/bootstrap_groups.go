@@ -141,7 +141,8 @@ func excludeMigratedAgents(env *Env, ids []string) ([]string, error) {
 	return out, nil
 }
 
-func listCustomAgentIDs(env *Env) ([]string, error) {	query := env.DB.Table("custom_agents").Where("tenant_id = ?", env.TargetTenantID)
+func listCustomAgentIDs(env *Env) ([]string, error) {
+	query := env.DB.Table("custom_agents").Where("tenant_id = ?", env.TargetTenantID)
 	if hasDeleted, err := tableHasColumn(env, "custom_agents", "deleted_at"); err != nil {
 		return nil, err
 	} else if hasDeleted {
