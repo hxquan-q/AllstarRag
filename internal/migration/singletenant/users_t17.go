@@ -290,7 +290,7 @@ func classifyT17User(plan *t17MergePlan, user *t17UserRow, rows []t17Membership,
 		plan.skipped = append(plan.skipped, t17Skip{user.ID, skipReason})
 		return
 	}
-	from10022 := containsTenant(oldActive, envSourceSpaceTenantID())
+	from10022 := t17ContainsTenant(oldActive, envSourceSpaceTenantID())
 	desired := t17RoleViewer
 	if from10022 || user.IsSystemAdmin {
 		desired = t17RoleAdmin
@@ -324,7 +324,7 @@ func classifyT17User(plan *t17MergePlan, user *t17UserRow, rows []t17Membership,
 
 func envSourceSpaceTenantID() uint64 { return DefaultSourceSpaceTenantID }
 
-func containsTenant(rows []t17Membership, tenantID uint64) bool {
+func t17ContainsTenant(rows []t17Membership, tenantID uint64) bool {
 	for _, row := range rows {
 		if row.TenantID == tenantID {
 			return true
