@@ -85,15 +85,24 @@ func deleteOneTenantDB(env *Env, tenantID uint64) (map[string]int64, error) {
 			return nil, err
 		}
 	}
-	res := env.DB.Exec("DELETE FROM tenants WHERE id = ?", tenantID)
-	if res.Error != nil {
-		return nil, fmt.Errorf("删除空间 %d 的 tenants 行失败：%w", tenantID, res.Error)
-	}
-	counts["tenants"] += res.RowsAffected
 	return counts, nil
 }
 
-// deleteChildByParentRows 按父表归属删除无 tenant_id 的子表。
+// deleteTenantRow 最后删除 tenants 行；行不存在（重跑）也算成功。
+func deleteTenantRow(env *Env, tenantID uint64, counts map[string]int64) error {
+	res := env.DB.Exec("DELETE FROM tenants WHERE id = ?", tenantID)
+	if res.Error != nil {
+		return fmt.Errorf("删除空间 %d 的 tenants 行失败：%w", tenantID, res.Error)
+	}
+	counts["tenants"] += res.RowsAffected
+	return nil
+}
+
+// deleteChildBatchSize 是子表按父键分批删除的每批父键数，避免单条 DELETE
+// 长时间持锁或触发 statement_timeout。
+const deleteChildBatchSize = 500
+
+// deleteChildByParentRows 按父表归属分批删除无 tenant_id 的子表。
 func deleteChildByParentRows(env *Env, tenantID uint64, counts map[string]int64) error {
 	for _, spec := range deleteChildByParent {
 		ready, err := tableReady(env, spec.child, spec.column)
@@ -110,36 +119,52 @@ func deleteChildByParentRows(env *Env, tenantID uint64, counts map[string]int64)
 		if !parentReady {
 			continue
 		}
-		query := fmt.Sprintf("DELETE FROM %s WHERE %s IN (SELECT id FROM %s WHERE tenant_id = ?)",
-			quoteIdentifier(env, spec.child), quoteIdentifier(env, spec.column),
-			quoteIdentifier(env, spec.parent))
-		res := env.DB.Exec(query, tenantID)
-		if res.Error != nil {
-			return fmt.Errorf("删除 %s（父表 %s）失败：%w", spec.child, spec.parent, res.Error)
+		if err := deleteChildBatches(env, spec.child, spec.column, spec.parent, tenantID, counts); err != nil {
+			return err
 		}
-		counts[spec.child] += res.RowsAffected
 	}
 	return deleteKnowledgeTagRelations(env, tenantID, counts)
+}
+
+// deleteChildBatches 按 parent.id 键集分页，分批删除 child.column IN 父键。
+func deleteChildBatches(
+	env *Env, child, column, parent string, tenantID uint64, counts map[string]int64,
+) error {
+	after := ""
+	for {
+		var ids []string
+		query := env.DB.Table(parent).Select("id").Where("tenant_id = ?", tenantID)
+		if after != "" {
+			query = query.Where("id > ?", after)
+		}
+		if err := query.Order("id").Limit(deleteChildBatchSize).Pluck("id", &ids).Error; err != nil {
+			return fmt.Errorf("读取 %s 父键失败：%w", parent, err)
+		}
+		if len(ids) == 0 {
+			return nil
+		}
+		res := env.DB.Exec("DELETE FROM "+quoteIdentifier(env, child)+
+			" WHERE "+quoteIdentifier(env, column)+" IN ?", ids)
+		if res.Error != nil {
+			return fmt.Errorf("删除 %s（父表 %s）失败：%w", child, parent, res.Error)
+		}
+		counts[child] += res.RowsAffected
+		after = ids[len(ids)-1]
+	}
 }
 
 // deleteKnowledgeTagRelations 的知识标签关系表有两个父表，分别按知识和标签归属清。
 func deleteKnowledgeTagRelations(env *Env, tenantID uint64, counts map[string]int64) error {
 	ready, err := tableReady(env, "knowledge_tag_relations", "knowledge_id", "tag_id")
-	if err != nil {
+	if err != nil || !ready {
 		return err
 	}
-	if !ready {
-		return nil
+	if err := deleteChildBatches(env, "knowledge_tag_relations", "knowledge_id",
+		"knowledges", tenantID, counts); err != nil {
+		return err
 	}
-	query := `DELETE FROM knowledge_tag_relations
-        WHERE knowledge_id IN (SELECT id FROM knowledges WHERE tenant_id = ?)
-           OR tag_id IN (SELECT id FROM knowledge_tags WHERE tenant_id = ?)`
-	res := env.DB.Exec(query, tenantID, tenantID)
-	if res.Error != nil {
-		return fmt.Errorf("删除 knowledge_tag_relations 失败：%w", res.Error)
-	}
-	counts["knowledge_tag_relations"] += res.RowsAffected
-	return nil
+	return deleteChildBatches(env, "knowledge_tag_relations", "tag_id",
+		"knowledge_tags", tenantID, counts)
 }
 
 // deleteSpecialTenantRows 处理归属列不是 tenant_id 的表。

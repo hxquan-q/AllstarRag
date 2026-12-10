@@ -45,7 +45,9 @@ type tenantDeletePlan struct {
 	AllIDs              []uint64
 	Digest              string
 	OrphanUsers         int64
+	OrphanRows          []orphanUser
 	DuplicateMemberRows int64
+	CrossTenant         map[string]int64
 	Notes               []string
 }
 
@@ -86,58 +88,71 @@ func RunDeleteTenants(ctx context.Context, env *Env) (StepResult, error) {
 		"delete-tenants 完成；该步骤不可逆，回滚只能靠快照恢复")}, nil
 }
 
-// buildTenantDeletePlan 读取除 10000/10024 外的空间，生成删除清单与指纹。
+// buildTenantDeletePlan 读取除 10000/10024 外的空间，合并已存在的子步骤记录，
+// 生成删除清单与指纹。合并子步骤是为了失败/重跑时已删空间仍能按原清单继续。
 func buildTenantDeletePlan(env *Env) (*tenantDeletePlan, error) {
 	rows, err := loadDeleteTenantRows(env)
 	if err != nil {
 		return nil, err
 	}
-	plan := &tenantDeletePlan{}
-	plan.AllIDs = make([]uint64, 0, len(rows))
+	byID := make(map[uint64]deleteTenantRow, len(rows))
 	for _, row := range rows {
-		plan.AllIDs = append(plan.AllIDs, row.ID)
+		byID[row.ID] = row
 	}
-	sort.Slice(plan.AllIDs, func(i, j int) bool { return plan.AllIDs[i] < plan.AllIDs[j] })
-	plan.Digest = deleteTargetsDigest(plan.AllIDs)
-	if len(rows) == 0 {
-		plan.Notes = append(plan.Notes, "没有待删空间：除 10000/10024 外已无空间")
-		return plan, nil
-	}
-	orphan, err := countOrphanUsers(env, plan.AllIDs)
+	subIDs, err := loadDeleteSubStepIDs(env)
 	if err != nil {
 		return nil, err
 	}
-	plan.OrphanUsers = orphan
-	for _, row := range rows {
+	for _, id := range subIDs {
+		if _, ok := byID[id]; !ok {
+			byID[id] = deleteTenantRow{ID: id}
+		}
+	}
+	plan := &tenantDeletePlan{CrossTenant: map[string]int64{}}
+	for id := range byID {
+		plan.AllIDs = append(plan.AllIDs, id)
+	}
+	sort.Slice(plan.AllIDs, func(i, j int) bool { return plan.AllIDs[i] < plan.AllIDs[j] })
+	plan.Digest = deleteTargetsDigest(plan.AllIDs)
+	if len(byID) == 0 {
+		plan.Notes = append(plan.Notes, "没有待删空间：除 10000/10024 外已无空间")
+		return plan, nil
+	}
+	plan.OrphanUsers, plan.OrphanRows, err = loadOrphanUsers(env)
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range plan.AllIDs {
+		row := byID[id]
 		target := tenantDeleteTarget{
-			ID:           row.ID,
+			ID:           id,
 			Name:         row.Name,
 			PreCounts:    map[string]int64{},
-			ObjectPrefix: strconv.FormatUint(row.ID, 10) + "/",
+			ObjectPrefix: strconv.FormatUint(id, 10) + "/",
 		}
 		for _, table := range deleteTableProbeTables {
-			n, err := countTenantOwnedRows(env, table, row.ID)
+			n, err := countTenantOwnedRows(env, table, id)
 			if err != nil {
 				return nil, err
 			}
 			target.PreCounts[table] = n
 		}
-		stores, notes, err := resolveTargetObjectStores(env, row.ID)
+		stores, notes, err := resolveTargetObjectStores(env, id)
 		if err != nil {
 			return nil, err
 		}
 		target.Stores = stores
 		plan.Notes = append(plan.Notes, notes...)
-		kbIDs, err := loadTargetKnowledgeBaseIDs(env, row.ID)
-		if err != nil {
+		if kbIDs, err := loadTargetKnowledgeBaseIDs(env, id); err != nil {
 			return nil, err
+		} else {
+			target.VectorKBIDs = kbIDs
 		}
-		target.VectorKBIDs = kbIDs
 		plan.Targets = append(plan.Targets, target)
 	}
 	if plan.OrphanUsers > 0 {
 		plan.Notes = append(plan.Notes, fmt.Sprintf(
-			"[gate] 孤儿账号 %d 个（被 T17 跳过、home 仍落在待删空间）；"+
+			"[gate] 孤儿账号 %d 个（home 为空或落在非保护空间）；"+
 				"apply 必须传 --accept-orphan-users=%d 才能继续",
 			plan.OrphanUsers, plan.OrphanUsers))
 	}
@@ -157,7 +172,35 @@ func buildTenantDeletePlan(env *Env) (*tenantDeletePlan, error) {
 	for _, key := range sortedKeys(stopPlan) {
 		plan.Notes = append(plan.Notes, fmt.Sprintf("[stop] %s=%d", key, stopPlan[key]))
 	}
+	crossPlan, err := planCrossTenantDeletes(env, plan.AllIDs)
+	if err != nil {
+		return nil, err
+	}
+	plan.CrossTenant = crossPlan
+	for _, key := range sortedKeys(crossPlan) {
+		plan.Notes = append(plan.Notes, fmt.Sprintf("[cross] %s=%d", key, crossPlan[key]))
+	}
 	return plan, nil
+}
+
+// loadDeleteSubStepIDs 读取已存在的 delete-tenants:<id> 子步骤，供失败重跑并回。
+func loadDeleteSubStepIDs(env *Env) ([]uint64, error) {
+	if !env.StepsTableExists() {
+		return nil, nil
+	}
+	var steps []string
+	if err := env.DB.Table(StepsTable).Where("step LIKE ?", deleteSubStepPrefix+"%").
+		Pluck("step", &steps).Error; err != nil {
+		return nil, fmt.Errorf("读取删除子步骤失败：%w", err)
+	}
+	var ids []uint64
+	for _, step := range steps {
+		id, err := strconv.ParseUint(strings.TrimPrefix(step, deleteSubStepPrefix), 10, 64)
+		if err == nil {
+			ids = append(ids, id)
+		}
+	}
+	return ids, nil
 }
 
 type deleteTenantRow struct {
@@ -188,7 +231,11 @@ func countTenantOwnedRows(env *Env, table string, tenantID uint64) (int64, error
 		return 0, err
 	}
 	if hasTenant {
-		return countTableForTenantMust(env, table, tenantID)
+		n, ok, err := countTableForTenant(env, table, tenantID)
+		if err != nil || !ok {
+			return 0, err
+		}
+		return n, nil
 	}
 	switch table {
 	case "embeddings":
@@ -198,17 +245,6 @@ func countTenantOwnedRows(env *Env, table string, tenantID uint64) (int64, error
 	default:
 		return 0, nil
 	}
-}
-
-func countTableForTenantMust(env *Env, table string, tenantID uint64) (int64, error) {
-	n, ok, err := countTableForTenant(env, table, tenantID)
-	if err != nil {
-		return 0, err
-	}
-	if !ok {
-		return 0, nil
-	}
-	return n, nil
 }
 
 func countRowsByParent(env *Env, child, column, parent string, tenantID uint64) (int64, error) {
@@ -258,6 +294,9 @@ func tenantDeletePlanCounts(plan *tenantDeletePlan) map[string]int64 {
 	for _, id := range plan.AllIDs {
 		counts[targetMetaPrefix+strconv.FormatUint(id, 10)] = 1
 	}
+	for key, value := range plan.CrossTenant {
+		counts["cross_"+key] = value
+	}
 	return counts
 }
 
@@ -279,11 +318,12 @@ func printTenantDeletePlan(env *Env, plan *tenantDeletePlan) {
 		env.Logf("%s", note)
 	}
 	if plan.OrphanUsers > 0 {
-		ids, err := orphanUserList(env, plan.AllIDs, 50)
-		if err == nil {
-			for _, id := range ids {
-				env.Logf("[orphan] %s", id)
+		for _, row := range plan.OrphanRows {
+			home := "NULL"
+			if row.Home != nil {
+				home = strconv.FormatInt(*row.Home, 10)
 			}
+			env.Logf("[orphan] %s home=%s %s", maskUserIdentifier(row.ID), home, row.Status)
 		}
 	}
 }

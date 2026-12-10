@@ -44,7 +44,7 @@ func (c objectStoreConfig) host() string {
 
 func (c objectStoreConfig) describe() string {
 	if c.Provider == "local" {
-		return "local base=" + c.LocalBase
+		return "local"
 	}
 	return fmt.Sprintf("%s host=%s bucket=%s", c.Provider, c.host(), c.Bucket)
 }
@@ -62,9 +62,11 @@ func resolveTargetObjectStores(
 	if exists, err := tableExists(env, "storage_backends"); err != nil {
 		return nil, nil, err
 	} else if exists {
-		if loaded, err := loadStorageBackends(env.DB); err == nil {
-			backends = loaded
+		loaded, err := loadStorageBackends(env.DB)
+		if err != nil {
+			return nil, nil, err
 		}
+		backends = loaded
 	}
 	var selected []types.StorageBackend
 	targetHasBackend := false
@@ -143,8 +145,13 @@ func resolveLocalStorageBase(pathPrefix string) string {
 // 只剩 10024 默认后端与环境后端可解析。
 func resolveVerifyObjectStores(env *Env) ([]objectStoreConfig, []string, error) {
 	var backends []types.StorageBackend
-	loaded, err := loadStorageBackends(env.DB)
-	if err == nil {
+	if exists, err := tableExists(env, "storage_backends"); err != nil {
+		return nil, nil, err
+	} else if exists {
+		loaded, err := loadStorageBackends(env.DB)
+		if err != nil {
+			return nil, nil, err
+		}
 		backends = loaded
 	}
 	var selected []types.StorageBackend
@@ -179,6 +186,9 @@ func countTenantObjectsOnStores(
 	for _, store := range stores {
 		switch store.Provider {
 		case "local":
+			if _, err := os.Stat(store.LocalBase); err != nil {
+				return total, fmt.Errorf("本地存储根目录不可用：%w", err)
+			}
 			dir := filepath.Join(store.LocalBase, strconv.FormatUint(tenantID, 10))
 			if _, err := os.Stat(dir); os.IsNotExist(err) {
 				continue
@@ -237,6 +247,9 @@ func purgeTargetObjects(
 }
 
 func purgeLocalPrefix(store objectStoreConfig, tenantID uint64) (int64, int64, error) {
+	if _, err := os.Stat(store.LocalBase); err != nil {
+		return 0, 0, fmt.Errorf("本地存储根目录不可用：%w", err)
+	}
 	dir := filepath.Join(store.LocalBase, strconv.FormatUint(tenantID, 10))
 	if _, err := secutils.SafePathUnderBase(store.LocalBase, dir); err != nil {
 		return 0, 0, fmt.Errorf("本地存储空间 %d 目录不安全：%w", tenantID, err)
@@ -351,9 +364,7 @@ func removeMinioBatch(
 		channel <- object
 	}
 	close(channel)
-	for result := range client.RemoveObjects(ctx, bucket, channel, minio.RemoveObjectsOptions{
-		GovernanceBypass: true,
-	}) {
+	for result := range client.RemoveObjects(ctx, bucket, channel, minio.RemoveObjectsOptions{}) {
 		if result.Err == nil {
 			continue
 		}

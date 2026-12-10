@@ -193,29 +193,20 @@ func checkT18Organizations(env *Env, report *preflightReport) error {
 func checkT18Orphans(env *Env, report *preflightReport, meta map[string]int64) error {
 	found := meta[orphanFoundKey]
 	accepted := meta[orphanAcceptedKey]
+	actual, _, err := loadOrphanUsers(env)
+	if err != nil {
+		return err
+	}
 	status := checkPass
-	detail := fmt.Sprintf("找到 %d，显式接受 %d", found, accepted)
-	if found != accepted {
+	detail := fmt.Sprintf("删除前 %d，接受 %d，删除后 %d", found, accepted, actual)
+	if found != accepted || actual != accepted {
 		status = checkFail
 		detail += "；数量不一致"
 	}
 	report.count(orphanFoundKey, found)
 	report.count(orphanAcceptedKey, accepted)
+	report.count("t18_orphans_after", actual)
 	report.add("T18 孤儿账号", status, detail)
-
-	var dangling int64
-	if err := env.DB.Raw(`SELECT COUNT(*) FROM users
-        WHERE tenant_id IS NOT NULL AND tenant_id NOT IN ? AND deleted_at IS NULL`,
-		ProtectedTenantIDs).Scan(&dangling).Error; err != nil {
-		return fmt.Errorf("统计悬空 home 失败：%w", err)
-	}
-	report.count("t18_users_dangling_home", dangling)
-	status = checkPass
-	detail = fmt.Sprintf("悬空 home %d（接受 %d）", dangling, accepted)
-	if dangling > accepted {
-		status = checkFail
-	}
-	report.add("T18 users home 指针", status, detail)
 	return nil
 }
 
@@ -263,12 +254,26 @@ func checkT18Objects(
 	return nil
 }
 
+// crossTenantChangedTables 是 T18 会合法改动的保护空间表（清理跨租户共享/组织/
+// 收藏置顶），不参与「10000/10024 行数不变」对账。
+var crossTenantChangedTables = map[string]bool{
+	"kb_shares":                   true,
+	"agent_shares":                true,
+	"tenant_disabled_shared_agents": true,
+	"organizations":               true,
+	"organization_tenant_members": true,
+	"organization_members":        true,
+	"organization_join_requests":  true,
+	"user_resource_favorites":     true,
+	"user_kb_pins":                true,
+}
+
 func checkT18ProtectedCounts(env *Env, report *preflightReport, meta map[string]int64) error {
 	mismatches := int64(0)
 	checked := int64(0)
 	for key, expected := range meta {
 		tenantID, table, ok := parseProtectedCountKey(key)
-		if !ok {
+		if !ok || crossTenantChangedTables[table] {
 			continue
 		}
 		var actual int64

@@ -9,22 +9,30 @@ import (
 	"github.com/Tencent/WeKnora/internal/types"
 )
 
-// applyTenantDeletions 执行删除：先清理重复成员与跨租户共享，再逐空间
-// 「停写 → DB 删除 → 对象前缀清理」，每个空间完成写一条子步骤标记。
-// 任一步失败即停；重跑跳过已完成的子步骤。
+// applyTenantDeletions 执行删除：先记录孤儿审计、清理重复成员与跨租户共享，
+// 再逐空间「停写 → 向量 → 对象 → DB 子表 → 审计 → 最后删 tenants 行」。
+// 每个空间完成写一条子步骤标记；任一步失败即停，重跑跳过已完成空间。
 func applyTenantDeletions(
 	ctx context.Context, env *Env, plan *tenantDeletePlan,
 ) (deleted map[string]int64, err error) {
 	deleted = map[string]int64{}
-	if env.AcceptOrphanUsers != plan.OrphanUsers {
-		return nil, fmt.Errorf("孤儿账号数量在执行期间发生变化（计划 %d，当前 %d），请重新 dry-run",
-			plan.OrphanUsers, env.AcceptOrphanUsers)
+	if len(plan.Targets) == 0 {
+		if err := env.ensureNoIncompleteDeleteSubSteps(); err != nil {
+			return nil, err
+		}
+		return deleted, nil
+	}
+	if err := writeOrphanAudits(env, plan.OrphanRows); err != nil {
+		return nil, err
 	}
 	cleaned, err := applyMemberDuplicateCleanup(env)
 	if err != nil {
 		return nil, err
 	}
 	deleted["member_duplicates_removed"] = cleaned
+	if err := captureProtectedCounts(env, deleted); err != nil {
+		return nil, err
+	}
 	cross, err := deleteCrossTenantRefs(env, plan.AllIDs)
 	if err != nil {
 		return nil, err
@@ -32,14 +40,8 @@ func applyTenantDeletions(
 	for key, value := range cross {
 		deleted[key] = value
 	}
-	if err := captureProtectedCounts(env, deleted); err != nil {
-		return nil, err
-	}
 	for _, target := range plan.Targets {
 		subStep := deleteSubStepPrefix + strconv.FormatUint(target.ID, 10)
-		if err := env.requireDeleteSubTables(); err != nil {
-			return nil, err
-		}
 		rec, err := env.loadStep(subStep)
 		if err != nil {
 			return nil, err
@@ -56,8 +58,17 @@ func applyTenantDeletions(
 			_ = env.markFailed(subStep, err)
 			return nil, fmt.Errorf("空间 %d 删除失败，已停止：%w", target.ID, err)
 		}
-		if raw, marshalErr := json.Marshal(spaceCounts); marshalErr == nil {
-			_ = env.markCompleted(subStep, string(raw))
+		for _, kbID := range target.VectorKBIDs {
+			spaceCounts["kb_id_"+kbID] = 1
+		}
+		spaceCounts["object_prefix_"+strconv.FormatUint(target.ID, 10)] = 1
+		raw, marshalErr := json.Marshal(spaceCounts)
+		if marshalErr != nil {
+			_ = env.markFailed(subStep, marshalErr)
+			return nil, fmt.Errorf("空间 %d 步骤计数序列化失败：%w", target.ID, marshalErr)
+		}
+		if err := env.markCompleted(subStep, string(raw)); err != nil {
+			return nil, err
 		}
 		for key, value := range spaceCounts {
 			deleted[key] += value
@@ -66,32 +77,50 @@ func applyTenantDeletions(
 	return deleted, nil
 }
 
-// requireDeleteSubTables 在 apply 前确认删除依赖的核心表存在。
-func (env *Env) requireDeleteSubTables() error {
-	for _, name := range []string{"tenants", "audit_logs"} {
-		exists, err := tableExists(env, name)
-		if err != nil {
-			return err
+// ensureNoIncompleteDeleteSubSteps 在 0 目标时拒绝把 running/failed 子步骤当作完成。
+func (env *Env) ensureNoIncompleteDeleteSubSteps() error {
+	if !env.StepsTableExists() {
+		return nil
+	}
+	var steps []string
+	if err := env.DB.Table(StepsTable).
+		Where("step LIKE ? AND status IN ?", deleteSubStepPrefix+"%",
+			[]string{StepStatusRunning, StepStatusFailed}).
+		Pluck("step", &steps).Error; err != nil {
+		return fmt.Errorf("读取未完成删除子步骤失败：%w", err)
+	}
+	if len(steps) > 0 {
+		return fmt.Errorf("仍有未完成的删除子步骤 %v；确认无其他进程后加 --resume 重试",
+			steps)
+	}
+	return nil
+}
+
+// writeOrphanAudits 在删除前把接受的孤儿清单（ID/状态/原 home）写入审计。
+func writeOrphanAudits(env *Env, orphans []orphanUser) error {
+	for _, orphan := range orphans {
+		tenantID := uint64(0)
+		home := "NULL"
+		if orphan.Home != nil {
+			home = strconv.FormatInt(*orphan.Home, 10)
+			if *orphan.Home > 0 {
+				tenantID = uint64(*orphan.Home)
+			}
 		}
-		if !exists {
-			return fmt.Errorf("delete-tenants 缺少表 %s；preflight 要求 schema 已到预期版本", name)
+		details := map[string]string{"status": orphan.Status, "home": home}
+		if err := writeAuditEntry(env, tenantID, "tenant.orphan_accepted", orphan.ID, details); err != nil {
+			return err
 		}
 	}
 	return nil
 }
 
-// deleteOneTenant 对一个空间执行停写、DB 删除、对象前缀清理与审计。
+// deleteOneTenant 对一个空间执行停写、向量/对象清理、DB 删除、审计，
+// 最后由调用方删除 tenants 行。
 func deleteOneTenant(ctx context.Context, env *Env, target tenantDeleteTarget) (map[string]int64, error) {
 	counts := map[string]int64{}
 	if err := stopWritesForTenant(env, target.ID, counts); err != nil {
 		return nil, err
-	}
-	dbCounts, err := deleteOneTenantDB(env, target.ID)
-	if err != nil {
-		return nil, err
-	}
-	for key, value := range dbCounts {
-		counts[key] += value
 	}
 	vectorCounts, err := purgeTargetVectors(ctx, target.VectorKBIDs)
 	if err != nil {
@@ -107,7 +136,17 @@ func deleteOneTenant(ctx context.Context, env *Env, target tenantDeleteTarget) (
 	for key, value := range objectCounts {
 		counts[key] += value
 	}
+	dbCounts, err := deleteOneTenantDB(env, target.ID)
+	if err != nil {
+		return nil, err
+	}
+	for key, value := range dbCounts {
+		counts[key] += value
+	}
 	if err := writeTenantDeleteAudit(env, target.ID, counts); err != nil {
+		return nil, err
+	}
+	if err := deleteTenantRow(env, target.ID, counts); err != nil {
 		return nil, err
 	}
 	return counts, nil
@@ -245,7 +284,38 @@ func deleteCrossTenantRefs(env *Env, targets []uint64) (map[string]int64, error)
 		return nil, err
 	}
 	counts["owned_organizations"] = orgs
+	if err := deleteTargetKBFavorites(env, targets, counts); err != nil {
+		return nil, err
+	}
 	return counts, nil
+}
+
+// deleteTargetKBFavorites 清理其他租户对待删 KB 的收藏/置顶（保护空间引用已在门禁拒绝）。
+func deleteTargetKBFavorites(env *Env, targets []uint64, counts map[string]int64) error {
+	targetKBs, err := countTargetKBIDs(env, targets)
+	if err != nil || len(targetKBs) == 0 {
+		return err
+	}
+	if ready, err := tableReady(env, "user_resource_favorites", "resource_id"); err != nil {
+		return err
+	} else if ready {
+		res := env.DB.Exec("DELETE FROM user_resource_favorites "+
+			"WHERE resource_type = 'kb' AND resource_id IN ?", targetKBs)
+		if res.Error != nil {
+			return fmt.Errorf("删除 KB 收藏失败：%w", res.Error)
+		}
+		counts["kb_favorites"] = res.RowsAffected
+	}
+	if ready, err := tableReady(env, "user_kb_pins", "kb_id"); err != nil {
+		return err
+	} else if ready {
+		res := env.DB.Exec("DELETE FROM user_kb_pins WHERE kb_id IN ?", targetKBs)
+		if res.Error != nil {
+			return fmt.Errorf("删除 KB 置顶失败：%w", res.Error)
+		}
+		counts["kb_pins"] = res.RowsAffected
+	}
+	return nil
 }
 
 // deleteOwnedOrganizations 逐个删除 owner_tenant_id 落在待删空间的组织。
@@ -323,20 +393,31 @@ func captureProtectedCounts(env *Env, counts map[string]int64) error {
 
 // writeTenantDeleteAudit 写一条空间删除审计（tenant_id 保留原空间语义）。
 func writeTenantDeleteAudit(env *Env, tenantID uint64, counts map[string]int64) error {
-	payload, _ := json.Marshal(counts)
+	return writeAuditEntry(env, tenantID, "tenant.purged", "", counts)
+}
+
+// writeAuditEntry 是 T18 审计的统一入口；details 只写计数/状态，不写凭据。
+func writeAuditEntry(
+	env *Env, tenantID uint64, action, targetUserID string, details any,
+) error {
+	payload, err := json.Marshal(details)
+	if err != nil {
+		return err
+	}
 	entry := &types.AuditLog{
-		TenantID:    tenantID,
-		ActorUserID: "system",
-		ActorRole:   "system_admin",
-		Action:      types.AuditAction("tenant.purged"),
-		TargetType:  "tenant",
-		TargetID:    strconv.FormatUint(tenantID, 10),
-		Outcome:     types.AuditOutcomeSuccess,
-		Details:     types.JSON(payload),
-		CreatedAt:   utcNow(),
+		TenantID:     tenantID,
+		ActorUserID:  "system",
+		ActorRole:    "system_admin",
+		Action:       types.AuditAction(action),
+		TargetType:   "tenant",
+		TargetID:     strconv.FormatUint(tenantID, 10),
+		TargetUserID: targetUserID,
+		Outcome:      types.AuditOutcomeSuccess,
+		Details:      types.JSON(payload),
+		CreatedAt:    utcNow(),
 	}
 	if err := env.DB.Table("audit_logs").Create(entry).Error; err != nil {
-		return fmt.Errorf("写空间删除审计失败：%w", err)
+		return fmt.Errorf("写审计 %s 失败：%w", action, err)
 	}
 	return nil
 }

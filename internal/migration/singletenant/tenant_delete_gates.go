@@ -6,12 +6,28 @@ import (
 	"strings"
 )
 
+// orphanUser 是一个被显式接受的孤儿账号。Home 为 nil 表示 home 为空。
+type orphanUser struct {
+	ID     string
+	Home   *int64
+	Status string
+}
+
 // runTenantDeleteGates 是 apply 前的全部只读门禁；任一失败即停止，不写任何数据。
 func runTenantDeleteGates(ctx context.Context, env *Env, plan *tenantDeletePlan) error {
+	if err := gatePrerequisiteSteps(env); err != nil {
+		return err
+	}
+	if err := requireDeleteSchema(env); err != nil {
+		return err
+	}
 	for _, target := range plan.Targets {
 		if err := AssertNotProtected(target.ID); err != nil {
 			return err
 		}
+	}
+	if err := gateSupportedProviders(plan); err != nil {
+		return err
 	}
 	if err := gateConfirmStorage(env, plan); err != nil {
 		return err
@@ -26,6 +42,66 @@ func runTenantDeleteGates(ctx context.Context, env *Env, plan *tenantDeletePlan)
 		return err
 	}
 	return gateActiveMembership(env)
+}
+
+// gatePrerequisiteSteps 要求前置迁移步骤全部完成，避免漏跑后直接删掉
+// 人力 KB / 41 个模型 / 账号。
+func gatePrerequisiteSteps(env *Env) error {
+	steps := []string{
+		"migrate-models", "migrate-10022", "bootstrap-groups", "merge-users", "transfer-owner",
+	}
+	for _, name := range steps {
+		rec, err := env.loadStep(name)
+		if err != nil {
+			return err
+		}
+		if rec == nil || rec.Status != StepStatusCompleted {
+			return fmt.Errorf("前置步骤 %s 未完成；delete-tenants 拒绝执行（先跑完迁移链）", name)
+		}
+	}
+	return nil
+}
+
+// requireDeleteSchema 要求真实 schema 具备删除依赖的表/列；缺任何一项直接 FAIL。
+func requireDeleteSchema(env *Env) error {
+	required := [][2]string{
+		{"tenants", "id"},
+		{"users", "id"},
+		{"users", "tenant_id"},
+		{"users", "deleted_at"},
+		{"tenant_members", "user_id"},
+		{"tenant_members", "tenant_id"},
+		{"tenant_members", "status"},
+		{"tenant_members", "deleted_at"},
+		{"knowledge_bases", "tenant_id"},
+		{"knowledges", "tenant_id"},
+		{"sessions", "tenant_id"},
+		{"audit_logs", "tenant_id"},
+	}
+	for _, item := range required {
+		ready, err := tableReady(env, item[0], item[1])
+		if err != nil {
+			return err
+		}
+		if !ready {
+			return fmt.Errorf("delete-tenants 缺少表/列 %s.%s；preflight 要求 schema 已到预期版本",
+				item[0], item[1])
+		}
+	}
+	return nil
+}
+
+// gateSupportedProviders 在门禁阶段拒绝非 local/minio 的存储，避免 DB 删完才报错。
+func gateSupportedProviders(plan *tenantDeletePlan) error {
+	for _, target := range plan.Targets {
+		for _, store := range target.Stores {
+			if store.Provider != "local" && store.Provider != "minio" {
+				return fmt.Errorf("空间 %d 的存储 provider %s 不支持按前缀删除；"+
+					"请先用该 provider 工具清理 %s 后重跑", target.ID, store.Provider, target.ObjectPrefix)
+			}
+		}
+	}
+	return nil
 }
 
 // gateConfirmStorage 要求所有待删空间的存储主机与 --confirm-storage 一致，
@@ -64,8 +140,7 @@ func gateConfirmStorage(env *Env, plan *tenantDeletePlan) error {
 	return nil
 }
 
-// gatePrefixReferences 要求「非待删行」仍引用待删空间路径前缀的数量为 0，
-// 直接复用 T16 的 CountTenantPrefixReferences（含无 tenant_id 的正文表）。
+// gatePrefixReferences 要求「非待删行」仍引用待删空间路径前缀的数量为 0。
 func gatePrefixReferences(ctx context.Context, env *Env, plan *tenantDeletePlan) error {
 	for _, target := range plan.Targets {
 		report, err := CountTenantPrefixReferences(ctx, env, target.ID, plan.AllIDs)
@@ -92,7 +167,7 @@ func gateOrphanUsers(env *Env, plan *tenantDeletePlan) error {
 }
 
 // gateReferenceConsistency 要求 10024 资源只引用 10024/10000 的模型与 10024 KB，
-// 且待删资源不存在「被保护空间共享引用」的跨租户行。
+// 且不存在「待删空间共享资源被保护空间消费」的跨租户行。
 func gateReferenceConsistency(env *Env, plan *tenantDeletePlan) error {
 	report := &preflightReport{counts: map[string]int64{}}
 	if err := checkModelTenantConsistency(env, report); err != nil {
@@ -108,10 +183,10 @@ func gateReferenceConsistency(env *Env, plan *tenantDeletePlan) error {
 	if err := gateCrossTenantShares(env, plan.AllIDs); err != nil {
 		return err
 	}
-	return nil
+	return gateProtectedKBBreakage(env, plan.AllIDs)
 }
 
-// gateCrossTenantShares 防止删掉被保护空间仍在共享引用的资源。
+// gateCrossTenantShares 检查待删空间共享出去、且 10024/10000 是组织成员的共享。
 func gateCrossTenantShares(env *Env, targets []uint64) error {
 	checks := []struct {
 		label  string
@@ -123,16 +198,16 @@ func gateCrossTenantShares(env *Env, targets []uint64) error {
 			parent: "knowledge_bases",
 			query: `SELECT COUNT(*) FROM kb_shares s
                 WHERE s.source_tenant_id IN ?
-                  AND EXISTS (SELECT 1 FROM knowledge_bases kb
-                      WHERE kb.id = s.knowledge_base_id AND kb.tenant_id IN ?)`,
+                  AND EXISTS (SELECT 1 FROM organization_tenant_members m
+                      WHERE m.organization_id = s.organization_id AND m.tenant_id IN ?)`,
 		},
 		{
 			label:  "agent_shares",
 			parent: "custom_agents",
 			query: `SELECT COUNT(*) FROM agent_shares s
                 WHERE s.source_tenant_id IN ?
-                  AND EXISTS (SELECT 1 FROM custom_agents a
-                      WHERE a.id = s.agent_id AND a.tenant_id IN ?)`,
+                  AND EXISTS (SELECT 1 FROM organization_tenant_members m
+                      WHERE m.organization_id = s.organization_id AND m.tenant_id IN ?)`,
 		},
 	}
 	for _, check := range checks {
@@ -144,39 +219,89 @@ func gateCrossTenantShares(env *Env, targets []uint64) error {
 		if err != nil {
 			return err
 		}
-		if !exists || !parentExists {
+		orgReady, err := tableReady(env, "organization_tenant_members", "organization_id", "tenant_id")
+		if err != nil {
+			return err
+		}
+		if !exists || !parentExists || !orgReady {
 			continue
 		}
 		var n int64
-		args := shareArgs(targets)
-		if err := env.DB.Raw(check.query, args...).Scan(&n).Error; err != nil {
-			return fmt.Errorf("检查 %s 跨租户引用失败：%w", check.label, err)
+		if err := env.DB.Raw(check.query, targets, ProtectedTenantIDs).Scan(&n).Error; err != nil {
+			return fmt.Errorf("检查 %s 跨租户消费失败：%w", check.label, err)
 		}
 		if n > 0 {
-			return fmt.Errorf("%s 有 %d 行被保护空间引用待删资源；先解除共享再删除", check.label, n)
+			return fmt.Errorf("%s 有 %d 行：待删空间共享的资源仍被 10000/10024 组织消费；"+
+				"先解除共享或迁移资源再删除", check.label, n)
 		}
 	}
 	return nil
 }
 
-// shareArgs 生成「保护空间 in ?」与「待删空间 in ?」两组参数。
-func shareArgs(targets []uint64) []any {
-	return []any{ProtectedTenantIDs, targets}
-}
-
-// gateActiveMembership 确认 10000/10024 的 active 成员按 (user_id) 唯一，
-// 避免重复行让后续按用户查询产生歧义。
-func gateActiveMembership(env *Env) error {
-	for _, tenantID := range ProtectedTenantIDs {
-		exists, err := tableExists(env, "tenant_members")
+// gateProtectedKBBreakage 要求 10024 的会话/IM/数据源/收藏/置顶不引用待删 KB。
+func gateProtectedKBBreakage(env *Env, targets []uint64) error {
+	targetKBs, err := countTargetKBIDs(env, targets)
+	if err != nil {
+		return err
+	}
+	if len(targetKBs) == 0 {
+		return nil
+	}
+	checks := []struct {
+		label  string
+		table  string
+		column string
+		scope  string
+	}{
+		{"会话引用待删 KB", "sessions", "knowledge_base_id", "tenant_id"},
+		{"IM 渠道引用待删 KB", "im_channels", "knowledge_base_id", "tenant_id"},
+		{"数据源引用待删 KB", "data_sources", "knowledge_base_id", "tenant_id"},
+		{"收藏引用待删 KB", "user_resource_favorites", "resource_id", "tenant_id"},
+		{"置顶引用待删 KB", "user_kb_pins", "kb_id", "tenant_id"},
+	}
+	for _, check := range checks {
+		ready, err := tableReady(env, check.table, check.column, check.scope)
 		if err != nil {
 			return err
 		}
-		if !exists {
-			return fmt.Errorf("tenant_members 表不存在；preflight 要求 schema 已到预期版本")
+		if !ready {
+			continue
 		}
+		query := "SELECT COUNT(*) FROM " + quoteIdentifier(env, check.table) +
+			" WHERE " + quoteIdentifier(env, check.scope) + " IN ? AND " +
+			quoteIdentifier(env, check.column) + " IN ?"
+		if check.table == "user_resource_favorites" {
+			query += " AND resource_type = 'kb'"
+		}
+		var n int64
+		if err := env.DB.Raw(query, ProtectedTenantIDs, targetKBs).Scan(&n).Error; err != nil {
+			return fmt.Errorf("检查 %s 失败：%w", check.label, err)
+		}
+		if n > 0 {
+			return fmt.Errorf("10000/10024 有 %d 处%s；先迁移或清理引用再删除", n, check.label)
+		}
+	}
+	return nil
+}
+
+func countTargetKBIDs(env *Env, targets []uint64) ([]string, error) {
+	ready, err := tableReady(env, "knowledge_bases", "id", "tenant_id")
+	if err != nil || !ready {
+		return nil, err
+	}
+	var ids []string
+	if err := env.DB.Table("knowledge_bases").Where("tenant_id IN ?", targets).
+		Pluck("id", &ids).Error; err != nil {
+		return nil, fmt.Errorf("读取待删 KB ID 失败：%w", err)
+	}
+	return ids, nil
+}
+
+// gateActiveMembership 确认 10000/10024 的 active 成员按 (user_id) 唯一。
+func gateActiveMembership(env *Env) error {
+	for _, tenantID := range ProtectedTenantIDs {
 		var duplicates int64
-		err = env.DB.Raw(`SELECT COUNT(*) FROM (
+		err := env.DB.Raw(`SELECT COUNT(*) FROM (
             SELECT user_id FROM tenant_members
             WHERE tenant_id = ? AND status = 'active' AND deleted_at IS NULL
             GROUP BY user_id HAVING COUNT(*) > 1) d`, tenantID).Scan(&duplicates).Error
@@ -191,50 +316,62 @@ func gateActiveMembership(env *Env) error {
 	return nil
 }
 
-// countOrphanUsers 统计被 T17 跳过、home 仍落在待删空间的账号：
-// 非软删用户且没有 10000/10024 的 active 成员关系。精简 schema 缺列时按 0 处理。
-func countOrphanUsers(env *Env, targets []uint64) (int64, error) {
-	if len(targets) == 0 {
-		return 0, nil
-	}
-	usersReady, err := tableReady(env, "users", "id", "tenant_id")
-	if err != nil || !usersReady {
-		return 0, err
-	}
-	conditions := []string{"u.tenant_id IN ?"}
-	args := []any{targets}
-	hasDeleted, err := tableHasColumn(env, "users", "deleted_at")
+// orphanUsersFilter 是孤儿账号的统一口径：home 为空或不在 10000/10024、
+// 未软删、且没有 10000/10024 的 active 成员关系。
+const orphanUsersFilter = ` FROM users u
+    WHERE (u.tenant_id IS NULL OR u.tenant_id NOT IN ?)
+      AND u.deleted_at IS NULL
+      AND NOT EXISTS (
+          SELECT 1 FROM tenant_members m
+          WHERE m.user_id = u.id AND m.tenant_id IN ?
+            AND m.status = 'active' AND m.deleted_at IS NULL)`
+
+// loadOrphanUsers 返回孤儿账号数量与明细（供 dry-run/审计）。
+func loadOrphanUsers(env *Env) (int64, []orphanUser, error) {
+	ready, err := tableReady(env, "users", "id", "tenant_id", "deleted_at")
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
-	if hasDeleted {
-		conditions = append(conditions, "u.deleted_at IS NULL")
-	}
-	membersReady, err := tableReady(env, "tenant_members", "user_id", "tenant_id", "status")
+	membersReady, err := tableReady(env, "tenant_members",
+		"user_id", "tenant_id", "status", "deleted_at")
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
-	if membersReady {
-		memberConditions := []string{
-			"m.user_id = u.id", "m.tenant_id IN ?", "m.status = 'active'",
-		}
-		hasMemberDeleted, err := tableHasColumn(env, "tenant_members", "deleted_at")
-		if err != nil {
-			return 0, err
-		}
-		if hasMemberDeleted {
-			memberConditions = append(memberConditions, "m.deleted_at IS NULL")
-		}
-		conditions = append(conditions, "NOT EXISTS (SELECT 1 FROM tenant_members m WHERE "+
-			strings.Join(memberConditions, " AND ")+")")
-		args = append(args, ProtectedTenantIDs)
+	if !ready || !membersReady {
+		return 0, nil, nil
 	}
-	var n int64
-	query := "SELECT COUNT(*) FROM users u WHERE " + strings.Join(conditions, " AND ")
-	if err := env.DB.Raw(query, args...).Scan(&n).Error; err != nil {
-		return 0, fmt.Errorf("统计孤儿账号失败：%w", err)
+	var count int64
+	if err := env.DB.Raw("SELECT COUNT(*)"+orphanUsersFilter,
+		ProtectedTenantIDs, ProtectedTenantIDs).Scan(&count).Error; err != nil {
+		return 0, nil, fmt.Errorf("统计孤儿账号失败：%w", err)
 	}
-	return n, nil
+	hasActive, err := tableHasColumn(env, "users", "is_active")
+	if err != nil {
+		return 0, nil, err
+	}
+	selectActive := "1"
+	if hasActive {
+		selectActive = "CASE WHEN u.is_active THEN 1 ELSE 0 END"
+	}
+	var rows []struct {
+		ID       string
+		TenantID *int64
+		Active   int
+	}
+	query := "SELECT u.id, u.tenant_id, " + selectActive +
+		" AS active" + orphanUsersFilter + " ORDER BY u.id"
+	if err := env.DB.Raw(query, ProtectedTenantIDs, ProtectedTenantIDs).Scan(&rows).Error; err != nil {
+		return 0, nil, fmt.Errorf("读取孤儿账号失败：%w", err)
+	}
+	orphans := make([]orphanUser, 0, len(rows))
+	for _, row := range rows {
+		status := "inactive"
+		if row.Active == 1 {
+			status = "active"
+		}
+		orphans = append(orphans, orphanUser{ID: row.ID, Home: row.TenantID, Status: status})
+	}
+	return count, orphans, nil
 }
 
 // countSoftDeletedDuplicateMembers 统计「active + 软删」重复成员行（软删副本数）。
@@ -245,11 +382,7 @@ func countSoftDeletedDuplicateMembers(env *Env, tenantID uint64) (int64, error) 
 		return 0, err
 	}
 	var n int64
-	err = env.DB.Raw(`SELECT COUNT(*) FROM tenant_members
-        WHERE tenant_id = ? AND deleted_at IS NOT NULL
-          AND user_id IN (
-              SELECT user_id FROM tenant_members
-              WHERE tenant_id = ? AND status = 'active' AND deleted_at IS NULL)`,
+	err = env.DB.Raw("SELECT COUNT(*) FROM tenant_members WHERE "+duplicateMemberPredicate,
 		tenantID, tenantID).Scan(&n).Error
 	if err != nil {
 		return 0, fmt.Errorf("统计 10024 重复成员行失败：%w", err)
@@ -257,13 +390,15 @@ func countSoftDeletedDuplicateMembers(env *Env, tenantID uint64) (int64, error) 
 	return n, nil
 }
 
+// duplicateMemberPredicate 是重复成员统计与清理共用的唯一条件。
+const duplicateMemberPredicate = `tenant_id = ? AND deleted_at IS NOT NULL
+    AND user_id IN (
+        SELECT user_id FROM tenant_members
+        WHERE tenant_id = ? AND status = 'active' AND deleted_at IS NULL)`
+
 // applyMemberDuplicateCleanup 删除 10024 中与 active 行重复的软删成员行。
 func applyMemberDuplicateCleanup(env *Env) (int64, error) {
-	res := env.DB.Exec(`DELETE FROM tenant_members
-        WHERE tenant_id = ? AND deleted_at IS NOT NULL
-          AND user_id IN (
-              SELECT user_id FROM tenant_members
-              WHERE tenant_id = ? AND status = 'active' AND deleted_at IS NULL)`,
+	res := env.DB.Exec("DELETE FROM tenant_members WHERE "+duplicateMemberPredicate,
 		ProtectedTenantIDMain, ProtectedTenantIDMain)
 	if res.Error != nil {
 		return 0, fmt.Errorf("清理 10024 重复成员行失败：%w", res.Error)
@@ -271,49 +406,70 @@ func applyMemberDuplicateCleanup(env *Env) (int64, error) {
 	return res.RowsAffected, nil
 }
 
-// orphanUserList 返回脱敏后的孤儿账号标识，供 dry-run 列出（最多 limit 个）。
-func orphanUserList(env *Env, targets []uint64, limit int) ([]string, error) {
-	usersReady, err := tableReady(env, "users", "id", "tenant_id")
-	if err != nil || !usersReady {
-		return nil, err
+// planCrossTenantDeletes 是 dry-run 的跨租户清理计数。
+func planCrossTenantDeletes(env *Env, targets []uint64) (map[string]int64, error) {
+	counts := map[string]int64{}
+	shares := []struct{ key, table string }{
+		{"kb_shares", "kb_shares"},
+		{"agent_shares", "agent_shares"},
+		{"disabled_shares", "tenant_disabled_shared_agents"},
 	}
-	conditions := []string{"u.tenant_id IN ?"}
-	args := []any{targets}
-	hasDeleted, err := tableHasColumn(env, "users", "deleted_at")
-	if err != nil {
-		return nil, err
-	}
-	if hasDeleted {
-		conditions = append(conditions, "u.deleted_at IS NULL")
-	}
-	membersReady, err := tableReady(env, "tenant_members", "user_id", "tenant_id", "status")
-	if err != nil {
-		return nil, err
-	}
-	if membersReady {
-		memberConditions := []string{
-			"m.user_id = u.id", "m.tenant_id IN ?", "m.status = 'active'",
-		}
-		hasMemberDeleted, err := tableHasColumn(env, "tenant_members", "deleted_at")
+	for _, item := range shares {
+		exists, err := tableExists(env, item.table)
 		if err != nil {
 			return nil, err
 		}
-		if hasMemberDeleted {
-			memberConditions = append(memberConditions, "m.deleted_at IS NULL")
+		if !exists {
+			continue
 		}
-		conditions = append(conditions, "NOT EXISTS (SELECT 1 FROM tenant_members m WHERE "+
-			strings.Join(memberConditions, " AND ")+")")
-		args = append(args, ProtectedTenantIDs)
+		var n int64
+		if err := env.DB.Table(item.table).Where("source_tenant_id IN ?", targets).
+			Count(&n).Error; err != nil {
+			return nil, fmt.Errorf("统计 %s 失败：%w", item.table, err)
+		}
+		counts[item.key] = n
 	}
-	args = append(args, limit)
-	var ids []string
-	query := "SELECT u.id FROM users u WHERE " + strings.Join(conditions, " AND ") +
-		" ORDER BY u.id LIMIT ?"
-	if err := env.DB.Raw(query, args...).Scan(&ids).Error; err != nil {
-		return nil, fmt.Errorf("读取孤儿账号失败：%w", err)
+	if orgs, err := countOwnedOrganizations(env, targets); err == nil {
+		counts["organizations"] = orgs
+	} else {
+		return nil, err
 	}
-	for index := range ids {
-		ids[index] = maskUserIdentifier(ids[index])
+	if targetKBs, err := countTargetKBIDs(env, targets); err == nil && len(targetKBs) > 0 {
+		if n, err := countTableIn(env, "user_resource_favorites", "resource_id", targetKBs); err == nil {
+			counts["kb_favorites"] = n
+		} else {
+			return nil, err
+		}
+		if n, err := countTableIn(env, "user_kb_pins", "kb_id", targetKBs); err == nil {
+			counts["kb_pins"] = n
+		} else {
+			return nil, err
+		}
 	}
-	return ids, nil
+	return counts, nil
+}
+
+func countOwnedOrganizations(env *Env, targets []uint64) (int64, error) {
+	ready, err := tableReady(env, "organizations", "owner_tenant_id")
+	if err != nil || !ready {
+		return 0, err
+	}
+	var n int64
+	if err := env.DB.Table("organizations").Where("owner_tenant_id IN ?", targets).
+		Count(&n).Error; err != nil {
+		return 0, fmt.Errorf("统计待删组织失败：%w", err)
+	}
+	return n, nil
+}
+
+func countTableIn(env *Env, table, column string, values []string) (int64, error) {
+	ready, err := tableReady(env, table, column)
+	if err != nil || !ready {
+		return 0, err
+	}
+	var n int64
+	if err := env.DB.Table(table).Where(column+" IN ?", values).Count(&n).Error; err != nil {
+		return 0, fmt.Errorf("统计 %s 失败：%w", table, err)
+	}
+	return n, nil
 }
