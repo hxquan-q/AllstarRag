@@ -306,7 +306,7 @@ func deleteTargetKBFavorites(env *Env, targets []uint64, counts map[string]int64
 		return err
 	} else if ready {
 		res := env.DB.Exec("DELETE FROM user_resource_favorites "+
-			"WHERE resource_type = 'kb' AND resource_id IN ?", targetKBs)
+			"WHERE resource_type IN ('kb', 'knowledge_base') AND resource_id IN ?", targetKBs)
 		if res.Error != nil {
 			return fmt.Errorf("删除 KB 收藏失败：%w", res.Error)
 		}

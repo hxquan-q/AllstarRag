@@ -271,7 +271,7 @@ func gateProtectedKBBreakage(env *Env, targets []uint64) error {
 			" WHERE " + quoteIdentifier(env, check.scope) + " IN ? AND " +
 			quoteIdentifier(env, check.column) + " IN ?"
 		if check.table == "user_resource_favorites" {
-			query += " AND resource_type = 'kb'"
+			query += " AND resource_type IN ('kb', 'knowledge_base')"
 		}
 		var n int64
 		if err := env.DB.Raw(query, ProtectedTenantIDs, targetKBs).Scan(&n).Error; err != nil {
