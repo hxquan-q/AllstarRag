@@ -19,21 +19,15 @@ const (
 	qdrantMaxCollections    = 20
 )
 
-type qdrantSample struct {
-	SampledPoints          int64
-	DistinctKnowledgeBases int64
-	MissingKnowledgeBase   int64
-	MissingPayload         int64
-}
-
-// checkVectors 按 RETRIEVE_DRIVER 做向量抽样：postgres 直接查库，qdrant 用现有客户端。
+// checkVectors 按 RETRIEVE_DRIVER 做向量检查：postgres 抽样查库，
+// qdrant 用现有客户端按 collection 统计非保留 KB 的残留。
 func checkVectors(ctx context.Context, env *Env, report *preflightReport) {
 	drivers := retrieveDrivers()
 	if drivers["postgres"] {
 		checkPostgresVectors(env, report)
 	}
 	if drivers["qdrant"] {
-		checkQdrantVectors(ctx, report)
+		checkQdrantVectors(ctx, env, report)
 	}
 	if !drivers["postgres"] && !drivers["qdrant"] {
 		report.add("向量抽样", checkWarn, "RETRIEVE_DRIVER 未包含 postgres/qdrant，跳过")
@@ -51,19 +45,6 @@ func checkPostgresVectors(env *Env, report *preflightReport) {
 		return
 	}
 	report.count("embeddings_total", total)
-	residual, err := residualEmbeddings(env)
-	if err != nil {
-		report.add("向量残留", checkFail, err.Error())
-		return
-	}
-	report.count("embeddings_residual", residual)
-	status := checkPass
-	if residual > 0 {
-		status = checkFail
-	}
-	report.add("向量残留", status,
-		fmt.Sprintf("embeddings=%d（按未保留空间的 knowledge_id 统计）", residual))
-
 	var rows []embeddingSample
 	err = env.DB.Table("embeddings").
 		Select("source_id, knowledge_id, knowledge_base_id, dimension").
@@ -84,18 +65,6 @@ type embeddingSample struct {
 	Dimension       int    `gorm:"column:dimension"`
 }
 
-func residualEmbeddings(env *Env) (int64, error) {
-	var n int64
-	err := env.DB.Table("embeddings").
-		Where("knowledge_id IN (?)", env.DB.Table("knowledges").Select("id").
-			Where("tenant_id NOT IN ?", ProtectedTenantIDs)).
-		Count(&n).Error
-	if err != nil {
-		return 0, fmt.Errorf("统计向量残留失败：%w", err)
-	}
-	return n, nil
-}
-
 func dimensions(rows []embeddingSample) []string {
 	seen := map[int]bool{}
 	var out []string
@@ -109,80 +78,86 @@ func dimensions(rows []embeddingSample) []string {
 	return out
 }
 
-func checkQdrantVectors(ctx context.Context, report *preflightReport) {
+func checkQdrantVectors(ctx context.Context, env *Env, report *preflightReport) {
 	client, store, err := newQdrantClientFromEnv()
 	if err != nil {
-		report.add("Qdrant 抽样", checkFail, err.Error())
+		report.add("Qdrant 残留", checkFail, err.Error())
 		return
 	}
 	defer func() { _ = client.Close() }()
 	collections, err := client.ListCollections(ctx)
 	if err != nil {
-		report.add("Qdrant 抽样", checkFail, fmt.Sprintf("列出 collection 失败：%v", err))
+		report.add("Qdrant 残留", checkFail, fmt.Sprintf("列出 collection 失败：%v", err))
 		return
 	}
 	prefix := qdrantCollectionPrefix(store)
 	matched := matchQdrantCollections(prefix, collections)
 	report.count("qdrant_collections", int64(len(matched)))
 	if len(matched) == 0 {
-		report.add("Qdrant 抽样", checkWarn,
+		report.add("Qdrant 残留", checkWarn,
 			fmt.Sprintf("没有匹配 %s_<dimension> 的 collection", prefix))
 		return
 	}
-	report.add("Qdrant 抽样", checkPass,
-		fmt.Sprintf("%d 个 collection：%s", len(matched), strings.Join(matched, ", ")))
+	kbIDs, err := protectedKnowledgeBaseIDs(env)
+	if err != nil {
+		report.add("Qdrant 残留", checkFail, err.Error())
+		return
+	}
+	filter := residualQdrantFilter(kbIDs)
+	totalResidual := int64(0)
 	for index, name := range matched {
 		if index >= qdrantMaxCollections {
 			break
 		}
-		sample, err := sampleQdrantCollectionWithClient(ctx, client, name, qdrantSampleLimit)
+		residual, err := countQdrantResidual(ctx, client, name, filter)
 		if err != nil {
-			report.add("Qdrant 抽样 "+name, checkFail, err.Error())
+			report.add("Qdrant 残留 "+name, checkFail, err.Error())
 			continue
 		}
-		report.add("Qdrant 抽样 "+name, checkPass, fmt.Sprintf(
-			"抽样 %d 点，KB %d 个，缺 knowledge_base_id %d 点",
-			sample.SampledPoints, sample.DistinctKnowledgeBases, sample.MissingKnowledgeBase))
+		totalResidual += residual
+		status := checkPass
+		if residual > 0 {
+			status = checkFail
+		}
+		report.add("Qdrant 残留 "+name, status, fmt.Sprintf("%d 个非保留 KB 向量", residual))
 	}
+	report.count("qdrant_residual", totalResidual)
 }
 
-// sampleQdrantCollection 供 snapshot-check 单独使用：连库后抽样指定 collection。
-func sampleQdrantCollection(ctx context.Context, collection string, limit uint32) (qdrantSample, error) {
-	client, _, err := newQdrantClientFromEnv()
+// protectedKnowledgeBaseIDs 返回保留空间下的 KB id；非保留 KB 的向量视为残留。
+func protectedKnowledgeBaseIDs(env *Env) ([]string, error) {
+	var ids []string
+	err := env.DB.Table("knowledge_bases").
+		Where("tenant_id IN ?", ProtectedTenantIDs).
+		Pluck("id", &ids).Error
 	if err != nil {
-		return qdrantSample{}, err
+		return nil, fmt.Errorf("读取保留空间 KB 失败：%w", err)
 	}
-	defer func() { _ = client.Close() }()
-	return sampleQdrantCollectionWithClient(ctx, client, collection, limit)
+	return ids, nil
 }
 
-func sampleQdrantCollectionWithClient(
-	ctx context.Context, client *qdrant.Client, collection string, limit uint32,
-) (qdrantSample, error) {
-	points, err := client.Scroll(ctx, &qdrant.ScrollPoints{
+func residualQdrantFilter(kbIDs []string) *qdrant.Filter {
+	if len(kbIDs) == 0 {
+		return nil
+	}
+	return &qdrant.Filter{
+		MustNot: []*qdrant.Condition{qdrant.NewMatchKeywords("knowledge_base_id", kbIDs...)},
+	}
+}
+
+func countQdrantResidual(
+	ctx context.Context, client *qdrant.Client, collection string, filter *qdrant.Filter,
+) (int64, error) {
+	exact := true
+	count, err := client.Count(ctx, &qdrant.CountPoints{
 		CollectionName: collection,
-		Limit:          &limit,
-		WithPayload:    qdrant.NewWithPayload(true),
+		Filter:         filter,
+		Exact:          &exact,
 	})
 	if err != nil {
-		return qdrantSample{}, fmt.Errorf("读取 collection %s 失败：%w", collection, err)
+		return 0, fmt.Errorf("统计 collection %s 失败：%w", collection, err)
 	}
-	sample := qdrantSample{SampledPoints: int64(len(points))}
-	bases := map[string]bool{}
-	for _, point := range points {
-		if len(point.Payload) == 0 {
-			sample.MissingPayload++
-			continue
-		}
-		value, ok := point.Payload["knowledge_base_id"]
-		if !ok || value == nil || value.GetStringValue() == "" {
-			sample.MissingKnowledgeBase++
-			continue
-		}
-		bases[value.GetStringValue()] = true
-	}
-	sample.DistinctKnowledgeBases = int64(len(bases))
-	return sample, nil
+	return int64(count), nil
 }
 
 func newQdrantClientFromEnv() (*qdrant.Client, *types.VectorStore, error) {

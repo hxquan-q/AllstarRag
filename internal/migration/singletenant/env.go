@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -31,6 +32,8 @@ type Env struct {
 	Dialect Dialect
 	// DryRun 为 true 时任何步骤都不得写业务数据或步骤标记。
 	DryRun bool
+	// PreMigration 为 true 时（dry-run 整链）残留检查只告警、不判失败。
+	PreMigration bool
 	// Out 是命令输出目标，默认 os.Stdout。
 	Out io.Writer
 	// SnapshotPath 是 --snapshot 传入的文件或目录。
@@ -43,6 +46,8 @@ type Env struct {
 	SourceSpaceTenantID uint64
 	// ExpectedSchemaVersion 是 preflight 要求的目标库 schema_migrations 版本。
 	ExpectedSchemaVersion int64
+	// SQLitePath 是 SQLite 的数据库文件路径（PostgreSQL 时为空）。
+	SQLitePath string
 }
 
 // Logf 输出一行命令日志，不打印密码等敏感字段。
@@ -59,15 +64,15 @@ func (e *Env) IsSQLite() bool {
 	return e.Dialect == DialectSQLite
 }
 
-// OpenDB 按环境变量打开数据库。工具不会自动执行应用迁移：
-// preflight 会校验 schema_migrations 版本，不匹配就停。
-func OpenDB() (*gorm.DB, Dialect, error) {
+// OpenDB 按环境变量打开数据库。只读命令以 SQLite mode=ro 打开。
+// 工具不会自动执行应用迁移：preflight 会校验 schema_migrations 版本。
+func OpenDB(readOnly bool) (*gorm.DB, Dialect, error) {
 	driver := strings.ToLower(strings.TrimSpace(os.Getenv("DB_DRIVER")))
 	switch driver {
 	case string(DialectPostgres):
 		return openPostgres()
 	case string(DialectSQLite):
-		return openSQLite()
+		return openSQLite(readOnly)
 	case "":
 		return nil, "", fmt.Errorf("DB_DRIVER 未设置；请设为 postgres 或 sqlite")
 	default:
@@ -85,19 +90,54 @@ func openPostgres() (*gorm.DB, Dialect, error) {
 	if err != nil {
 		return nil, "", fmt.Errorf("连接 PostgreSQL 失败：%w", err)
 	}
+	// 会话级 advisory lock 要求所有语句走同一条连接。
+	if sqlDB, err := db.DB(); err == nil {
+		sqlDB.SetMaxOpenConns(1)
+	}
 	return db, DialectPostgres, nil
 }
 
-func openSQLite() (*gorm.DB, Dialect, error) {
-	dbPath := strings.TrimSpace(os.Getenv("DB_PATH"))
-	if dbPath == "" {
-		dbPath = "./data/weknora.db"
+func openSQLite(readOnly bool) (*gorm.DB, Dialect, error) {
+	path := sqlitePath()
+	dsn := path + "?_journal_mode=WAL&_busy_timeout=5000&_foreign_keys=on"
+	if readOnly {
+		dsn = "file:" + filepath.ToSlash(path) + "?mode=ro&_busy_timeout=5000&_foreign_keys=on"
 	}
-	db, err := gorm.Open(sqlite.Open(dbPath+"?_journal_mode=WAL&_busy_timeout=5000"), gormConfig())
+	db, err := gorm.Open(sqlite.Open(dsn), gormConfig())
 	if err != nil {
 		return nil, "", fmt.Errorf("打开 SQLite 失败：%w", err)
 	}
+	if sqlDB, err := db.DB(); err == nil {
+		sqlDB.SetMaxOpenConns(1)
+	}
 	return db, DialectSQLite, nil
+}
+
+func sqlitePath() string {
+	path := strings.TrimSpace(os.Getenv("DB_PATH"))
+	if path == "" {
+		return "./data/weknora.db"
+	}
+	return path
+}
+
+// ConnectionInfo 返回可打印的连接描述与 --confirm-db 比对用身份。
+// 描述里不含密码。
+func ConnectionInfo(db *gorm.DB, dialect Dialect) (description, identity string, err error) {
+	if dialect == DialectSQLite {
+		abs, err := filepath.Abs(sqlitePath())
+		if err != nil {
+			return "", "", fmt.Errorf("解析 SQLite 路径失败：%w", err)
+		}
+		return "sqlite path=" + abs, abs, nil
+	}
+	var database string
+	if err := db.Raw("SELECT current_database()").Scan(&database).Error; err != nil {
+		return "", "", fmt.Errorf("读取 current_database() 失败：%w", err)
+	}
+	description = fmt.Sprintf("postgres host=%s port=%s dbname=%s",
+		os.Getenv("DB_HOST"), os.Getenv("DB_PORT"), database)
+	return description, database, nil
 }
 
 func utcNow() time.Time {

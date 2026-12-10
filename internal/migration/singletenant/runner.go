@@ -3,12 +3,10 @@ package singletenant
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
-)
 
-// ErrNotImplemented 表示该步骤已注册，但业务实现留给后续票（T15–T18）。
-var ErrNotImplemented = errors.New("步骤尚未实现")
+	"gorm.io/gorm"
+)
 
 // StepResult 是一次步骤执行的结构化结果；Counts 会写入步骤标记表的 metadata。
 type StepResult struct {
@@ -28,13 +26,11 @@ type Step struct {
 	Title string
 	// Transient 为 true 表示只读检查：每次都执行，不写步骤标记表。
 	Transient bool
-	// Optional 为 true 表示缺少必需参数时在 dry-run 链中跳过并提示。
-	Optional bool
-	// Deletes 为 true 表示该步骤会删除数据；执行前必须过硬保护检查。
+	// Deletes 为 true 表示该步骤会删除数据；执行前必须通过快照与硬保护检查。
 	Deletes bool
 	// Implemented 为 false 表示只有注册位，业务实现由后续票补上。
 	Implemented bool
-	// Run 执行步骤。dry-run 下必须只读。
+	// Run 执行步骤。dry-run 下必须只读；未实现时可为 nil。
 	Run func(ctx context.Context, env *Env) (StepResult, error)
 }
 
@@ -57,28 +53,31 @@ func (r *Registry) Find(name string) (*Step, bool) {
 type RunOptions struct {
 	// Only 只运行指定步骤；空表示按注册顺序运行全部。
 	Only string
-	// From 从指定步骤开始运行（含）；空表示从头开始。
-	From string
 	// Rerun 与 Only 搭配，强制重跑已完成步骤。
 	Rerun bool
+	// Resume 显式接管上次中断（running）的步骤。
+	Resume bool
 }
 
-// Run 按顺序执行步骤：只读检查每次执行；持久化步骤跳过已完成、重跑失败/中断。
-// 任一步失败即停止（AC-20）。
+// Run 按顺序执行步骤：只读检查每次执行；持久化步骤跳过已完成、重跑失败；
+// running 状态必须显式 --resume 接管。任一步失败即停止（AC-20）。
 func (r *Registry) Run(ctx context.Context, env *Env, opts RunOptions) error {
 	if opts.Rerun && opts.Only == "" {
 		return fmt.Errorf("--rerun 只能与单个步骤命令一起使用")
 	}
-	started := opts.From == ""
+	if !env.DryRun {
+		release, err := acquireMigrationLock(env)
+		if err != nil {
+			return err
+		}
+		defer release()
+		if err := env.ensureStepsTable(); err != nil {
+			return err
+		}
+	}
 	for _, step := range r.Steps {
 		if opts.Only != "" && step.Name != opts.Only {
 			continue
-		}
-		if !started {
-			started = step.Name == opts.From
-			if !started {
-				continue
-			}
 		}
 		if step.Transient && opts.Rerun {
 			return fmt.Errorf("步骤 %s 是只读检查，不支持 --rerun", step.Name)
@@ -87,18 +86,21 @@ func (r *Registry) Run(ctx context.Context, env *Env, opts RunOptions) error {
 			return err
 		}
 	}
-	if !started {
-		return fmt.Errorf("找不到起始步骤 %q", opts.From)
-	}
 	return nil
 }
 
 func (r *Registry) runOne(ctx context.Context, env *Env, step *Step, opts RunOptions) error {
-	if step.Optional && env.SnapshotPath == "" {
-		env.Logf("[skip] %s：未提供 --snapshot，本次跳过快照校验", step.Name)
-		return nil
+	if step.Name == "snapshot-check" && env.SnapshotPath == "" {
+		if env.PreMigration {
+			env.Logf("[skip] %s：未提供 --snapshot，dry-run 跳过快照校验", step.Name)
+			return nil
+		}
+		return fmt.Errorf("步骤 %s 需要 --snapshot <清单文件或目录>", step.Name)
 	}
 	if step.Deletes && !env.DryRun {
+		if err := env.requireSnapshot(ctx, step); err != nil {
+			return err
+		}
 		if err := env.checkDeletionGuard(); err != nil {
 			return fmt.Errorf("步骤 %s 未通过删除保护检查：%w", step.Name, err)
 		}
@@ -112,6 +114,17 @@ func (r *Registry) runOne(ctx context.Context, env *Env, step *Step, opts RunOpt
 		return err
 	}
 	return r.runPersistent(ctx, env, step, opts)
+}
+
+// requireSnapshot 是删除类步骤的硬门禁：没有通过校验的快照就拒绝执行。
+func (env *Env) requireSnapshot(ctx context.Context, step *Step) error {
+	if env.SnapshotPath == "" {
+		return fmt.Errorf("步骤 %s 会删除数据，必须先提供 --snapshot 并通过 snapshot-check", step.Name)
+	}
+	if _, err := RunSnapshotCheck(ctx, env); err != nil {
+		return fmt.Errorf("步骤 %s 的快照校验未通过：%w", step.Name, err)
+	}
+	return nil
 }
 
 func (r *Registry) runNotImplemented(env *Env, step *Step) error {
@@ -132,11 +145,6 @@ func (r *Registry) runPersistent(ctx context.Context, env *Env, step *Step, opts
 		printResult(env, result)
 		return nil
 	}
-	if !env.DryRun {
-		if err := env.ensureStepsTable(); err != nil {
-			return err
-		}
-	}
 	rec, err := env.loadStep(step.Name)
 	if err != nil {
 		return err
@@ -145,9 +153,15 @@ func (r *Registry) runPersistent(ctx context.Context, env *Env, step *Step, opts
 		env.Logf("[skip] %s：已完成（finished_at=%s），跳过", step.Name, formatTime(rec.FinishedAt))
 		return nil
 	}
-	if rec != nil && rec.Status != StepStatusCompleted {
-		env.Logf("[resume] %s：上次状态 %s（%s），按可重跑继续",
-			step.Name, rec.Status, truncateForLog(rec.Error))
+	if rec != nil && rec.Status == StepStatusRunning && !opts.Resume {
+		return fmt.Errorf("步骤 %s 处于 running（可能上次中断）；"+
+			"确认没有其他进程后加 --resume 接管", step.Name)
+	}
+	if rec != nil && rec.Status == StepStatusFailed {
+		env.Logf("[resume] %s：上次失败（%s），按可重跑继续", step.Name, truncateForLog(rec.Error))
+	}
+	if opts.Resume && rec != nil && rec.Status == StepStatusRunning {
+		env.Logf("[resume] %s：显式接管 running 步骤", step.Name)
 	}
 	if err := env.markRunning(step.Name); err != nil {
 		return err
@@ -175,21 +189,29 @@ func (r *Registry) runPersistent(ctx context.Context, env *Env, step *Step, opts
 	return nil
 }
 
-// checkDeletionGuard 是所有删除类步骤的统一起点：受保护空间必须存在，
-// 且不得出现在本次删除目标里。单个目标由步骤实现再逐条调用 AssertNotProtected。
+// checkDeletionGuard 是所有删除类步骤的统一起点：受保护空间必须存在。
+// 单个目标由步骤实现再逐条调用 AssertNotProtected。
 func (env *Env) checkDeletionGuard() error {
-	if env.DB == nil {
-		return nil
-	}
-	var found int64
-	err := env.DB.Table("tenants").Where("id IN ?", ProtectedTenantIDs).Count(&found).Error
+	found, err := countProtectedTenants(env.DB)
 	if err != nil {
-		return fmt.Errorf("读取受保护空间失败：%w", err)
+		return err
 	}
 	if found != int64(len(ProtectedTenantIDs)) {
 		return fmt.Errorf("受保护空间缺失：应存在 10000/10024，实际找到 %d 个", found)
 	}
 	return nil
+}
+
+func countProtectedTenants(db *gorm.DB) (int64, error) {
+	if db == nil {
+		return 0, fmt.Errorf("删除保护检查需要数据库连接")
+	}
+	var found int64
+	err := db.Table("tenants").Where("id IN ?", ProtectedTenantIDs).Count(&found).Error
+	if err != nil {
+		return 0, fmt.Errorf("读取受保护空间失败：%w", err)
+	}
+	return found, nil
 }
 
 func printResult(env *Env, result StepResult) {

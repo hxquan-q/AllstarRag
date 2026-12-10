@@ -33,6 +33,8 @@ const usage = `用法：single-tenant-migrate <命令> [参数]
   --dry-run           显式 dry-run（与 --apply 互斥）
   --snapshot <path>   快照清单 JSON 或备份目录
   --rerun             强制重跑已完成的单个迁移步骤
+  --resume            显式接管上次中断（running）的步骤
+  --confirm-db <name> --apply 必填；必须等于当前连接的库名（current_database）
   --expected-schema-version <n>
                       preflight 要求的 schema_migrations 版本（默认 139）
 
@@ -51,6 +53,8 @@ type options struct {
 	dryRun                bool
 	snapshot              string
 	rerun                 bool
+	resume                bool
+	confirmDB             string
 	expectedSchemaVersion int64
 }
 
@@ -100,6 +104,8 @@ func parseOptions(command string, args []string) (*options, error) {
 	fs.BoolVar(&opts.dryRun, "dry-run", false, "显式 dry-run，不写任何数据")
 	fs.StringVar(&opts.snapshot, "snapshot", "", "快照清单 JSON 或备份目录")
 	fs.BoolVar(&opts.rerun, "rerun", false, "强制重跑已完成的单个迁移步骤")
+	fs.BoolVar(&opts.resume, "resume", false, "显式接管上次中断（running）的步骤")
+	fs.StringVar(&opts.confirmDB, "confirm-db", "", "--apply 必填，等于当前连接的库名")
 	fs.Int64Var(&opts.expectedSchemaVersion, "expected-schema-version", 139,
 		"preflight 要求的 schema_migrations 版本")
 	if err := fs.Parse(args); err != nil {
@@ -127,6 +133,7 @@ func newEnv(opts *options, command string) *singletenant.Env {
 	return &singletenant.Env{
 		Out:                   os.Stdout,
 		DryRun:                isReadOnly(command) || !opts.apply,
+		PreMigration:          command == "dry-run",
 		SnapshotPath:          opts.snapshot,
 		TargetTenantID:        singletenant.ProtectedTenantIDMain,
 		SourceModelTenantID:   singletenant.DefaultSourceModelTenantID,
@@ -136,15 +143,25 @@ func newEnv(opts *options, command string) *singletenant.Env {
 }
 
 func runWithDB(registry *singletenant.Registry, command string, opts *options, env *singletenant.Env) error {
-	db, dialect, err := singletenant.OpenDB()
+	readOnly := isReadOnly(command)
+	db, dialect, err := singletenant.OpenDB(readOnly)
 	if err != nil {
 		return err
 	}
 	env.DB, env.Dialect = db, dialect
+	description, identity, err := singletenant.ConnectionInfo(db, dialect)
+	if err != nil {
+		return err
+	}
+	env.Logf("[db] %s", description)
+	if opts.apply && !readOnly && opts.confirmDB != identity {
+		return fmt.Errorf("--apply 必须带 --confirm-db=%q（当前实际库 %q）", identity, identity)
+	}
 	runOpts := singletenant.RunOptions{}
 	if command != "dry-run" {
 		runOpts.Only = command
 		runOpts.Rerun = opts.rerun
+		runOpts.Resume = opts.resume
 	}
 	return registry.Run(context.Background(), env, runOpts)
 }

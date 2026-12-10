@@ -3,6 +3,8 @@ package singletenant
 import (
 	"context"
 	"fmt"
+	"os"
+	"strings"
 
 	"gorm.io/gorm"
 )
@@ -12,6 +14,9 @@ const (
 	checkWarn = "WARN"
 	checkFail = "FAIL"
 )
+
+// ownerUniqueIndex 是 000137 建立的部分唯一索引（每空间最多一个未删除 owner）。
+const ownerUniqueIndex = "idx_tenant_members_tenant_owner_unique"
 
 type checkItem struct {
 	name   string
@@ -45,14 +50,15 @@ func (r *preflightReport) failures() int {
 	return n
 }
 
-// RunPreflight 只读校验迁移前置条件：10000/10024 存在、源空间存在、
-// 目标计数与唯一冲突预检。任何一项 FAIL 都返回错误，阻止后续步骤。
+// RunPreflight 只读校验迁移前置条件：schema 版本、10000/10024、源空间、
+// 目标计数、owner 索引与唯一冲突。任何一项 FAIL 都返回错误，阻止后续步骤。
 func RunPreflight(_ context.Context, env *Env) (StepResult, error) {
 	if env.DB == nil {
 		return StepResult{}, fmt.Errorf("preflight 需要数据库连接")
 	}
 	report := &preflightReport{counts: map[string]int64{}}
 	checkSchemaVersion(env, report)
+	checkRuntimePrerequisites(env, report)
 	if err := collectTenantChecks(env, report); err != nil {
 		return StepResult{}, err
 	}
@@ -60,12 +66,86 @@ func RunPreflight(_ context.Context, env *Env) (StepResult, error) {
 	if err := collectConflictChecks(env, report); err != nil {
 		return StepResult{}, err
 	}
-	printPreflight(env, report)
+	printReport(env, "preflight", report)
+	env.Logf("预检结论：%s", preflightVerdict(report))
 	if report.failures() > 0 {
 		return StepResult{Counts: report.counts},
 			fmt.Errorf("preflight 有 %d 项失败，停止后续步骤", report.failures())
 	}
 	return StepResult{Counts: report.counts, Notes: []string{"preflight 通过"}}, nil
+}
+
+// checkSchemaVersion 要求目标库已经处于预期版本；工具不会自动补跑任何迁移。
+func checkSchemaVersion(env *Env, report *preflightReport) {
+	expected := env.ExpectedSchemaVersion
+	if expected <= 0 {
+		expected = 139
+	}
+	if !env.DB.Migrator().HasTable("schema_migrations") {
+		report.add("schema 版本", checkFail,
+			"schema_migrations 不存在；先确认库已迁移到预期版本")
+		return
+	}
+	var row struct {
+		Version uint64 `gorm:"column:version"`
+		Dirty   bool   `gorm:"column:dirty"`
+	}
+	if err := env.DB.Table("schema_migrations").Take(&row).Error; err != nil {
+		report.add("schema 版本", checkFail, fmt.Sprintf("读取 schema_migrations 失败：%v", err))
+		return
+	}
+	report.count("schema_version", int64(row.Version))
+	if row.Dirty {
+		report.add("schema 版本", checkFail,
+			"dirty=true；先用应用迁移/人工修复，工具不会自动补跑")
+		return
+	}
+	if int64(row.Version) != expected {
+		report.add("schema 版本", checkFail,
+			fmt.Sprintf("当前 %d，要求 %d；工具不会自动补跑迁移", row.Version, expected))
+		return
+	}
+	report.add("schema 版本", checkPass, fmt.Sprintf("%d（符合预期）", row.Version))
+}
+
+func checkRuntimePrerequisites(env *Env, report *preflightReport) {
+	drivers := strings.TrimSpace(os.Getenv("RETRIEVE_DRIVER"))
+	if drivers == "" {
+		report.add("向量驱动", checkFail, "RETRIEVE_DRIVER 为空；verify 无法确定向量存储")
+	} else {
+		report.add("向量驱动", checkPass, drivers)
+	}
+	if ok, detail := ownerIndexIntact(env); ok {
+		report.add("owner 唯一索引", checkPass, detail)
+	} else {
+		report.add("owner 唯一索引", checkFail, detail)
+	}
+}
+
+func ownerIndexIntact(env *Env) (bool, string) {
+	if !env.DB.Migrator().HasIndex("tenant_members", ownerUniqueIndex) {
+		return false, "缺少 " + ownerUniqueIndex + "（000137 部分唯一索引）"
+	}
+	var definition string
+	if env.Dialect == DialectPostgres {
+		err := env.DB.Raw("SELECT indexdef FROM pg_indexes "+
+			"WHERE tablename = 'tenant_members' AND indexname = '"+ownerUniqueIndex+"'").
+			Scan(&definition).Error
+		if err != nil {
+			return false, fmt.Sprintf("读取 pg_indexes 失败：%v", err)
+		}
+	} else {
+		err := env.DB.Table("sqlite_master").Select("sql").
+			Where("type = ? AND name = ?", "index", ownerUniqueIndex).
+			Scan(&definition).Error
+		if err != nil {
+			return false, fmt.Sprintf("读取 sqlite_master 失败：%v", err)
+		}
+	}
+	if !strings.Contains(definition, "role = 'owner'") {
+		return false, ownerUniqueIndex + " 存在但缺少 role='owner' 部分条件"
+	}
+	return true, ownerUniqueIndex + " 存在且为 role='owner' 部分索引"
 }
 
 func collectTenantChecks(env *Env, report *preflightReport) error {
@@ -105,39 +185,6 @@ func collectTenantChecks(env *Env, report *preflightReport) error {
 		report.add("步骤标记表", status, detail)
 	}
 	return nil
-}
-
-// checkSchemaVersion 要求目标库已经处于预期版本；工具不会自动补跑任何迁移。
-func checkSchemaVersion(env *Env, report *preflightReport) {
-	expected := env.ExpectedSchemaVersion
-	if expected <= 0 {
-		expected = 139
-	}
-	if !env.DB.Migrator().HasTable("schema_migrations") {
-		report.add("schema 版本", checkFail,
-			"schema_migrations 不存在；先确认库已迁移到预期版本")
-		return
-	}
-	var row struct {
-		Version uint64 `gorm:"column:version"`
-		Dirty   bool   `gorm:"column:dirty"`
-	}
-	if err := env.DB.Table("schema_migrations").Take(&row).Error; err != nil {
-		report.add("schema 版本", checkFail, fmt.Sprintf("读取 schema_migrations 失败：%v", err))
-		return
-	}
-	report.count("schema_version", int64(row.Version))
-	if row.Dirty {
-		report.add("schema 版本", checkFail,
-			"dirty=true；先用应用迁移/人工修复，工具不会自动补跑")
-		return
-	}
-	if int64(row.Version) != expected {
-		report.add("schema 版本", checkFail,
-			fmt.Sprintf("当前 %d，要求 %d；工具不会自动补跑迁移", row.Version, expected))
-		return
-	}
-	report.add("schema 版本", checkPass, fmt.Sprintf("%d（符合预期）", row.Version))
 }
 
 func collectTargetCounts(env *Env, report *preflightReport) {
@@ -239,11 +286,10 @@ func collectConflictChecks(env *Env, report *preflightReport) error {
 func multiSpaceUsers(db *gorm.DB) (int64, error) {
 	type row struct {
 		UserID string `gorm:"column:user_id"`
-		Count  int64  `gorm:"column:count"`
 	}
 	var rows []row
 	err := db.Table("tenant_members AS tm").
-		Select("tm.user_id AS user_id, COUNT(*) AS count").
+		Select("tm.user_id AS user_id").
 		Joins("JOIN users AS u ON u.id = tm.user_id").
 		Where("tm.status IN ? AND tm.deleted_at IS NULL", []string{"active", "invited"}).
 		Where("u.is_system_admin = ? AND u.can_access_all_tenants = ?", false, false).
@@ -284,15 +330,14 @@ func modelNameConflicts(db *gorm.DB, sources []uint64, target uint64) (int64, er
 	return n, nil
 }
 
-func printPreflight(env *Env, report *preflightReport) {
-	env.Logf("== preflight ==")
+func printReport(env *Env, title string, report *preflightReport) {
+	env.Logf("== %s ==", title)
 	for _, item := range report.items {
 		env.Logf("[%s] %s：%s", item.status, item.name, item.detail)
 	}
 	for _, key := range sortedKeys(report.counts) {
 		env.Logf("  [count] %s=%d", key, report.counts[key])
 	}
-	env.Logf("预检结论：%s", preflightVerdict(report))
 }
 
 func preflightVerdict(report *preflightReport) string {
@@ -303,8 +348,7 @@ func preflightVerdict(report *preflightReport) string {
 }
 
 func (e *Env) sourceTenantIDs() []uint64 {
-	ids := []uint64{e.SourceModelTenantID, e.SourceSpaceTenantID}
-	return ids
+	return []uint64{e.SourceModelTenantID, e.SourceSpaceTenantID}
 }
 
 func listTenantIDs(db *gorm.DB) ([]uint64, error) {
@@ -333,8 +377,7 @@ func countTable(db *gorm.DB, table string) (int64, error) {
 
 func groupOverOne(db *gorm.DB, table, selectExpr, where string, args ...any) (int64, error) {
 	type row struct {
-		ID    uint64 `gorm:"column:id"`
-		Count int64  `gorm:"column:count"`
+		Count int64 `gorm:"column:count"`
 	}
 	var rows []row
 	err := db.Table(table).Select(selectExpr).Where(where, args...).

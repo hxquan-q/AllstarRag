@@ -59,10 +59,15 @@
 ```
 
 - 相对路径按清单所在目录解析。
-- 目录自动识别：`*.dump/*.sql/*.tar*`、`globals*`、`minio|files|storage|data` 目录、
+- 目录自动识别：先在根目录、再下探 `db/`；`*.dump/*.sql.gz/*.tar*/*.backup/*.sql`（排除
+  `globals*`）、`globals*`、`minio|files|storage|data` 目录、
   `SHA256SUMS*/*sha256*/*.checksum*`。
-- `RETRIEVE_DRIVER` 含 `qdrant` 时，清单必须列出 `vector.collections`；工具会连现有
-  Qdrant 客户端逐 collection 抽样。`postgres` 驱动的向量在 DB dump 内，不单独要求。
+- SHA256 清单会**流式重算**每个文件的哈希；DB dump 与 globals 的 basename 必须出现在
+  清单里。DB dump 至少校验 PGDMP 头、tar 条目或文本 SQL 头。
+- 文件目录允许为空（WARN 通过），以兼容 8084 当前 MinIO 无文件的布局。
+- `RETRIEVE_DRIVER` 含 `qdrant` 时，清单必须提供 `vector.directory`（离线快照文件）；
+  离线快照只校验文件完整性与清单，不做在线查询（恢复演练在 T19）。
+  `postgres` 驱动的向量在 DB dump 内，不单独要求。
 - `snapshot-check` 只校验快照，不做备份本身（备份由运维执行）。
 
 ## 4. 步骤标记与幂等
@@ -80,13 +85,18 @@
 | `metadata` | 计数 JSON（只写计数，不写敏感字段） |
 
 - `completed`：再次运行跳过。
-- `failed` / `running`（上次中断）：按可重跑继续；步骤实现必须幂等。
-- **dry-run 不写标记表**；只读命令（preflight/snapshot-check/verify）永远不写。
+- `failed`：按可重跑继续。
+- `running`：上次中断的状态，必须加 `--resume` 显式接管，不能默认续跑。
+- **dry-run 不写标记表、不建表**；只读命令（preflight/snapshot-check/verify）永远不写。
 - `--rerun` 只用于强制重跑单个已完成的迁移步骤。
+- 并发保护：PG 用会话级 `pg_try_advisory_lock`；SQLite 用 `<DB_PATH>.single-tenant-migrate.lock`。
+- `--apply` 必须带 `--confirm-db=<current_database()>`，与实际连接库不一致立即停；
+  连接时会打印 host/port/dbname（不含密码）。
 
 ## 5. 10000/10024 硬保护
 
-- `delete-tenants` 执行前先过 `checkDeletionGuard`：两个空间必须存在。
+- `delete-tenants` 执行前强制要求 `--snapshot` 并通过内联 `snapshot-check`；
+  未通过快照校验或受保护空间缺失都拒绝执行。
 - 任何删除目标都要再过 `AssertNotProtected`；命中 10000/10024 直接报错。
 - 删除保护不看 `single_tenant.enabled` 开关。
 
@@ -104,7 +114,7 @@
 ./single-tenant-migrate verify
 
 # 实际执行某一步（可重复执行，按标记表断点续跑）
-./single-tenant-migrate migrate-models --apply
+./single-tenant-migrate migrate-models --apply --confirm-db WeKnora
 ```
 
 工具不再依赖 `migrations/` 目录，也不再自动跑迁移；schema 版本由 `preflight` 把关。

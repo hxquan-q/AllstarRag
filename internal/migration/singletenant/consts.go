@@ -6,7 +6,7 @@ package singletenant
 
 import "fmt"
 
-// 受保护的空间 id：任何删除路径都必须拒绝这两个空间（AC-20 / 计划 §8.3）。
+// 受保护的空间 id：任何删除路径都必须拒绝这两个空间（计划 §8.3 / T18 硬保护）。
 const (
 	// ProtectedTenantIDPlatform 是平台资源空间，保留且前端不展示。
 	ProtectedTenantIDPlatform uint64 = 10000
@@ -17,7 +17,7 @@ const (
 // ProtectedTenantIDs 是所有删除路径的硬保护清单。
 var ProtectedTenantIDs = []uint64{ProtectedTenantIDPlatform, ProtectedTenantIDMain}
 
-// 默认的迁移源空间 id，可由命令行参数覆盖。
+// 默认的迁移源空间 id。
 const (
 	DefaultSourceModelTenantID uint64 = 10001
 	DefaultSourceSpaceTenantID uint64 = 10022
@@ -26,7 +26,7 @@ const (
 // StepsTable 是迁移步骤标记表的名字；apply 时由工具在运行时创建。
 const StepsTable = "single_tenant_migration_steps"
 
-// 步骤状态。running 表示上次执行中途退出，下次运行按可重跑处理。
+// 步骤状态。running 表示上次执行中途退出；必须加 --resume 显式接管。
 const (
 	StepStatusRunning   = "running"
 	StepStatusCompleted = "completed"
@@ -44,11 +44,4 @@ func AssertNotProtected(tenantID uint64) error {
 		return fmt.Errorf("空间 %d 受硬保护，禁止删除（保护清单：10000/10024）", tenantID)
 	}
 	return nil
-}
-
-// ProtectedTenantList 返回用于 SQL IN 的受保护 id 列表副本。
-func ProtectedTenantList() []uint64 {
-	out := make([]uint64, len(ProtectedTenantIDs))
-	copy(out, ProtectedTenantIDs)
-	return out
 }

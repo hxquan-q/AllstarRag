@@ -1,18 +1,25 @@
 package singletenant
 
 import (
+	"archive/tar"
 	"bufio"
+	"bytes"
+	"compress/gzip"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
+	"unicode/utf8"
 )
 
-// SnapshotManifest 是快照清单的最小约定；字段都写绝对路径或相对清单的路径。
+// SnapshotManifest 是快照清单的最小约定；相对路径按清单所在目录解析。
 type SnapshotManifest struct {
 	CreatedAt      string          `json:"created_at"`
 	DBDump         string          `json:"db_dump"`
@@ -22,20 +29,19 @@ type SnapshotManifest struct {
 	Vector         *SnapshotVector `json:"vector"`
 }
 
-// SnapshotVector 描述向量快照；postgres 驱动下向量在 DB dump 内，可留空。
+// SnapshotVector 描述 Qdrant 离线快照目录；在线查询留给 T19 恢复演练。
 type SnapshotVector struct {
-	Driver      string   `json:"driver"`
 	Directory   string   `json:"directory"`
 	Collections []string `json:"collections"`
 }
 
-const sha256ManifestEntryLimit = 100000
+const sha256EntryLimit = 100000
 
-var sha256LinePattern = regexp.MustCompile(`^[0-9a-fA-F]{64}\s+\*?.+$`)
+var sha256LinePattern = regexp.MustCompile(`^([0-9a-fA-F]{64})\s+\*?(.+)$`)
 
-// RunSnapshotCheck 校验快照文件/目录存在、可读、非空；不做备份本身。
-// 支持目录自动识别（8084-2026-12-10 形态）或显式 JSON 清单。
-func RunSnapshotCheck(ctx context.Context, env *Env) (StepResult, error) {
+// RunSnapshotCheck 校验快照文件/目录存在、可读、非空、SHA256 可重算；
+// 不做备份本身，也不连接线上 Qdrant（离线快照无法直接查询）。
+func RunSnapshotCheck(_ context.Context, env *Env) (StepResult, error) {
 	if env.SnapshotPath == "" {
 		return StepResult{}, fmt.Errorf("snapshot-check 需要 --snapshot <清单文件或目录>")
 	}
@@ -48,18 +54,18 @@ func RunSnapshotCheck(ctx context.Context, env *Env) (StepResult, error) {
 	if manifest.CreatedAt != "" {
 		report.add("快照时间", checkPass, manifest.CreatedAt)
 	}
-	checkFile(report, "DB dump", resolvePath(manifestDir, manifest.DBDump))
-	checkDir(report, "文件目录", resolvePath(manifestDir, manifest.FilesDir))
-	checkFile(report, "SHA256 清单", resolvePath(manifestDir, manifest.SHA256Manifest))
-	if manifest.Globals == "" {
+	dumpPath := resolvePath(manifestDir, manifest.DBDump)
+	globalsPath := resolvePath(manifestDir, manifest.Globals)
+	checkDumpFile(report, dumpPath)
+	if globalsPath == "" {
 		report.add("globals", checkWarn, "未提供 globals 文件；如用 pg_dumpall 请补上")
 	} else {
-		checkFile(report, "globals", resolvePath(manifestDir, manifest.Globals))
+		checkRegularFile(report, "globals", globalsPath)
 	}
-	if err := checkVectorSnapshot(ctx, report, manifest, manifestDir); err != nil {
-		return StepResult{}, err
-	}
-	printChecks(env, "snapshot-check", report)
+	checkDir(report, "文件目录", resolvePath(manifestDir, manifest.FilesDir), true)
+	checkSHA256(report, resolvePath(manifestDir, manifest.SHA256Manifest), dumpPath, globalsPath)
+	checkVectorSnapshot(report, manifest, manifestDir)
+	printReport(env, "snapshot-check", report)
 	if report.failures() > 0 {
 		return StepResult{}, fmt.Errorf("snapshot-check 有 %d 项失败；快照不可用于迁移", report.failures())
 	}
@@ -108,55 +114,51 @@ func readSnapshotManifest(path string) (*SnapshotManifest, error) {
 	return &manifest, nil
 }
 
-// autodetectSnapshot 识别常见的备份目录布局：
-// db dump、globals、minio/files 目录、sha256 清单，以及可选的 qdrant 目录。
+// autodetectSnapshot 识别常见备份布局，并下探 db/ 子目录。
 func autodetectSnapshot(dir string) *SnapshotManifest {
+	dumpPatterns := []string{"*.dump", "pg_dump*", "*.sql.gz", "*.tar", "*.tar.gz", "*.backup", "*.sql"}
+	globalsPatterns := []string{"globals*", "*globals*.sql"}
+	shaPatterns := []string{"SHA256SUMS*", "*sha256*", "*.sha256", "*checksums*"}
 	manifest := &SnapshotManifest{
-		DBDump: firstMatchNonGlobals(dir,
-			"*.dump", "pg_dump*", "*.sql.gz", "*.tar", "*.tar.gz", "*.backup", "*.sql"),
-		Globals:        firstMatch(dir, "globals*", "*globals*.sql"),
-		SHA256Manifest: firstMatch(dir, "SHA256SUMS*", "*sha256*", "*.sha256", "*checksums*"),
+		DBDump:         firstInDirs(dir, true, dumpPatterns...),
+		Globals:        firstInDirs(dir, false, globalsPatterns...),
+		SHA256Manifest: firstInDirs(dir, false, shaPatterns...),
 		FilesDir:       firstExistingDir(dir, "minio", "files", "storage", "data"),
 	}
-	vectorDir := firstExistingDir(dir, "qdrant", "vectors", "vector-store")
-	if vectorDir != "" {
-		manifest.Vector = &SnapshotVector{Directory: filepath.Join(dir, vectorDir)}
+	if vectorDir := firstExistingDir(dir, "qdrant", "vectors", "vector-store"); vectorDir != "" {
+		manifest.Vector = &SnapshotVector{Directory: vectorDir}
 	}
 	return manifest
 }
 
-func firstMatch(dir string, patterns ...string) string {
-	for _, pattern := range patterns {
-		if match := firstPatternMatch(dir, pattern, false); match != "" {
+// firstInDirs 先在快照根目录找，再下探 db/；skipGlobals 用于 DB dump。
+func firstInDirs(dir string, skipGlobals bool, patterns ...string) string {
+	for _, sub := range []string{"", "db"} {
+		base := dir
+		if sub != "" {
+			base = filepath.Join(dir, sub)
+		}
+		if match := firstMatch(base, skipGlobals, patterns...); match != "" {
 			return match
 		}
 	}
 	return ""
 }
 
-// firstMatchNonGlobals 为 DB dump 专用：排除 globals.sql，避免把全局对象 dump 当成整库快照。
-func firstMatchNonGlobals(dir string, patterns ...string) string {
+func firstMatch(dir string, skipGlobals bool, patterns ...string) string {
 	for _, pattern := range patterns {
-		if match := firstPatternMatch(dir, pattern, true); match != "" {
-			return match
-		}
-	}
-	return ""
-}
-
-func firstPatternMatch(dir, pattern string, skipGlobals bool) string {
-	matches, err := filepath.Glob(filepath.Join(dir, pattern))
-	if err != nil {
-		return ""
-	}
-	sort.Strings(matches)
-	for _, match := range matches {
-		if skipGlobals && strings.Contains(strings.ToLower(filepath.Base(match)), "globals") {
+		matches, err := filepath.Glob(filepath.Join(dir, pattern))
+		if err != nil {
 			continue
 		}
-		info, statErr := os.Stat(match)
-		if statErr == nil && !info.IsDir() {
-			return match
+		sort.Strings(matches)
+		for _, match := range matches {
+			if skipGlobals && strings.Contains(strings.ToLower(filepath.Base(match)), "globals") {
+				continue
+			}
+			if info, statErr := os.Stat(match); statErr == nil && !info.IsDir() {
+				return match
+			}
 		}
 	}
 	return ""
@@ -172,7 +174,7 @@ func firstExistingDir(dir string, names ...string) string {
 	return ""
 }
 
-func checkFile(report *preflightReport, label, path string) {
+func checkRegularFile(report *preflightReport, label, path string) {
 	if path == "" {
 		report.add(label, checkFail, "清单未提供路径")
 		return
@@ -190,17 +192,106 @@ func checkFile(report *preflightReport, label, path string) {
 		report.add(label, checkFail, fmt.Sprintf("%s 为空文件", path))
 		return
 	}
-	if _, err := readHead(path); err != nil {
+	file, err := os.Open(path)
+	if err != nil {
 		report.add(label, checkFail, fmt.Sprintf("%s 不可读：%v", path, err))
 		return
 	}
+	defer func() { _ = file.Close() }()
 	report.add(label, checkPass, fmt.Sprintf("%s（%d 字节）", path, info.Size()))
-	if label == "SHA256 清单" {
-		checkSHA256Manifest(report, path)
-	}
 }
 
-func checkDir(report *preflightReport, label, path string) {
+func checkDumpFile(report *preflightReport, path string) {
+	if path == "" {
+		report.add("DB dump", checkFail, "清单未提供路径")
+		return
+	}
+	checkRegularFile(report, "DB dump", path)
+	if err := validateDumpFormat(path); err != nil {
+		report.add("DB dump 格式", checkFail, err.Error())
+		return
+	}
+	report.add("DB dump 格式", checkPass, "PGDMP/tar/文本 SQL 可识别")
+}
+
+// validateDumpFormat 至少确认 dump 是 PGDMP、tar 或文本 SQL，而不是任意字节。
+func validateDumpFormat(path string) error {
+	file, err := os.Open(path)
+	if err != nil {
+		return fmt.Errorf("打开失败：%w", err)
+	}
+	defer func() { _ = file.Close() }()
+	head := make([]byte, 512)
+	n, _ := file.Read(head)
+	head = head[:n]
+	if bytes.HasPrefix(head, []byte("PGDMP")) {
+		return nil
+	}
+	if len(head) >= 2 && head[0] == 0x1f && head[1] == 0x8b {
+		return validateGzipDump(path)
+	}
+	if len(head) >= 262 && string(head[257:262]) == "ustar" {
+		return validateTarDump(path)
+	}
+	if looksLikeSQL(head) {
+		return nil
+	}
+	return fmt.Errorf("%s 不是 PGDMP、tar 或文本 SQL", path)
+}
+
+func validateGzipDump(path string) error {
+	file, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = file.Close() }()
+	reader, err := gzip.NewReader(file)
+	if err != nil {
+		return fmt.Errorf("gzip 解压失败：%w", err)
+	}
+	defer func() { _ = reader.Close() }()
+	head := make([]byte, 512)
+	n, _ := reader.Read(head)
+	head = head[:n]
+	if bytes.HasPrefix(head, []byte("PGDMP")) || looksLikeSQL(head) {
+		return nil
+	}
+	if len(head) >= 262 && string(head[257:262]) == "ustar" {
+		return nil
+	}
+	return fmt.Errorf("%s 解压后既不是 PGDMP、tar 也不是文本 SQL", path)
+}
+
+func validateTarDump(path string) error {
+	file, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = file.Close() }()
+	reader := tar.NewReader(file)
+	if _, err := reader.Next(); err != nil {
+		return fmt.Errorf("tar 无可读条目：%w", err)
+	}
+	return nil
+}
+
+func looksLikeSQL(head []byte) bool {
+	if len(head) == 0 || !utf8.Valid(head) || bytes.IndexByte(head, 0) >= 0 {
+		return false
+	}
+	trimmed := strings.TrimSpace(string(head))
+	if trimmed == "" {
+		return false
+	}
+	for _, prefix := range []string{"--", "SET ", "CREATE ", "COPY ", "SELECT ", "INSERT ", "\\"} {
+		if strings.HasPrefix(trimmed, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+func checkDir(report *preflightReport, label, path string, allowEmpty bool) {
 	if path == "" {
 		report.add(label, checkFail, "清单未提供路径")
 		return
@@ -219,72 +310,146 @@ func checkDir(report *preflightReport, label, path string) {
 		report.add(label, checkFail, fmt.Sprintf("%s 不可读：%v", path, err))
 		return
 	}
-	if len(entries) == 0 {
+	if len(entries) == 0 && !allowEmpty {
 		report.add(label, checkFail, fmt.Sprintf("%s 为空目录", path))
 		return
 	}
-	report.add(label, checkPass, fmt.Sprintf("%s（%d 个顶层条目）", path, len(entries)))
+	status := checkPass
+	if len(entries) == 0 {
+		status = checkWarn
+	}
+	report.add(label, status, fmt.Sprintf("%s（%d 个顶层条目）", path, len(entries)))
 	report.count(strings.ReplaceAll(label, " ", "_")+"_entries", int64(len(entries)))
 }
 
-func checkSHA256Manifest(report *preflightReport, path string) {
-	file, err := os.Open(path)
+// checkSHA256 重算清单内每个文件的 SHA256，并要求 dump/globals 出现在清单里。
+func checkSHA256(report *preflightReport, path, dumpPath, globalsPath string) {
+	if path == "" {
+		report.add("SHA256 清单", checkFail, "清单未提供路径")
+		return
+	}
+	checkRegularFile(report, "SHA256 清单", path)
+	entries, err := readSHA256Entries(path)
 	if err != nil {
 		report.add("SHA256 清单格式", checkFail, err.Error())
 		return
 	}
+	if len(entries) == 0 {
+		report.add("SHA256 清单格式", checkFail, "没有可识别的 sha256 行")
+		return
+	}
+	report.add("SHA256 清单格式", checkPass, fmt.Sprintf("%d 行校验和", len(entries)))
+	report.count("sha256_entries", int64(len(entries)))
+	verifySHA256Entries(report, filepath.Dir(path), entries)
+	requireInSHA256(report, entries, dumpPath, globalsPath)
+}
+
+type sha256Entry struct {
+	hash string
+	name string
+}
+
+func readSHA256Entries(path string) ([]sha256Entry, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
 	defer func() { _ = file.Close() }()
 	scanner := bufio.NewScanner(file)
-	valid, lines := 0, 0
-	for scanner.Scan() && lines < sha256ManifestEntryLimit {
+	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	var entries []sha256Entry
+	for scanner.Scan() && len(entries) < sha256EntryLimit {
 		line := strings.TrimSpace(scanner.Text())
 		if line == "" {
 			continue
 		}
-		lines++
-		if sha256LinePattern.MatchString(line) {
-			valid++
-		}
-	}
-	if err := scanner.Err(); err != nil {
-		report.add("SHA256 清单格式", checkFail, fmt.Sprintf("读取失败：%v", err))
-		return
-	}
-	if valid == 0 {
-		report.add("SHA256 清单格式", checkFail,
-			"没有可识别的 sha256 行（应为 64 位十六进制 + 文件名）")
-		return
-	}
-	report.add("SHA256 清单格式", checkPass, fmt.Sprintf("%d 行有效校验和", valid))
-	report.count("sha256_entries", int64(valid))
-}
-
-func checkVectorSnapshot(ctx context.Context, report *preflightReport,
-	manifest *SnapshotManifest, manifestDir string,
-) error {
-	drivers := retrieveDrivers()
-	if !drivers["qdrant"] {
-		report.add("向量快照", checkPass, "向量存储在 DB dump 内（本环境未使用 Qdrant）")
-		return nil
-	}
-	if manifest.Vector == nil || len(manifest.Vector.Collections) == 0 {
-		report.add("向量快照", checkFail,
-			"RETRIEVE_DRIVER 含 qdrant：清单必须列出 vector.collections 以做抽样检查")
-		return nil
-	}
-	if manifest.Vector.Directory != "" {
-		checkDir(report, "Qdrant 快照目录", resolvePath(manifestDir, manifest.Vector.Directory))
-	}
-	for _, collection := range manifest.Vector.Collections {
-		info, err := sampleQdrantCollection(ctx, collection, 1)
-		if err != nil {
-			report.add("Qdrant 抽样 "+collection, checkFail, err.Error())
+		match := sha256LinePattern.FindStringSubmatch(line)
+		if match == nil {
 			continue
 		}
-		report.add("Qdrant 抽样 "+collection, checkPass,
-			fmt.Sprintf("可读，抽样 %d 个点", info.SampledPoints))
+		entries = append(entries, sha256Entry{hash: strings.ToLower(match[1]), name: match[2]})
 	}
-	return nil
+	if err := scanner.Err(); err != nil {
+		return nil, fmt.Errorf("读取失败：%w", err)
+	}
+	return entries, nil
+}
+
+func verifySHA256Entries(report *preflightReport, baseDir string, entries []sha256Entry) {
+	checked, missing, mismatched := 0, 0, 0
+	for _, entry := range entries {
+		target := resolvePath(baseDir, entry.name)
+		actual, err := hashFile(target)
+		if err != nil {
+			missing++
+			continue
+		}
+		if actual != entry.hash {
+			mismatched++
+			continue
+		}
+		checked++
+	}
+	status, detail := checkPass, fmt.Sprintf("重算 %d 个文件全部匹配", checked)
+	if missing > 0 || mismatched > 0 {
+		status = checkFail
+		detail = fmt.Sprintf("匹配 %d，缺失 %d，哈希不符 %d", checked, missing, mismatched)
+	}
+	report.add("SHA256 重算", status, detail)
+	report.count("sha256_verified", int64(checked))
+}
+
+func hashFile(path string) (string, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = file.Close() }()
+	hasher := sha256.New()
+	if _, err := io.Copy(hasher, file); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(hasher.Sum(nil)), nil
+}
+
+// requireInSHA256 要求 DB dump 与 globals 的 basename 出现在校验和清单里。
+func requireInSHA256(report *preflightReport, entries []sha256Entry, paths ...string) {
+	names := map[string]bool{}
+	for _, entry := range entries {
+		names[filepath.Base(filepath.Clean(entry.name))] = true
+	}
+	var missing []string
+	for _, path := range paths {
+		if path == "" {
+			continue
+		}
+		if !names[filepath.Base(path)] {
+			missing = append(missing, filepath.Base(path))
+		}
+	}
+	if len(missing) > 0 {
+		report.add("SHA256 覆盖", checkFail, "清单缺少："+strings.Join(missing, ", "))
+		return
+	}
+	report.add("SHA256 覆盖", checkPass, "DB dump 与 globals 均在清单内")
+}
+
+func checkVectorSnapshot(report *preflightReport, manifest *SnapshotManifest, manifestDir string) {
+	if !retrieveDrivers()["qdrant"] {
+		report.add("向量快照", checkPass, "向量存储在 DB dump 内（本环境未使用 Qdrant）")
+		return
+	}
+	if manifest.Vector == nil || manifest.Vector.Directory == "" {
+		report.add("向量快照", checkFail,
+			"RETRIEVE_DRIVER 含 qdrant：清单必须提供 vector.directory（离线快照文件）")
+		return
+	}
+	checkDir(report, "Qdrant 快照目录", resolvePath(manifestDir, manifest.Vector.Directory), false)
+	detail := "离线快照只校验文件完整性与清单；在线查询留给 T19 恢复演练"
+	if len(manifest.Vector.Collections) > 0 {
+		detail += "；清单 collection：" + strings.Join(manifest.Vector.Collections, ", ")
+	}
+	report.add("Qdrant 抽样", checkWarn, detail)
 }
 
 func resolvePath(baseDir, path string) string {
@@ -292,28 +457,4 @@ func resolvePath(baseDir, path string) string {
 		return path
 	}
 	return filepath.Join(baseDir, path)
-}
-
-func readHead(path string) ([]byte, error) {
-	file, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = file.Close() }()
-	buf := make([]byte, 1)
-	n, err := file.Read(buf)
-	if err != nil && n == 0 {
-		return nil, err
-	}
-	return buf[:n], nil
-}
-
-func printChecks(env *Env, title string, report *preflightReport) {
-	env.Logf("== %s ==", title)
-	for _, item := range report.items {
-		env.Logf("[%s] %s：%s", item.status, item.name, item.detail)
-	}
-	for _, key := range sortedKeys(report.counts) {
-		env.Logf("  [count] %s=%d", key, report.counts[key])
-	}
 }

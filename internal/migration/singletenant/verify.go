@@ -3,62 +3,39 @@ package singletenant
 import (
 	"context"
 	"fmt"
+	"sort"
 
 	"gorm.io/gorm"
 )
 
-// residualSpec 描述一张业务表的残留判定列；列名是代码里的常量，不接受外部输入。
-type residualSpec struct {
-	Table  string
-	Column string
-}
-
-// residualSpecs 是 verify 的残留清单（不含 audit_logs：审计按原 tenant_id 保留）。
-var residualSpecs = []residualSpec{
-	{Table: "tenants", Column: "id"},
-	{Table: "users", Column: "tenant_id"},
-	{Table: "tenant_members", Column: "tenant_id"},
-	{Table: "tenant_invitations", Column: "tenant_id"},
-	{Table: "knowledge_bases", Column: "tenant_id"},
-	{Table: "knowledges", Column: "tenant_id"},
-	{Table: "chunks", Column: "tenant_id"},
-	{Table: "chunk_images", Column: "tenant_id"},
-	{Table: "chunk_revisions", Column: "tenant_id"},
-	{Table: "knowledge_tags", Column: "tenant_id"},
-	{Table: "resources", Column: "tenant_id"},
-	{Table: "resource_bindings", Column: "tenant_id"},
-	{Table: "custom_agents", Column: "tenant_id"},
-	{Table: "models", Column: "tenant_id"},
-	{Table: "sessions", Column: "tenant_id"},
-	{Table: "automations", Column: "tenant_id"},
-	{Table: "automation_runs", Column: "tenant_id"},
-	{Table: "storage_backends", Column: "tenant_id"},
-	{Table: "mcp_services", Column: "tenant_id"},
-	{Table: "tenant_skills", Column: "tenant_id"},
-	{Table: "permission_groups", Column: "tenant_id"},
-	{Table: "permission_group_members", Column: "tenant_id"},
-	{Table: "permission_group_agents", Column: "tenant_id"},
-	{Table: "permission_group_knowledge_bases", Column: "tenant_id"},
-	{Table: "permission_user_grants", Column: "tenant_id"},
-	{Table: "yunzhijia_employees", Column: "tenant_id"},
-}
-
 // RunVerify 输出残留检查（应为 0）、逐表计数与向量抽样。
-// 任一残留或向量检查失败都返回错误，作为放开写之前的最后一道闸。
+// 迁移前的 dry-run（env.PreMigration）把预期残留降级为 WARN，退出 0；
+// 迁移后的 verify 任一残留都返回错误。
 func RunVerify(ctx context.Context, env *Env) (StepResult, error) {
 	if env.DB == nil {
 		return StepResult{}, fmt.Errorf("verify 需要数据库连接")
 	}
 	report := &preflightReport{counts: map[string]int64{}}
-	if err := checkProtectedTenants(env.DB, report); err != nil {
+	found, err := countProtectedTenants(env.DB)
+	if err != nil {
 		return StepResult{}, err
 	}
-	checkResidualTables(env.DB, report)
-	if err := checkMessagesResidual(env.DB, report); err != nil {
+	status := checkPass
+	if found != int64(len(ProtectedTenantIDs)) {
+		status = checkFail
+	}
+	report.add("受保护空间存在", status, fmt.Sprintf("找到 %d/%d", found, len(ProtectedTenantIDs)))
+	if err := checkResidualTables(env, report); err != nil {
+		return StepResult{}, err
+	}
+	if err := checkParentScopedResidual(env, report); err != nil {
 		return StepResult{}, err
 	}
 	checkVectors(ctx, env, report)
-	printChecks(env, "verify", report)
+	if env.PreMigration {
+		downgradeToWarnings(report)
+	}
+	printReport(env, "verify", report)
 	if report.failures() > 0 {
 		return StepResult{Counts: report.counts},
 			fmt.Errorf("verify 有 %d 项失败（残留或向量抽样不合规）", report.failures())
@@ -66,46 +43,67 @@ func RunVerify(ctx context.Context, env *Env) (StepResult, error) {
 	return StepResult{Counts: report.counts, Notes: []string{"verify 通过：残留为 0"}}, nil
 }
 
-func checkProtectedTenants(db *gorm.DB, report *preflightReport) error {
-	var found int64
-	if err := db.Table("tenants").Where("id IN ?", ProtectedTenantIDs).Count(&found).Error; err != nil {
-		return fmt.Errorf("读取受保护空间失败：%w", err)
+// checkResidualTables 从数据库目录动态枚举带 tenant_id 的表，排除 audit_logs。
+func checkResidualTables(env *Env, report *preflightReport) error {
+	tenantTotal, err := countTable(env.DB, "tenants")
+	if err != nil {
+		return err
 	}
-	status := checkPass
-	if found != int64(len(ProtectedTenantIDs)) {
-		status = checkFail
+	report.count("tenants.total", tenantTotal)
+	residualTenants, err := residualByColumn(env.DB, "tenants", "id")
+	if err != nil {
+		return err
 	}
-	report.add("受保护空间存在", status, fmt.Sprintf("找到 %d/%d", found, len(ProtectedTenantIDs)))
+	addResidual(report, "tenants", residualTenants, tenantTotal)
+
+	tables, err := tenantScopedTables(env.DB)
+	if err != nil {
+		return err
+	}
+	for _, table := range tables {
+		total, err := countTable(env.DB, table)
+		if err != nil {
+			return err
+		}
+		residual, err := residualByColumn(env.DB, table, "tenant_id")
+		if err != nil {
+			return err
+		}
+		report.count(table+".total", total)
+		report.count(table+".residual", residual)
+		addResidual(report, table, residual, total)
+	}
 	return nil
 }
 
-func checkResidualTables(db *gorm.DB, report *preflightReport) {
-	for _, spec := range residualSpecs {
-		if !db.Migrator().HasTable(spec.Table) {
-			report.add("残留 "+spec.Table, checkFail, "表不存在，schema 未到最新版本")
-			continue
-		}
-		total, err := countTable(db, spec.Table)
-		if err != nil {
-			report.add("计数 "+spec.Table, checkFail, err.Error())
-			continue
-		}
-		report.count(spec.Table+".total", total)
-		residual, err := countResidual(db, spec.Table, spec.Column)
-		if err != nil {
-			report.add("残留 "+spec.Table, checkFail, err.Error())
-			continue
-		}
-		report.count(spec.Table+".residual", residual)
-		status := checkPass
-		if residual > 0 {
-			status = checkFail
-		}
-		report.add("残留 "+spec.Table, status, fmt.Sprintf("%d（总行数 %d）", residual, total))
+// tenantScopedTables 动态列出所有含 tenant_id 的业务表；audit_logs 按计划保留。
+func tenantScopedTables(db *gorm.DB) ([]string, error) {
+	tables, err := db.Migrator().GetTables()
+	if err != nil {
+		return nil, fmt.Errorf("枚举数据库表失败：%w", err)
 	}
+	var out []string
+	for _, table := range tables {
+		if table == "audit_logs" || table == StepsTable {
+			continue
+		}
+		if db.Migrator().HasColumn(table, "tenant_id") {
+			out = append(out, table)
+		}
+	}
+	sort.Strings(out)
+	return out, nil
 }
 
-func countResidual(db *gorm.DB, table, column string) (int64, error) {
+func addResidual(report *preflightReport, table string, residual, total int64) {
+	status := checkPass
+	if residual > 0 {
+		status = checkFail
+	}
+	report.add("残留 "+table, status, fmt.Sprintf("%d（总行数 %d）", residual, total))
+}
+
+func residualByColumn(db *gorm.DB, table, column string) (int64, error) {
 	var n int64
 	err := db.Table(table).Where(column+" NOT IN ?", ProtectedTenantIDs).Count(&n).Error
 	if err != nil {
@@ -114,14 +112,21 @@ func countResidual(db *gorm.DB, table, column string) (int64, error) {
 	return n, nil
 }
 
-// messages 没有 tenant_id，范围由 sessions 决定。
+// checkParentScopedResidual 用父表反向判断：messages 的父是 sessions，
+// embeddings 的父是 knowledges。父行被删后子行仍会被算作残留（F1）。
+func checkParentScopedResidual(env *Env, report *preflightReport) error {
+	if err := checkMessagesResidual(env.DB, report); err != nil {
+		return err
+	}
+	return checkEmbeddingsResidual(env.DB, report)
+}
+
 func checkMessagesResidual(db *gorm.DB, report *preflightReport) error {
+	parent := db.Table("sessions").Select("1").
+		Where("sessions.id = messages.session_id").
+		Where("sessions.tenant_id IN ?", ProtectedTenantIDs)
 	var n int64
-	err := db.Table("messages").
-		Where("session_id IN (?)", db.Table("sessions").Select("id").
-			Where("tenant_id NOT IN ?", ProtectedTenantIDs)).
-		Count(&n).Error
-	if err != nil {
+	if err := db.Table("messages").Where("NOT EXISTS (?)", parent).Count(&n).Error; err != nil {
 		return fmt.Errorf("统计 messages 残留失败：%w", err)
 	}
 	report.count("messages.residual", n)
@@ -129,6 +134,37 @@ func checkMessagesResidual(db *gorm.DB, report *preflightReport) error {
 	if n > 0 {
 		status = checkFail
 	}
-	report.add("残留 messages", status, fmt.Sprintf("%d", n))
+	report.add("残留 messages", status, fmt.Sprintf("%d（父表 sessions 反查）", n))
 	return nil
+}
+
+func checkEmbeddingsResidual(db *gorm.DB, report *preflightReport) error {
+	if !db.Migrator().HasTable("embeddings") {
+		report.add("残留 embeddings", checkWarn, "embeddings 表不存在（skip_embedding）")
+		return nil
+	}
+	parent := db.Table("knowledges").Select("1").
+		Where("knowledges.id = embeddings.knowledge_id").
+		Where("knowledges.tenant_id IN ?", ProtectedTenantIDs)
+	var n int64
+	if err := db.Table("embeddings").Where("NOT EXISTS (?)", parent).Count(&n).Error; err != nil {
+		return fmt.Errorf("统计 embeddings 残留失败：%w", err)
+	}
+	report.count("embeddings.residual", n)
+	status := checkPass
+	if n > 0 {
+		status = checkFail
+	}
+	report.add("残留 embeddings", status, fmt.Sprintf("%d（父表 knowledges 反查）", n))
+	return nil
+}
+
+// downgradeToWarnings 把迁移前的预期 FAIL 降为 WARN（F10）。
+func downgradeToWarnings(report *preflightReport) {
+	for index := range report.items {
+		if report.items[index].status == checkFail {
+			report.items[index].status = checkWarn
+			report.items[index].detail = "迁移前预期：" + report.items[index].detail
+		}
+	}
 }
