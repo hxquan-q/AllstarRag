@@ -46,6 +46,8 @@ func checkT16PathsAndVectors(
 		report.add("T16 向量", checkWarn,
 			"Qdrant payload 无 tenant、KB/文档 ID 不变，T16 不重写向量；在线抽样与恢复演练留给 T19")
 	}
+	report.add("T16 孤儿对象", checkWarn,
+		"10024 前缀下未被 DB 引用的对象数本轮未统计：需要存储后端 List 接口，T18 按 T16-notes §6.1 检测后清理")
 	return checkT16Vectors(env, report, metadata, hasMetadata, kbIDs)
 }
 

@@ -52,6 +52,34 @@ var pathReferenceExplicitColumns = [][2]string{
 	{"tenant_skills", "bundle_ref"},
 	{"tenants", "default_settings"},
 	{"tenants", "chat_history_config"},
+	{"automations", "instruction"},
+	{"automations", "trigger_config"},
+	{"automations", "limits"},
+	{"automation_runs", "answer"},
+	{"automation_runs", "usage"},
+	{"notifications", "body"},
+	{"memory_items", "content"},
+	{"sessions", "agent_config"},
+	{"sessions", "context_config"},
+}
+
+// pathReferenceParentScopedColumns 覆盖没有 tenant_id、靠父表判定归属的正文表。
+// T18 删除前置必须覆盖这些表，否则会话正文/附件/图片里的旧路径会漏检。
+var pathReferenceParentScopedColumns = []struct {
+	child    string
+	column   string
+	parent   string
+	childKey string
+	parentID string
+}{
+	{"messages", "content", "sessions", "session_id", "id"},
+	{"messages", "rendered_content", "sessions", "session_id", "id"},
+	{"messages", "knowledge_references", "sessions", "session_id", "id"},
+	{"messages", "agent_steps", "sessions", "session_id", "id"},
+	{"messages", "mentioned_items", "sessions", "session_id", "id"},
+	{"messages", "images", "sessions", "session_id", "id"},
+	{"messages", "artifacts", "sessions", "session_id", "id"},
+	{"messages", "execution_context", "sessions", "session_id", "id"},
 }
 
 // pathReferenceNamePattern 是动态发现路径/URL 列的列名启发式。
@@ -95,6 +123,9 @@ func CountTenantPrefixReferences(
 		report.Columns = append(report.Columns, columnReport)
 		report.Total += columnReport.Total
 		report.Retained += columnReport.Retained
+	}
+	if err := scanParentScopedReferences(ctx, env, tenantID, segment, sourceTenants, &report); err != nil {
+		return report, err
 	}
 	return report, nil
 }
@@ -200,6 +231,72 @@ func scanPathColumn(
 		return out, fmt.Errorf("扫描 %s.%s 失败：%w", candidate.table, candidate.column, err)
 	}
 	return out, nil
+}
+
+func scanParentScopedReferences(
+	ctx context.Context, env *Env, tenantID uint64, segment *regexp.Regexp,
+	sourceTenants []uint64, report *PathReferenceReport,
+) error {
+	for _, spec := range pathReferenceParentScopedColumns {
+		ready, err := tableReady(env, spec.child, spec.column)
+		if err != nil {
+			return err
+		}
+		if !ready {
+			report.Skipped = append(report.Skipped, spec.child+"."+spec.column+"（表/列不存在）")
+			continue
+		}
+		parentReady, err := tableReady(env, spec.parent, spec.parentID, "tenant_id")
+		if err != nil {
+			return err
+		}
+		if !parentReady {
+			report.Skipped = append(report.Skipped, spec.parent+".tenant_id（不存在）")
+			continue
+		}
+		child := quoteIdentifier(env, spec.child)
+		parent := quoteIdentifier(env, spec.parent)
+		column := quoteIdentifier(env, spec.column)
+		childKey := quoteIdentifier(env, spec.childKey)
+		parentID := quoteIdentifier(env, spec.parentID)
+		query := fmt.Sprintf(
+			"SELECT CAST(p.tenant_id AS TEXT), CAST(c.%s AS TEXT) FROM %s c "+
+				"JOIN %s p ON p.%s = c.%s WHERE c.%s IS NOT NULL AND CAST(c.%s AS TEXT) LIKE ?",
+			column, child, parent, parentID, childKey, column, column)
+		rows, err := env.DB.WithContext(ctx).Raw(
+			query, "%"+strconv.FormatUint(tenantID, 10)+"%").Rows()
+		if err != nil {
+			return fmt.Errorf("扫描 %s.%s 失败：%w", spec.child, spec.column, err)
+		}
+		columnReport := PathReferenceColumn{Table: spec.child, Column: spec.column}
+		for rows.Next() {
+			var ownerText, value string
+			if err := rows.Scan(&ownerText, &value); err != nil {
+				_ = rows.Close()
+				return fmt.Errorf("读取 %s.%s 失败：%w", spec.child, spec.column, err)
+			}
+			if !segment.MatchString(value) {
+				continue
+			}
+			columnReport.Total++
+			if !containsTenant(sourceTenants, ownerText) {
+				columnReport.Retained++
+			}
+		}
+		if err := rows.Err(); err != nil {
+			_ = rows.Close()
+			return fmt.Errorf("扫描 %s.%s 失败：%w", spec.child, spec.column, err)
+		}
+		_ = rows.Close()
+		report.Scanned = append(report.Scanned, spec.child+"."+spec.column+"/"+spec.parent)
+		if columnReport.Total == 0 {
+			continue
+		}
+		report.Columns = append(report.Columns, columnReport)
+		report.Total += columnReport.Total
+		report.Retained += columnReport.Retained
+	}
+	return nil
 }
 
 func quoteIdentifier(_ *Env, name string) string {

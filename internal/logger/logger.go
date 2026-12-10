@@ -296,6 +296,13 @@ func SetOutput(w io.Writer) {
 	appLogger.SetOutput(w)
 }
 
+// Output 返回内部日志当前 writer，供调用方临时改写后恢复。
+func Output() io.Writer {
+	loggerMu.Lock()
+	defer loggerMu.Unlock()
+	return appLogger.Out
+}
+
 // SetLogLevel 设置日志级别
 func SetLogLevel(level LogLevel) {
 	var logLevel logrus.Level
