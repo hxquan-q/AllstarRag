@@ -493,10 +493,3 @@ func remapVectorStore(env *Env, kb kbRow) (newID string, note string, err error)
 		"KB %s 绑定 vector_store_id=%s（引擎 %s），10024 没有同名或唯一等价实例，拒绝静默改指向",
 		kb.ID, sourceID, source.EngineType)
 }
-
-func stringOrEmpty(value *string) string {
-	if value == nil {
-		return ""
-	}
-	return *value
-}

@@ -60,3 +60,10 @@ func tableReady(env *Env, table string, columns ...string) (bool, error) {
 	}
 	return true, nil
 }
+
+func stringOrEmpty(value *string) string {
+	if value == nil {
+		return ""
+	}
+	return *value
+}
