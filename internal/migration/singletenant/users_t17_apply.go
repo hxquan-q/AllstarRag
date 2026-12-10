@@ -45,7 +45,7 @@ func applyT17Merge(env *Env, plan *t17MergePlan) (map[string]int64, error) {
 	err := env.DB.Transaction(func(tx *gorm.DB) error {
 		now := utcNow()
 		for index := range plan.moves {
-			if err := applyT17MergeMove(tx, env, &plan.moves[index], now, metrics); err != nil {
+			if err := applyT17MergeMove(tx, &plan.moves[index], now, metrics); err != nil {
 				return err
 			}
 			touched = append(touched, plan.moves[index].user.ID)
@@ -71,7 +71,7 @@ func applyT17Merge(env *Env, plan *t17MergePlan) (map[string]int64, error) {
 	return metrics.counts(), nil
 }
 
-func applyT17MergeMove(tx *gorm.DB, env *Env, move *t17MergeMove,
+func applyT17MergeMove(tx *gorm.DB, move *t17MergeMove,
 	now time.Time, metrics *t17MergeMetrics,
 ) error {
 	removed, err := removeT17ActiveOutsideProtected(tx, move.user.ID, now)
