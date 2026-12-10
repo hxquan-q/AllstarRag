@@ -179,7 +179,12 @@ func ownerIndexIntact(env *Env) (bool, string) {
 			return false, fmt.Sprintf("读取 sqlite_master 失败：%v", err)
 		}
 	}
-	if !strings.Contains(strings.ReplaceAll(definition, " ", ""), "role='owner'") {
+	// PG 17 会把部分索引条件规范化为 "((role)::text='owner'::text)"，
+	// SQLite 原样保留 "role='owner'"；两者都要求 role、owner 与 deleted_at。
+	normalized := strings.ToLower(strings.ReplaceAll(definition, " ", ""))
+	if !strings.Contains(normalized, "role") ||
+		!strings.Contains(normalized, "'owner'") ||
+		!strings.Contains(normalized, "deleted_atisnull") {
 		return false, ownerUniqueIndex + " 存在但缺少 role='owner' 部分条件"
 	}
 	return true, ownerUniqueIndex + " 存在且为 role='owner' 部分索引"
