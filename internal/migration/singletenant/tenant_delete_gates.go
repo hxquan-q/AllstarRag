@@ -192,20 +192,46 @@ func gateActiveMembership(env *Env) error {
 }
 
 // countOrphanUsers 统计被 T17 跳过、home 仍落在待删空间的账号：
-// 非软删用户且没有 10000/10024 的 active 成员关系。
+// 非软删用户且没有 10000/10024 的 active 成员关系。精简 schema 缺列时按 0 处理。
 func countOrphanUsers(env *Env, targets []uint64) (int64, error) {
 	if len(targets) == 0 {
 		return 0, nil
 	}
-	var n int64
-	err := env.DB.Raw(`SELECT COUNT(*) FROM users u
-        WHERE u.tenant_id IN ? AND u.deleted_at IS NULL
-          AND NOT EXISTS (
-              SELECT 1 FROM tenant_members m
-              WHERE m.user_id = u.id AND m.tenant_id IN ?
-                AND m.status = 'active' AND m.deleted_at IS NULL)`,
-		targets, ProtectedTenantIDs).Scan(&n).Error
+	usersReady, err := tableReady(env, "users", "id", "tenant_id")
+	if err != nil || !usersReady {
+		return 0, err
+	}
+	conditions := []string{"u.tenant_id IN ?"}
+	args := []any{targets}
+	hasDeleted, err := tableHasColumn(env, "users", "deleted_at")
 	if err != nil {
+		return 0, err
+	}
+	if hasDeleted {
+		conditions = append(conditions, "u.deleted_at IS NULL")
+	}
+	membersReady, err := tableReady(env, "tenant_members", "user_id", "tenant_id", "status")
+	if err != nil {
+		return 0, err
+	}
+	if membersReady {
+		memberConditions := []string{
+			"m.user_id = u.id", "m.tenant_id IN ?", "m.status = 'active'",
+		}
+		hasMemberDeleted, err := tableHasColumn(env, "tenant_members", "deleted_at")
+		if err != nil {
+			return 0, err
+		}
+		if hasMemberDeleted {
+			memberConditions = append(memberConditions, "m.deleted_at IS NULL")
+		}
+		conditions = append(conditions, "NOT EXISTS (SELECT 1 FROM tenant_members m WHERE "+
+			strings.Join(memberConditions, " AND ")+")")
+		args = append(args, ProtectedTenantIDs)
+	}
+	var n int64
+	query := "SELECT COUNT(*) FROM users u WHERE " + strings.Join(conditions, " AND ")
+	if err := env.DB.Raw(query, args...).Scan(&n).Error; err != nil {
 		return 0, fmt.Errorf("统计孤儿账号失败：%w", err)
 	}
 	return n, nil
@@ -213,8 +239,9 @@ func countOrphanUsers(env *Env, targets []uint64) (int64, error) {
 
 // countSoftDeletedDuplicateMembers 统计「active + 软删」重复成员行（软删副本数）。
 func countSoftDeletedDuplicateMembers(env *Env, tenantID uint64) (int64, error) {
-	exists, err := tableExists(env, "tenant_members")
-	if err != nil || !exists {
+	ready, err := tableReady(env, "tenant_members",
+		"user_id", "tenant_id", "status", "deleted_at")
+	if err != nil || !ready {
 		return 0, err
 	}
 	var n int64
@@ -244,17 +271,45 @@ func applyMemberDuplicateCleanup(env *Env) (int64, error) {
 	return res.RowsAffected, nil
 }
 
-// orphanUserList 返回脱敏后的孤儿账号标识，供 dry-run 列出（最多 50 个）。
+// orphanUserList 返回脱敏后的孤儿账号标识，供 dry-run 列出（最多 limit 个）。
 func orphanUserList(env *Env, targets []uint64, limit int) ([]string, error) {
-	var ids []string
-	err := env.DB.Raw(`SELECT u.id FROM users u
-        WHERE u.tenant_id IN ? AND u.deleted_at IS NULL
-          AND NOT EXISTS (
-              SELECT 1 FROM tenant_members m
-              WHERE m.user_id = u.id AND m.tenant_id IN ?
-                AND m.status = 'active' AND m.deleted_at IS NULL)
-        ORDER BY u.id LIMIT ?`, targets, ProtectedTenantIDs, limit).Scan(&ids).Error
+	usersReady, err := tableReady(env, "users", "id", "tenant_id")
+	if err != nil || !usersReady {
+		return nil, err
+	}
+	conditions := []string{"u.tenant_id IN ?"}
+	args := []any{targets}
+	hasDeleted, err := tableHasColumn(env, "users", "deleted_at")
 	if err != nil {
+		return nil, err
+	}
+	if hasDeleted {
+		conditions = append(conditions, "u.deleted_at IS NULL")
+	}
+	membersReady, err := tableReady(env, "tenant_members", "user_id", "tenant_id", "status")
+	if err != nil {
+		return nil, err
+	}
+	if membersReady {
+		memberConditions := []string{
+			"m.user_id = u.id", "m.tenant_id IN ?", "m.status = 'active'",
+		}
+		hasMemberDeleted, err := tableHasColumn(env, "tenant_members", "deleted_at")
+		if err != nil {
+			return nil, err
+		}
+		if hasMemberDeleted {
+			memberConditions = append(memberConditions, "m.deleted_at IS NULL")
+		}
+		conditions = append(conditions, "NOT EXISTS (SELECT 1 FROM tenant_members m WHERE "+
+			strings.Join(memberConditions, " AND ")+")")
+		args = append(args, ProtectedTenantIDs)
+	}
+	args = append(args, limit)
+	var ids []string
+	query := "SELECT u.id FROM users u WHERE " + strings.Join(conditions, " AND ") +
+		" ORDER BY u.id LIMIT ?"
+	if err := env.DB.Raw(query, args...).Scan(&ids).Error; err != nil {
 		return nil, fmt.Errorf("读取孤儿账号失败：%w", err)
 	}
 	for index := range ids {
