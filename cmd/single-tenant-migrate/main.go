@@ -45,6 +45,8 @@ const usage = `用法：single-tenant-migrate <命令> [参数]
   --on-conflict <keep|suffix>
                       migrate-models 重名策略：默认 suffix 加「(源空间)」后缀，
                       keep 保留原名（models 无 name 唯一约束）
+  --bind-all-agents   bootstrap-groups 显式把 10024 全部自定义 agent（含迁入）
+                      绑入全员组；默认关闭，迁入 agent 不自动进组
 
 工具不会自动执行应用迁移；preflight 发现版本不符会停下并提示。
 
@@ -66,6 +68,7 @@ type options struct {
 	expectedSchemaVersion int64
 	onConflict            string
 	confirmStorage        string
+	bindAllAgents         bool
 }
 
 func main() {
@@ -123,6 +126,8 @@ func parseOptions(command string, args []string) (*options, error) {
 		"migrate-models 重名策略：keep 或 suffix（默认 suffix）")
 	fs.StringVar(&opts.confirmStorage, "confirm-storage", "",
 		"migrate-10022 --apply 必填：目标存储 endpoint 主机（local 为 local）")
+	fs.BoolVar(&opts.bindAllAgents, "bind-all-agents", false,
+		"bootstrap-groups 显式绑定全部 10024 自定义 agent（含迁入），默认关闭")
 	if err := fs.Parse(args); err != nil {
 		return nil, err
 	}
@@ -156,6 +161,7 @@ func newEnv(opts *options, command string) *singletenant.Env {
 		ExpectedSchemaVersion: opts.expectedSchemaVersion,
 		OnConflict:            opts.onConflict,
 		ConfirmStorage:        opts.confirmStorage,
+		BindAllAgents:         opts.bindAllAgents,
 	}
 }
 

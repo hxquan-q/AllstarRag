@@ -50,6 +50,9 @@ type Env struct {
 	// ConfirmStorage 是 migrate-10022 --apply 必填的目标存储核对值
 	// （endpoint 主机；local 为 local），防止误读写生产 MinIO/S3。
 	ConfirmStorage string
+	// BindAllAgents 是 bootstrap-groups 的显式逃生口：缺少 migrate-10022 metadata
+	// 或需要全绑时启用；默认关闭，避免把迁入 agent 自动绑进全员组。
+	BindAllAgents bool
 	// ExpectedSchemaVersion 是 preflight 要求的目标库 schema_migrations 版本。
 	// 0 表示未传：PG 默认 139；SQLite 必须显式传，否则 preflight 报错。
 	ExpectedSchemaVersion int64

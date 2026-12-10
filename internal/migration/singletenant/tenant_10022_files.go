@@ -118,6 +118,28 @@ func (m *storageFileMover) TargetHost() string {
 	return storageHost(m.target)
 }
 
+// SourceHosts 返回源空间会读到的存储主机集合（去重）。
+func (m *storageFileMover) SourceHosts() []string {
+	seen := map[string]bool{}
+	var hosts []string
+	for _, backend := range m.backends {
+		if backend.TenantID != m.sourceTenant {
+			continue
+		}
+		host := storageHost(backend)
+		if !seen[host] {
+			seen[host] = true
+			hosts = append(hosts, host)
+		}
+	}
+	if len(hosts) == 0 {
+		if envBackend := types.StorageBackendFromEnvironment(m.sourceTenant); envBackend != nil {
+			hosts = append(hosts, storageHost(*envBackend))
+		}
+	}
+	return hosts
+}
+
 func describeStorageBackend(backend types.StorageBackend) string {
 	host := storageHost(backend)
 	switch backend.Provider {
@@ -476,12 +498,18 @@ func storeDescriptionNotes(mover *storageFileMover) []string {
 func confirmStorageTarget(env *Env, mover *storageFileMover) error {
 	expected := strings.TrimSpace(env.ConfirmStorage)
 	if expected == "" {
-		return fmt.Errorf("migrate-10022 --apply 必须带 --confirm-storage=<目标存储 endpoint 主机>；目标：%s",
-			mover.DescribeTarget())
+		return fmt.Errorf("migrate-10022 --apply 必须带 --confirm-storage=<目标存储 endpoint 主机>；" +
+			"请先用 dry-run 核对源/目标存储")
 	}
-	if expected != mover.TargetHost() {
-		return fmt.Errorf("--confirm-storage=%s 与目标存储主机 %s 不一致；拒绝执行",
-			expected, mover.TargetHost())
+	targetHost := mover.TargetHost()
+	if expected != targetHost {
+		return fmt.Errorf("存储确认不一致，请先用 dry-run 核对源/目标存储")
+	}
+	for _, host := range mover.SourceHosts() {
+		if host != targetHost {
+			return fmt.Errorf("源存储与目标存储主机不一致，拒绝从非目标存储复制；" +
+				"请先用 dry-run 核对业务空间存储后端")
+		}
 	}
 	return nil
 }

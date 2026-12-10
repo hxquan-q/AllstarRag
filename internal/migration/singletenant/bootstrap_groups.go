@@ -42,7 +42,7 @@ func RunBootstrapGroups(ctx context.Context, env *Env) (StepResult, error) {
 	if err != nil {
 		return StepResult{}, err
 	}
-	agentIDs, err = excludeMigratedAgents(env, agentIDs)
+	bindNote, err := resolveBootstrapAgents(env, &agentIDs)
 	if err != nil {
 		return StepResult{}, err
 	}
@@ -68,9 +68,13 @@ func RunBootstrapGroups(ctx context.Context, env *Env) (StepResult, error) {
 		"planned_agent_binds": int64(len(missingAgent)),
 	}
 	if env.DryRun {
-		return StepResult{Counts: counts, Notes: []string{
+		notes := []string{
 			"[plan] 全员组已存在则复用；只补缺失的 KB/agent 绑定，不写成员行",
-		}}, nil
+		}
+		if bindNote != "" {
+			notes = append(notes, bindNote)
+		}
+		return StepResult{Counts: counts, Notes: notes}, nil
 	}
 	created := false
 	if err := env.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -118,13 +122,26 @@ func listTargetIDs(env *Env, table string) ([]string, error) {
 	return ids, nil
 }
 
-func excludeMigratedAgents(env *Env, ids []string) ([]string, error) {
+// resolveBootstrapAgents 决定本次要绑定的 agent 集合。
+// 默认只绑 10024 现有 agent，排除 migrate-10022 迁入的 agent；
+// 缺少 T16 metadata 时 apply FAIL，dry-run 不绑 agent 并提示；
+// --bind-all-agents 是显式逃生口，会绑定全部 10024 自定义 agent（含迁入）。
+func resolveBootstrapAgents(env *Env, agentIDs *[]string) (string, error) {
+	if env.BindAllAgents {
+		return "[warn] --bind-all-agents：把 10024 全部自定义 agent（含迁入）绑入全员组", nil
+	}
 	metadata, hasMetadata, err := completedStepCounts(env, "migrate-10022")
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	if !hasMetadata {
-		return ids, nil
+		if !env.DryRun {
+			return "", fmt.Errorf(
+				"bootstrap-groups 未找到已完成的 migrate-10022 metadata，无法区分迁入 agent；"+
+					"请先执行 migrate-10022，或显式传 --bind-all-agents（会绑定全部 10024 自定义 agent）")
+		}
+		*agentIDs = nil
+		return "[warn] 无 migrate-10022 metadata：dry-run 不绑定 agent；apply 需先迁移或显式 --bind-all-agents", nil
 	}
 	migrated := map[string]bool{}
 	for key := range metadata {
@@ -132,13 +149,14 @@ func excludeMigratedAgents(env *Env, ids []string) ([]string, error) {
 			migrated[strings.TrimPrefix(key, "agent_id_")] = true
 		}
 	}
-	var out []string
-	for _, id := range ids {
+	filtered := (*agentIDs)[:0]
+	for _, id := range *agentIDs {
 		if !migrated[id] {
-			out = append(out, id)
+			filtered = append(filtered, id)
 		}
 	}
-	return out, nil
+	*agentIDs = filtered
+	return fmt.Sprintf("[plan] 排除 migrate-10022 迁入的 agent %d 个", len(migrated)), nil
 }
 
 func listCustomAgentIDs(env *Env) ([]string, error) {

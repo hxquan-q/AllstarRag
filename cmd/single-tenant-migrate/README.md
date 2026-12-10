@@ -152,9 +152,13 @@
   连接配置一致的实例，10022 自有实例改归属，10000 平台实例不动，其余拒绝静默改指向。
 - **存储核对（防误连生产）**：dry-run/apply 先打印源/目标存储 endpoint 主机与 bucket
   （不打印凭据）。`migrate-10022 --apply` 必须带
-  `--confirm-storage=<目标 endpoint 主机>`（local 填 `local`），不一致拒绝执行。
-  **导入生产副本到演练库后，先启动一次 8084 应用刷新 env 存储后端，再核对
-  `storage_backends` 全部是演练环境地址**，然后才允许 apply。
+  `--confirm-storage=<目标 endpoint 主机>`（local 填 `local`）；**源 10022 与目标 10024
+  的存储主机必须一致**，否则拒绝从非目标存储复制。错误信息不打印具体主机，需先用
+  dry-run 核对。**导入生产副本到演练库后，先启动一次 8084 应用刷新 env 存储后端，
+  再核对 `storage_backends` 全部是演练环境地址**，然后才允许 apply。
+- **bootstrap agent 范围**：默认只绑 10024 现有 agent，排除 migrate-10022 迁入的 2 个
+  agent；缺少 migrate-10022 metadata 时 apply FAIL。确需单独全绑时显式传
+  `--bind-all-agents`（会绑定全部 10024 自定义 agent，含迁入，风险自负）。
 - **会话附件**：`resources` 中 owner_type=message/temporary_document 的资源及 binding
   不迁，留在 10022 随 T18 删除；dry-run 输出排除计数。
 - **agent 依赖**：2 个自定义 agent 的 sandbox/MCP/skill 引用若在 10022，随 agent 一起
