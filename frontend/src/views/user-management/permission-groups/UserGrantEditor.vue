@@ -179,6 +179,8 @@ async function selectUser(user: UserManagementItem) {
   }
   userResults.value = []
   keyword.value = ''
+  // 清空结果时一并复位关键词，避免再次输入同名词、尚未搜索时瞬闪「无匹配」。
+  lastSearchKeyword.value = null
   await loadGrants()
 }
 
