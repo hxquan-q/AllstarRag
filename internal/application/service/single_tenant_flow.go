@@ -91,10 +91,11 @@ func (s *userService) singleTenantLoginTenantID(
 	// D56：refresh 与登录同判定，已有 active admin 行且空间无 owner 时提升。
 	promoted, promoteErr := s.promoteDefaultSpaceSystemAdmin(ctx, user, member, tenantID)
 	if promoteErr != nil {
+		// 成员行本身已是 active admin；提升失败只影响 owner 角色，不阻断 refresh。
 		logger.Warnf(ctx,
-			"single-tenant token issuance: owner promotion failed for user %s workspace %d: %v",
+			"single-tenant token issuance: owner promotion failed for user %s workspace %d; keep membership: %v",
 			user.ID, tenantID, promoteErr)
-		return 0
+		promoted = member
 	}
 	if promoted == nil || promoted.DeletedAt.Valid ||
 		promoted.Status != types.TenantMemberStatusActive {
@@ -264,47 +265,32 @@ func (s *userService) ensureDefaultSpaceMembership(
 	return joined, false, err
 }
 
-// activeOwnerCounter 是会员服务「只数 active、未软删 owner」的可选窄接口。
-// 真实服务实现它；测试替身只实现 ListByTenant 时回落到列表统计。
+// activeOwnerCounter 是会员服务「只数 active、未软删 owner」的窄接口。
+// 真实服务必须实现它；缺失时按「已有 owner」处理，不做列表回落。
 type activeOwnerCounter interface {
 	CountActiveOwners(ctx context.Context, tenantID uint64) (int64, error)
 }
 
 // defaultSpaceHasActiveOwner 判断默认空间是否已有 active owner。
-// D56 的「无 owner」只数 active、未软删 owner。计数不可用时记录告警并
-// 按「已有 owner」处理：登录不阻断，但系统管理员保持 admin，绝不冒发
-// 第二个 owner（fail-closed）。
+// D56 的「无 owner」只数 active、未软删 owner。计数接口缺失或出错时
+// 记录告警并按「已有 owner」处理：登录不阻断，但系统管理员保持 admin，
+// 绝不冒发第二个 owner（fail-closed）。
 func (s *userService) defaultSpaceHasActiveOwner(ctx context.Context, tenantID uint64) bool {
-	if s.memberService == nil {
+	counter, ok := s.memberService.(activeOwnerCounter)
+	if !ok {
+		logger.Warnf(ctx,
+			"single-tenant login: membership service lacks active owner count for workspace %d, fall back to admin",
+			tenantID)
 		return true
 	}
-	if counter, ok := s.memberService.(activeOwnerCounter); ok {
-		count, err := counter.CountActiveOwners(ctx, tenantID)
-		if err != nil {
-			logger.Warnf(ctx,
-				"single-tenant login: active owner count failed for workspace %d, fall back to admin: %v",
-				tenantID, err)
-			return true
-		}
-		return count > 0
-	}
-	members, err := s.memberService.ListByTenant(ctx, tenantID)
+	count, err := counter.CountActiveOwners(ctx, tenantID)
 	if err != nil {
 		logger.Warnf(ctx,
-			"single-tenant login: owner list failed for workspace %d, fall back to admin: %v",
+			"single-tenant login: active owner count failed for workspace %d, fall back to admin: %v",
 			tenantID, err)
 		return true
 	}
-	for _, member := range members {
-		if member == nil || member.DeletedAt.Valid {
-			continue
-		}
-		if member.Role == types.TenantRoleOwner &&
-			member.Status == types.TenantMemberStatusActive {
-			return true
-		}
-	}
-	return false
+	return count > 0
 }
 
 // promoteDefaultSpaceSystemAdmin 把系统管理员已有的 active admin 行提升为

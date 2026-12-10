@@ -888,17 +888,20 @@ func tenantHasActiveOwner(
 //     EnableCrossTenantAccess 开关约束；
 //     - 跨空间超管（CanAccessAllTenants=true）只在实际切换目标空间
 //     （crossTenantSwitch）时授予临时 Admin。
-//     临时角色不写入 tenant_members：org admin / 系统管理员只做管理，
-//     不成为该空间的持久 Owner（租户删除、API key 轮换仍应由空间内
-//     真实 Owner 执行）。直通也不会触发下面的孤儿空间自动晋升。
+//     临时角色不写入 tenant_members：org admin / 系统管理员只做管理。
+//     例外：单租户外壳开启时，默认空间按 D56 由首个登录的系统管理员
+//     补成持久 owner（逻辑在 single_tenant_flow.go，不走这里的临时
+//     直通）；owner 专属操作（如 API key 轮换）随之可用。直通也不会
+//     触发下面的孤儿空间自动晋升。
 //  3. No membership but the tenant is a strict orphan AND the caller is
 //     authenticating into their own home tenant (i.e. targetTenantID ==
 //     user.TenantID and this is not a cross-tenant switch). This is the
 //     orphan-tenant self-heal path: the registrant becomes Owner of the
 //     tenant their own user record points to. 严格孤儿（B3）：只有空间没有
-//     任何 active 成员时才自愈；仍有 active 成员但零 owner 的降级空间
-//     不再自动补 owner，按 fail-closed 交给超管处理；已有 active owner
-//     的空间同样跳过。一号一空间（T04）：非超管已属于其他空间
+//     任何 active 成员时才自愈；仍有 active 成员但零 owner 的空间仍按
+//     fail-closed 交给超管处理（仅单租户默认空间在外壳开启时按 D56 补
+//     owner，不走这里）；已有 active owner 的空间同样跳过。一号一空间
+//     （T04）：非超管已属于其他空间
 //     （active/invited）时跳过自愈并 fail-closed，不能补成第二个空间的
 //     owner；超管豁免。Any other path (cross-tenant switch, JWT minted
 //     for a foreign tenant, etc.) is intentionally excluded to avoid
