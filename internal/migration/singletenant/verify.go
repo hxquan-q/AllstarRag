@@ -115,18 +115,26 @@ func residualByColumn(db *gorm.DB, table, column string) (int64, error) {
 // checkParentScopedResidual 用父表反向判断：messages 的父是 sessions，
 // embeddings 的父是 knowledges。父行被删后子行仍会被算作残留（F1）。
 func checkParentScopedResidual(env *Env, report *preflightReport) error {
-	if err := checkMessagesResidual(env.DB, report); err != nil {
+	if err := checkMessagesResidual(env, report); err != nil {
 		return err
 	}
 	return checkEmbeddingsResidual(env.DB, report)
 }
 
-func checkMessagesResidual(db *gorm.DB, report *preflightReport) error {
-	parent := db.Table("sessions").Select("1").
+func checkMessagesResidual(env *Env, report *preflightReport) error {
+	if !env.DB.Migrator().HasTable("messages") {
+		status := checkFail
+		if env.PreMigration {
+			status = checkWarn
+		}
+		report.add("残留 messages", status, "messages 表不存在")
+		return nil
+	}
+	parent := env.DB.Table("sessions").Select("1").
 		Where("sessions.id = messages.session_id").
 		Where("sessions.tenant_id IN ?", ProtectedTenantIDs)
 	var n int64
-	if err := db.Table("messages").Where("NOT EXISTS (?)", parent).Count(&n).Error; err != nil {
+	if err := env.DB.Table("messages").Where("NOT EXISTS (?)", parent).Count(&n).Error; err != nil {
 		return fmt.Errorf("统计 messages 残留失败：%w", err)
 	}
 	report.count("messages.residual", n)

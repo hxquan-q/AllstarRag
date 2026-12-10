@@ -128,8 +128,8 @@ func ownerIndexIntact(env *Env) (bool, string) {
 	}
 	var definition string
 	if env.Dialect == DialectPostgres {
-		err := env.DB.Raw("SELECT indexdef FROM pg_indexes "+
-			"WHERE tablename = 'tenant_members' AND indexname = '"+ownerUniqueIndex+"'").
+		err := env.DB.Raw("SELECT indexdef FROM pg_indexes " +
+			"WHERE tablename = 'tenant_members' AND indexname = '" + ownerUniqueIndex + "'").
 			Scan(&definition).Error
 		if err != nil {
 			return false, fmt.Sprintf("读取 pg_indexes 失败：%v", err)
