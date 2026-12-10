@@ -10,7 +10,7 @@ import (
 // checkT18Deletion 校验 delete-tenants 的结果：空间只剩 10000/10024、
 // 无 tenant_id 子表残留、孤儿账号等于显式接受数量、对象前缀残留为 0、
 // 10000/10024 行数不变。步骤未完成时只 WARN，兼容 T14–T17 的 verify。
-func checkT18Deletion(_ context.Context, env *Env, report *preflightReport) error {
+func checkT18Deletion(ctx context.Context, env *Env, report *preflightReport) error {
 	meta, done, err := completedStepCounts(env, deleteStepName)
 	if err != nil {
 		return err
@@ -33,6 +33,7 @@ func checkT18Deletion(_ context.Context, env *Env, report *preflightReport) erro
 	if err := checkT18Objects(env, report, meta, targets); err != nil {
 		return err
 	}
+	checkT18OrphanObjects(ctx, env, report)
 	return checkT18ProtectedCounts(env, report, meta)
 }
 
