@@ -192,7 +192,7 @@ func loadKnowledgePaths(env *Env, ids []string) ([]knowledgePathRow, error) {
 func loadResourcePaths(env *Env) ([]resourcePathRow, error) {
 	var rows []resourcePathRow
 	err := env.DB.Table("resources").
-		Select("id, storage_backend_id, provider, physical_path, location_hash, size, " +
+		Select("id, storage_backend_id, provider, physical_path, location_hash, size, "+
 			"(deleted_at IS NOT NULL) AS deleted").
 		Where("tenant_id = ?", env.SourceSpaceTenantID).
 		Order("id").Scan(&rows).Error
