@@ -88,6 +88,18 @@ func (s *userService) singleTenantLoginTenantID(
 		member.Status != types.TenantMemberStatusActive {
 		return 0
 	}
+	// D56：refresh 与登录同判定，已有 active admin 行且空间无 owner 时提升。
+	promoted, promoteErr := s.promoteDefaultSpaceSystemAdmin(ctx, user, member, tenantID)
+	if promoteErr != nil {
+		logger.Warnf(ctx,
+			"single-tenant token issuance: owner promotion failed for user %s workspace %d: %v",
+			user.ID, tenantID, promoteErr)
+		return 0
+	}
+	if promoted == nil || promoted.DeletedAt.Valid ||
+		promoted.Status != types.TenantMemberStatusActive {
+		return 0
+	}
 	return tenantID
 }
 
@@ -208,8 +220,11 @@ func (s *userService) SingleTenantSession(
 // pendingInvitation = true，由调用方签发受限会话，让用户先接受邀请
 // （A6/A11/B-M1）。
 //
-// 用户 2026-12-04 Q2：系统管理员在默认空间完全没有行时自动加入 admin
-// （不是 viewer），密码登录、OIDC、refresh 三处一致；普通用户仍是 viewer。
+// 用户 2026-12-04 Q2 / 2026-12-10 D56：系统管理员在默认空间完全没有行时
+// 自动加入 admin（不是 viewer），密码登录、OIDC、refresh 三处一致；普通
+// 用户仍是 viewer。D56 在 Q2 之上再收紧 owner 唯一性：默认空间无 owner 时
+// 首个登录的系统管理员成为 owner（已有 active admin 行则提升），已有 owner
+// 时新加入的系统管理员仍是 admin；owner 唯一索引冲突只回退 admin。
 func (s *userService) ensureDefaultSpaceMembership(
 	ctx context.Context,
 	user *types.User,
@@ -227,7 +242,13 @@ func (s *userService) ensureDefaultSpaceMembership(
 		return nil, false, err
 	}
 	if member != nil {
-		return member, false, nil
+		// D56：已有 active admin 行且空间无 owner 时提升为 owner；其它状态
+		// （viewer/invited/suspended/软删）原样返回，不复活、不强制改。
+		promoted, promoteErr := s.promoteDefaultSpaceSystemAdmin(ctx, user, member, tenantID)
+		if promoteErr != nil {
+			return nil, false, promoteErr
+		}
+		return promoted, false, nil
 	}
 	// B-M1：查询失败不能按「无邀请」处理——那会让系统管理员被补成
 	// admin，之后接受 viewer 邀请也降不回来。失败按「可能待接受」处理，
@@ -239,16 +260,129 @@ func (s *userService) ensureDefaultSpaceMembership(
 	if pendingInvitation {
 		return nil, true, nil
 	}
+	joined, err := s.joinDefaultSpaceForLogin(ctx, user, tenantID, role)
+	return joined, false, err
+}
+
+// activeOwnerCounter 是会员服务「只数 active、未软删 owner」的可选窄接口。
+// 真实服务实现它；测试替身只实现 ListByTenant 时回落到列表统计。
+type activeOwnerCounter interface {
+	CountActiveOwners(ctx context.Context, tenantID uint64) (int64, error)
+}
+
+// defaultSpaceHasActiveOwner 判断默认空间是否已有 active owner。
+// D56 的「无 owner」只数 active、未软删 owner。计数不可用时记录告警并
+// 按「已有 owner」处理：登录不阻断，但系统管理员保持 admin，绝不冒发
+// 第二个 owner（fail-closed）。
+func (s *userService) defaultSpaceHasActiveOwner(ctx context.Context, tenantID uint64) bool {
+	if s.memberService == nil {
+		return true
+	}
+	if counter, ok := s.memberService.(activeOwnerCounter); ok {
+		count, err := counter.CountActiveOwners(ctx, tenantID)
+		if err != nil {
+			logger.Warnf(ctx,
+				"single-tenant login: active owner count failed for workspace %d, fall back to admin: %v",
+				tenantID, err)
+			return true
+		}
+		return count > 0
+	}
+	members, err := s.memberService.ListByTenant(ctx, tenantID)
+	if err != nil {
+		logger.Warnf(ctx,
+			"single-tenant login: owner list failed for workspace %d, fall back to admin: %v",
+			tenantID, err)
+		return true
+	}
+	for _, member := range members {
+		if member == nil || member.DeletedAt.Valid {
+			continue
+		}
+		if member.Role == types.TenantRoleOwner &&
+			member.Status == types.TenantMemberStatusActive {
+			return true
+		}
+	}
+	return false
+}
+
+// promoteDefaultSpaceSystemAdmin 把系统管理员已有的 active admin 行提升为
+// owner（D56）。仅当空间无 active owner 时尝试，用 UpdateRole 做条件更新；
+// 派生 system 身份上下文，让目标保护放行且审计 actor 记为 system。
+// owner 唯一索引冲突时重读成员行按实际角色（通常 admin）返回，不阻断登录；
+// 其它错误上抛。
+func (s *userService) promoteDefaultSpaceSystemAdmin(
+	ctx context.Context,
+	user *types.User,
+	member *types.TenantMember,
+	tenantID uint64,
+) (*types.TenantMember, error) {
+	if user == nil || member == nil || !user.IsSystemAdmin {
+		return member, nil
+	}
+	if member.DeletedAt.Valid || member.Status != types.TenantMemberStatusActive ||
+		member.Role != types.TenantRoleAdmin {
+		return member, nil
+	}
+	if s.defaultSpaceHasActiveOwner(ctx, tenantID) {
+		return member, nil
+	}
+	err := s.memberService.UpdateRole(
+		singleTenantSystemContext(ctx), user.ID, tenantID, types.TenantRoleOwner)
+	if err == nil {
+		promoted := *member
+		promoted.Role = types.TenantRoleOwner
+		return &promoted, nil
+	}
+	if !isDuplicateMembership(err) {
+		return nil, err
+	}
+	// 并发已有 owner：重读当前行，按实际角色（admin）返回。
+	refreshed, readErr := s.defaultSpaceMembership(ctx, user.ID, tenantID)
+	if readErr != nil {
+		return nil, readErr
+	}
+	if refreshed != nil {
+		return refreshed, nil
+	}
+	return member, nil
+}
+
+// singleTenantSystemContext 为系统发起的成员提升派生 system 身份上下文：
+// SystemAdminContextKey 让目标保护放行，UserIDContextKey="system" 让
+// emitRoleChangeAudit 记为 system 操作者（D56 用例 13）。
+func singleTenantSystemContext(ctx context.Context) context.Context {
+	systemCtx := context.WithValue(ctx, types.SystemAdminContextKey, true)
+	return context.WithValue(systemCtx, types.UserIDContextKey, "system")
+}
+
+// joinDefaultSpaceForLogin 在默认空间补一条成员关系（D56）：普通用户用
+// 传入的默认角色（viewer）；系统管理员在无 owner 时写 owner，已有 owner
+// 时写 admin。写 owner 撞唯一索引只回退 admin，其它错误上抛。
+func (s *userService) joinDefaultSpaceForLogin(
+	ctx context.Context,
+	user *types.User,
+	tenantID uint64,
+	fallback types.TenantRole,
+) (*types.TenantMember, error) {
 	joiner, ok := s.memberService.(defaultSpaceJoiner)
 	if !ok {
-		return nil, false, errors.New("membership service cannot join the default workspace")
+		return nil, errors.New("membership service cannot join the default workspace")
 	}
-	joinRole := role
+	role := fallback
 	if user.IsSystemAdmin {
-		joinRole = types.TenantRoleAdmin
+		if s.defaultSpaceHasActiveOwner(ctx, tenantID) {
+			role = types.TenantRoleAdmin
+		} else {
+			role = types.TenantRoleOwner
+		}
 	}
-	joined, err := joiner.JoinDefaultSpace(ctx, user.ID, tenantID, joinRole)
-	return joined, false, err
+	joined, err := joiner.JoinDefaultSpace(ctx, user.ID, tenantID, role)
+	if err == nil || role != types.TenantRoleOwner || !isDuplicateMembership(err) {
+		return joined, err
+	}
+	return joiner.JoinDefaultSpace(ctx, user.ID, tenantID, types.TenantRoleAdmin)
 }
 
 // hasPendingDefaultInvitation 检查默认空间是否有待接受邀请。未接线邀请
