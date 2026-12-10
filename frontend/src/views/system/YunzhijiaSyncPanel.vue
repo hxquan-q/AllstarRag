@@ -49,7 +49,7 @@
       {{ t('system.globalSettings.yunzhijiaSync.previewHint') }}
     </p>
     <p
-      v-if="syncResult && syncResult.created_group_count !== undefined"
+      v-if="syncResult"
       class="yzj-sync__muted yzj-sync__hint"
     >
       {{ t('system.globalSettings.yunzhijiaSync.manualSyncSummary', {
