@@ -3,7 +3,7 @@
  *
  * 覆盖：
  * - 手动同步响应展示「本次同步：新建权限组 X 个，调岗 Y 人」；
- * - 响应缺少计数字段时不渲染摘要行；
+ * - 响应携带计数字段时渲染摘要行（后端字段无 omitempty，不做缺字段隐藏契约）；
  * - 预检弹窗展示 new_group_count / transferred_count；
  * - 权限组加载失败提示、空列表不渲染概览也不报错。
  *
@@ -173,17 +173,23 @@ test('manual sync renders created groups and transferred counts from the respons
   )
 })
 
-test('manual sync without the transient fields renders no summary line', async (t) => {
-  const { root } = mountPanel(t, {
-    sync: async () => ({ id: 9, status: 'success' }),
+test('manual sync renders the summary when the response carries both counts', async (t) => {
+  const { root, calls } = mountPanel(t, {
+    sync: async () => ({
+      id: 9,
+      status: 'success',
+      created_group_count: 5,
+      transferred_count: 3,
+    }),
   })
   await settle()
 
   await clickButton(root, 1)
 
+  assert.equal(calls.sync, 1)
   assert.ok(
-    !textOf(root).includes(`${NS}.manualSyncSummary`),
-    '缺少 created_group_count 时不渲染本次同步摘要',
+    textOf(root).includes(`${NS}.manualSyncSummary|{"groups":5,"transferred":3}`),
+    '同步响应携带 created_group_count / transferred_count 时必须渲染本次同步摘要',
   )
 })
 
