@@ -44,16 +44,26 @@ func TestP4H2EmbeddingsOtherSpacesPG(t *testing.T) {
 	expected, err := embeddingCountForKBs(env, []string{kbID})
 	require.NoError(t, err)
 	require.Positive(t, expected, "恢复库迁移 KB 应有 embeddings")
+	// 造一条其他空间（10001）的 knowledge + embedding，模拟 T18 删除其他空间。
+	require.NoError(t, db.Exec(
+		"INSERT INTO knowledges (id, tenant_id, knowledge_base_id, type, title, source) "+
+			"VALUES ('p4-other-k', 10001, 'p4-other-kb', 'document', 'x', 'manual')").Error)
+	require.NoError(t, db.Exec(
+		"INSERT INTO embeddings (source_id, source_type, knowledge_id, knowledge_base_id, dimension) "+
+			"VALUES ('p4-other-src', 0, 'p4-other-k', 'p4-other-kb', 8)").Error)
 	var totalBefore int64
 	require.NoError(t, db.Table("embeddings").Count(&totalBefore).Error)
 
-	// 模拟 T18 删除其他空间：只按父 knowledge 的 tenant 删除，不动 10024 迁移 KB。
+	// 只删 10000/10022/10024 之外的 embeddings，保留 10022 迁移 KB。
 	require.NoError(t, db.Exec(
 		"DELETE FROM embeddings WHERE knowledge_id IN "+
-			"(SELECT id FROM knowledges WHERE tenant_id NOT IN ?)", ProtectedTenantIDs).Error)
+			"(SELECT id FROM knowledges WHERE tenant_id NOT IN (10000, 10022, 10024))").Error)
 	var totalAfter int64
 	require.NoError(t, db.Table("embeddings").Count(&totalAfter).Error)
 	require.Less(t, totalAfter, totalBefore, "其他空间 embeddings 应已减少全库总数")
+	current, err := embeddingCountForKBs(env, []string{kbID})
+	require.NoError(t, err)
+	require.Equal(t, expected, current, "迁移 KB embeddings 不得被其他空间删除影响")
 
 	report := &preflightReport{}
 	require.NoError(t, checkT16Vectors(env, report, map[string]int64{"embeddings_kb": expected}, true, []string{kbID}))
