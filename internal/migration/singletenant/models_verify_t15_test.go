@@ -76,7 +76,7 @@ func TestT15VerifyDanglingModelRefs(t *testing.T) {
 	require.Contains(t, out, "memory_item_embeddings_model_id=1")
 }
 
-// T15 verify：10024 资源引用 10001 被跳过模型 FAIL；改引 10024/10000 模型 PASS。
+// T15 verify：10024 资源引用 10001 被跳过模型 FAIL；改引 10024/10000 内置模型 PASS。
 func TestT15VerifyTenantConsistency(t *testing.T) {
 	env := migratedModelsEnv(t)
 	insertKnowledgeBase(t, env, "kb1", 10024, "b1", "t1")
@@ -85,18 +85,25 @@ func TestT15VerifyTenantConsistency(t *testing.T) {
 	require.Error(t, err)
 	require.Contains(t, out, "[FAIL] 模型引用租户一致")
 	require.Contains(t, out, "引用了非 10024/10000 模型（knowledge_bases_embedding_model_id=1）")
-	require.NotContains(t, out, "[FAIL] 模型引用悬空", "b1 仍存在，不应算悬空")
+	require.Contains(t, out, "dangling_knowledge_bases_embedding_model_id=1",
+		"10001 模型不属于运行时认可范围，悬空检查同样应报")
 
 	require.NoError(t, env.DB.Exec(
 		"UPDATE knowledge_bases SET embedding_model_id = 'm1' WHERE id = 'kb1'").Error)
 	_, err = runVerify15(t, env)
 	require.NoError(t, err, "引用 10024 已迁模型应 PASS")
 
+	// Q2：10000 非内置模型运行时不可用，门禁必须 FAIL。
 	seedModel(t, env, modelSeed{ID: "p1", TenantID: 10000, Name: "P1", Type: "embedding"})
 	require.NoError(t, env.DB.Exec(
 		"UPDATE knowledge_bases SET embedding_model_id = 'p1' WHERE id = 'kb1'").Error)
 	_, err = runVerify15(t, env)
-	require.NoError(t, err, "引用 10000 平台模型应 PASS")
+	require.Error(t, err, "10000 非内置模型应 FAIL")
+	require.Contains(t, out, "knowledge_bases_embedding_model_id=1")
+
+	require.NoError(t, env.DB.Exec("UPDATE models SET is_builtin = 1 WHERE id = 'p1'").Error)
+	_, err = runVerify15(t, env)
+	require.NoError(t, err, "10000 内置模型应 PASS")
 }
 
 // T15 verify：metadata 缺失——目标有模型严格 FAIL；源/目标都为 0 则 WARN 通过。
