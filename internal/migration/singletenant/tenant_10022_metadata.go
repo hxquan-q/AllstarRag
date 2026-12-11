@@ -72,18 +72,27 @@ func prepareT16Metadata(
 	if err != nil {
 		return nil, nil, nil, err
 	}
+	current := planMeta
+	pending := len(plan.IDs) > 0 || len(plan.MigratedAgents) > 0
 	switch {
+	case pending:
+		// 源空间仍有待迁行 = 事务尚未提交：本次计划才是实际要迁的数据，
+		// 覆盖 plan 子步骤（首次 confirm/复制失败后源数据可能已变化）。
+		planMeta = current
+		if hasPrevious {
+			notes = append(notes, "[plan] 源仍有待迁行，按本次计划更新 plan 计数")
+		}
 	case hasPrevious:
-		// 首次 apply 前已写入完整计划：重跑整组复用，避免重复计数/丢失计数。
+		// 源已空 = 事务已提交：整组沿用首次计划，避免重复计数/丢失计数。
 		planMeta = previous
-		notes = append(notes, "[plan] 复用首次 apply 前的计划计数（不重取）")
+		notes = append(notes, "[plan] 源已空，复用首次 apply 前的计划计数（不重取）")
 	case legacyIdentityAvailable(env):
 		// 兼容旧版本只有 migrate-10022 完成 metadata、没有 plan 子步骤的环境。
 		if legacy, ok, _ := completedStepCounts(env, "migrate-10022"); ok {
 			merged := map[string]int64{}
 			mergeCounts(merged, legacy)
-			mergeIdentityCounts(merged, planMeta)
-			mergeCounts(merged, planMeta)
+			mergeIdentityCounts(merged, current)
+			mergeCounts(merged, current)
 			planMeta = merged
 		}
 	}
