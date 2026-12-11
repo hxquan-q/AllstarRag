@@ -131,6 +131,18 @@ func (env *Env) requireSnapshot(ctx context.Context, step *Step) error {
 	return nil
 }
 
+// encodeStepMetadata 把本次计数序列化为步骤 metadata；空计数写 "{}"。
+func encodeStepMetadata(counts map[string]int64) string {
+	if len(counts) == 0 {
+		return "{}"
+	}
+	raw, err := json.Marshal(counts)
+	if err != nil {
+		return "{}"
+	}
+	return string(raw)
+}
+
 // mergeStepMetadata 合并本次计数与已有步骤 metadata。
 // 重跑时源已空、计划为空，若直接用空计划覆盖，会丢掉首次迁移写下的
 // kb_id_*/agent_id_* 等身份字段，让 bootstrap/verify 变成空洞 PASS（H3）。
@@ -207,7 +219,12 @@ func (r *Registry) runPersistent(ctx context.Context, env *Env, step *Step, opts
 		return fmt.Errorf("步骤 %s 失败，已停止：%w", step.Name, err)
 	}
 	printResult(env, result)
-	metadata := mergeStepMetadata(rec, result.Counts)
+	metadata := encodeStepMetadata(result.Counts)
+	if step.Name == "migrate-10022" {
+		// 只有 T16 需要「源已空时保留上次身份」；其它步骤（如 T15 幂等重跑）
+		// 的计数必须如实覆盖为本次值。
+		metadata = mergeStepMetadata(rec, result.Counts)
+	}
 	if err := env.markCompleted(step.Name, metadata); err != nil {
 		return err
 	}

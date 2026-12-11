@@ -158,10 +158,10 @@ func pathReferenceColumns(env *Env) ([]pathColumn, []string, error) {
 			owner = "id"
 		}
 		for _, column := range columns {
-			if !pathReferenceNamePattern.MatchString(column.name) || nonPathColumn(column) {
+			if !pathReferenceNamePattern.MatchString(column.Name) || nonPathColumn(column) {
 				continue
 			}
-			out = append(out, pathColumn{table: table, column: column.name, ownerColumn: owner})
+			out = append(out, pathColumn{table: table, column: column.Name, ownerColumn: owner})
 		}
 	}
 	for _, extra := range pathReferenceExplicitColumns {
@@ -183,13 +183,13 @@ func pathReferenceColumns(env *Env) ([]pathColumn, []string, error) {
 }
 
 type columnInfo struct {
-	name string
-	typ  string
+	Name string `gorm:"column:name"`
+	Typ  string `gorm:"column:typ"`
 }
 
 // nonPathColumn 排除数值/时间/ID 列：路径列不会是这些类型。
 func nonPathColumn(column columnInfo) bool {
-	lowerName := strings.ToLower(column.name)
+	lowerName := strings.ToLower(column.Name)
 	for _, suffix := range []string{
 		"_size", "_count", "_num", "_id", "_at", "_time", "_ms", "_bytes",
 	} {
@@ -201,7 +201,7 @@ func nonPathColumn(column columnInfo) bool {
 	case "size", "count", "id", "created_at", "updated_at", "deleted_at", "version":
 		return true
 	}
-	lowerType := strings.ToLower(column.typ)
+	lowerType := strings.ToLower(column.Typ)
 	for _, numeric := range []string{
 		"int", "serial", "numeric", "decimal", "real", "float", "double", "bool",
 		"timestamp", "date", "time",

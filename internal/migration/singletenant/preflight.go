@@ -186,7 +186,7 @@ func ownerIndexIntact(env *Env) (bool, string) {
 		!strings.Contains(normalized, "role") ||
 		!strings.Contains(normalized, "'owner'") ||
 		!strings.Contains(normalized, "deleted_atisnull") {
-		return false, ownerUniqueIndex + " 存在但不是 role='owner' 的部分唯一索引"
+		return false, ownerUniqueIndex + " 存在但缺少 role='owner' 部分条件（或非 UNIQUE 部分索引）"
 	}
 	return true, ownerUniqueIndex + " 存在且为 role='owner' 部分索引"
 }
