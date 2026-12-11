@@ -156,39 +156,115 @@ func kbStorageOverrideIssues(env *Env, plan *tenantDeletePlan) ([]string, error)
 	}
 	var issues []string
 	for _, row := range rows {
-		var legacy types.StorageConfig
-		if strings.TrimSpace(row.COS) != "" && row.COS != "null" {
-			if err := json.Unmarshal([]byte(row.COS), &legacy); err != nil {
-				return nil, fmt.Errorf("解析 KB %s cos_config 失败：%w", row.ID, err)
-			}
+		cosOverride, err := cosConfigIsOverride(row, defaultProvider[row.TenantID])
+		if err != nil {
+			return nil, err
 		}
-		if legacy.BucketName != "" || legacy.Endpoint != "" || legacy.SecretID != "" {
+		if cosOverride {
 			issues = append(issues, row.ID+"(cos_config)")
 			continue
 		}
-		var provider types.StorageProviderConfig
-		if strings.TrimSpace(row.Provider) != "" && row.Provider != "null" {
-			if err := json.Unmarshal([]byte(row.Provider), &provider); err != nil {
-				return nil, fmt.Errorf("解析 KB %s storage_provider_config 失败：%w", row.ID, err)
-			}
+		providerOverride, err := providerConfigIsOverride(row, defaultProvider[row.TenantID])
+		if err != nil {
+			return nil, err
 		}
-		selected := strings.ToLower(strings.TrimSpace(provider.Provider))
-		if selected == "" {
-			continue
-		}
-		// 只写 provider 且与空间默认后端一致 = 默认值，放行；未知默认后端时
-		// 只放行 local（没有独立对象桶）。
-		if defaultProvider[row.TenantID] == "" {
-			if selected != "local" {
-				issues = append(issues, row.ID+"(provider="+selected+")")
-			}
-			continue
-		}
-		if selected != defaultProvider[row.TenantID] {
-			issues = append(issues, row.ID+"(provider="+selected+")")
+		if providerOverride {
+			issues = append(issues, row.ID+"(storage_provider_config)")
 		}
 	}
 	return issues, nil
+}
+
+// cosConfigIsOverride 只在 cos_config 真正带凭据/桶/endpoint 或未知非空字段时
+// 判为独立存储；GORM 写的全空 JSON 默认值放行（H-2）。
+func cosConfigIsOverride(row struct {
+	ID       string `gorm:"column:id"`
+	TenantID uint64 `gorm:"column:tenant_id"`
+	COS      string `gorm:"column:cos_config"`
+	Provider string `gorm:"column:provider_config"`
+}, spaceProvider string) (bool, error) {
+	values, err := jsonObjectValues(row.COS)
+	if err != nil {
+		return false, fmt.Errorf("解析 KB %s cos_config 失败：%w", row.ID, err)
+	}
+	for key, value := range values {
+		if !jsonValueNonZero(value) {
+			continue
+		}
+		switch key {
+		case "bucket_name", "endpoint", "secret_id":
+			return true, nil
+		case "provider":
+			selected := strings.ToLower(strings.TrimSpace(fmt.Sprint(value)))
+			if spaceProvider == "" && selected == "local" {
+				continue
+			}
+			if selected != spaceProvider {
+				return true, nil
+			}
+		default:
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// providerConfigIsOverride 只放行空对象、或「只写 provider 且与空间默认后端一致」
+// 的默认值；带 mode 等额外字段视为 KB 级独立存储（H-2）。
+func providerConfigIsOverride(row struct {
+	ID       string `gorm:"column:id"`
+	TenantID uint64 `gorm:"column:tenant_id"`
+	COS      string `gorm:"column:cos_config"`
+	Provider string `gorm:"column:provider_config"`
+}, spaceProvider string) (bool, error) {
+	values, err := jsonObjectValues(row.Provider)
+	if err != nil {
+		return false, fmt.Errorf("解析 KB %s storage_provider_config 失败：%w", row.ID, err)
+	}
+	for key, value := range values {
+		if key != "provider" && jsonValueNonZero(value) {
+			return true, nil
+		}
+	}
+	selected := strings.ToLower(strings.TrimSpace(fmt.Sprint(values["provider"])))
+	if selected == "" || selected == "<nil>" {
+		return false, nil
+	}
+	if spaceProvider == "" {
+		return selected != "local", nil
+	}
+	return selected != spaceProvider, nil
+}
+
+func jsonObjectValues(raw string) (map[string]any, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || trimmed == "null" {
+		return map[string]any{}, nil
+	}
+	values := map[string]any{}
+	if err := json.Unmarshal([]byte(trimmed), &values); err != nil {
+		return nil, err
+	}
+	return values, nil
+}
+
+func jsonValueNonZero(value any) bool {
+	switch typed := value.(type) {
+	case nil:
+		return false
+	case string:
+		return strings.TrimSpace(typed) != ""
+	case bool:
+		return typed
+	case float64:
+		return typed != 0
+	case map[string]any:
+		return len(typed) > 0
+	case []any:
+		return len(typed) > 0
+	default:
+		return true
+	}
 }
 
 func tableReadyNoErr(env *Env, table string, columns ...string) bool {
