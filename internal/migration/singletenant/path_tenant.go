@@ -138,7 +138,8 @@ type pathColumn struct {
 }
 
 // pathReferenceColumns 动态枚举带 tenant_id 的表（tenants 用 id 作为归属列），
-// 再补充显式 JSON/正文列。找不到任何列时返回 skipped 供 notes 说明。
+// 再补充显式 JSON/正文列。数值/ID/时间列即便列名含 file/source 也不扫：
+// file_size=10022 这类值会被误判成路径前缀（M4）。找不到任何列时返回 skipped。
 func pathReferenceColumns(env *Env) ([]pathColumn, []string, error) {
 	tables, err := tenantScopedTables(env)
 	if err != nil {
@@ -148,7 +149,7 @@ func pathReferenceColumns(env *Env) ([]pathColumn, []string, error) {
 	var out []pathColumn
 	var skipped []string
 	for _, table := range tables {
-		columns, err := tableColumns(env, table)
+		columns, err := tableColumnInfo(env, table)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -157,9 +158,10 @@ func pathReferenceColumns(env *Env) ([]pathColumn, []string, error) {
 			owner = "id"
 		}
 		for _, column := range columns {
-			if pathReferenceNamePattern.MatchString(column) {
-				out = append(out, pathColumn{table: table, column: column, ownerColumn: owner})
+			if !pathReferenceNamePattern.MatchString(column.name) || nonPathColumn(column) {
+				continue
 			}
+			out = append(out, pathColumn{table: table, column: column.name, ownerColumn: owner})
 		}
 	}
 	for _, extra := range pathReferenceExplicitColumns {
@@ -180,22 +182,54 @@ func pathReferenceColumns(env *Env) ([]pathColumn, []string, error) {
 	return out, skipped, nil
 }
 
-func tableColumns(env *Env, table string) ([]string, error) {
-	var names []string
+type columnInfo struct {
+	name string
+	typ  string
+}
+
+// nonPathColumn 排除数值/时间/ID 列：路径列不会是这些类型。
+func nonPathColumn(column columnInfo) bool {
+	lowerName := strings.ToLower(column.name)
+	for _, suffix := range []string{
+		"_size", "_count", "_num", "_id", "_at", "_time", "_ms", "_bytes",
+	} {
+		if strings.HasSuffix(lowerName, suffix) {
+			return true
+		}
+	}
+	switch lowerName {
+	case "size", "count", "id", "created_at", "updated_at", "deleted_at", "version":
+		return true
+	}
+	lowerType := strings.ToLower(column.typ)
+	for _, numeric := range []string{
+		"int", "serial", "numeric", "decimal", "real", "float", "double", "bool",
+		"timestamp", "date", "time",
+	} {
+		if strings.Contains(lowerType, numeric) {
+			return true
+		}
+	}
+	return false
+}
+
+func tableColumnInfo(env *Env, table string) ([]columnInfo, error) {
+	var columns []columnInfo
 	if env.Dialect == DialectPostgres {
-		err := env.DB.Raw(`SELECT column_name FROM information_schema.columns
-			WHERE table_schema = current_schema() AND table_name = ?`, table).
-			Scan(&names).Error
+		err := env.DB.Raw(`SELECT column_name AS name, data_type AS typ
+			FROM information_schema.columns
+			WHERE table_schema = current_schema() AND table_name = ?
+			ORDER BY ordinal_position`, table).Scan(&columns).Error
 		if err != nil {
 			return nil, fmt.Errorf("读取 %s 列信息失败：%w", table, err)
 		}
-		return names, nil
+		return columns, nil
 	}
-	if err := env.DB.Raw("SELECT name FROM pragma_table_info(?)", table).
-		Scan(&names).Error; err != nil {
+	if err := env.DB.Raw("SELECT name AS name, type AS typ FROM pragma_table_info(?)", table).
+		Scan(&columns).Error; err != nil {
 		return nil, fmt.Errorf("读取 %s 列信息失败：%w", table, err)
 	}
-	return names, nil
+	return columns, nil
 }
 
 func scanPathColumn(

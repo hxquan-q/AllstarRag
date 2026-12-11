@@ -90,7 +90,9 @@ func checkT16Counts(
 		}
 		before := metadata["target_before_"+table]
 		var actual int64
-		if table == "resources" || table == "resource_bindings" {
+		if table == "resources" {
+			actual, err = countActiveResourcesForTenant(env, env.TargetTenantID)
+		} else if table == "resource_bindings" {
 			actual, _, err = countTableForTenant(env, table, env.TargetTenantID)
 		} else if len(kbIDs) > 0 {
 			actual, _, err = countKBScopedTarget(env, table, env.TargetTenantID, kbIDs)
@@ -124,21 +126,10 @@ func checkT16Vectors(
 		report.add("T16 向量计数", checkWarn, "embeddings 表不存在（postgres 驱动可能未启用）")
 		return err
 	}
-	total, err := countEmbeddings(env, "")
-	if err != nil {
-		return err
-	}
-	report.count("t16_embeddings_total", total)
-	status := checkPass
-	detail := fmt.Sprintf("当前 %d 条", total)
-	if hasMetadata {
-		if before, ok := metadata["embeddings_total"]; ok && total < before {
-			status = checkFail
-			detail += fmt.Sprintf("；迁移前 %d 条，出现减少", before)
-		}
-	}
-	report.add("T16 向量计数", status, detail)
+	// 只按 kb_id 对账迁移 KB 的向量数；不再比较全库总数（T18 删除其他空间
+	// 会合法减少总数，全库比较会让最终 verify 必然 FAIL，H2）。
 	if len(kbIDs) == 0 || !hasMetadata {
+		report.add("T16 向量计数", checkWarn, "缺少迁移 KB 列表或步骤 metadata，跳过向量对账")
 		return nil
 	}
 	current, err := embeddingCountForKBs(env, kbIDs)
@@ -147,8 +138,8 @@ func checkT16Vectors(
 	}
 	report.count("t16_embeddings_migrated_kbs", current)
 	expected := metadata["embeddings_kb"]
-	status = checkPass
-	detail = fmt.Sprintf("迁移 KB 向量 %d，迁移前 %d", current, expected)
+	status := checkPass
+	detail := fmt.Sprintf("迁移 KB 向量 %d，迁移前 %d", current, expected)
 	if current != expected {
 		status = checkFail
 		detail += "；向量数与迁移前不一致（ID 未变，不应重建）"
@@ -427,31 +418,29 @@ func checkBootstrapGroups(env *Env, report *preflightReport) error {
 		status = checkFail
 	}
 	report.add("KB 权限组绑定", status, fmt.Sprintf("10024 下未绑定任何权限组的 KB %d 个", unboundKB))
-	if groupID != "" {
-		metadata, hasMetadata, err := completedStepCounts(env, "migrate-10022")
+	metadata, hasMetadata, err := completedStepCounts(env, "migrate-10022")
+	if err != nil {
+		return err
+	}
+	if hasMetadata {
+		migrated, err := matchMigratedKBs(env, metadata)
 		if err != nil {
 			return err
 		}
-		if hasMetadata {
-			migrated, err := matchMigratedKBs(env, metadata)
-			if err != nil {
+		if len(migrated) > 0 {
+			var bound int64
+			if err := env.DB.Table("permission_group_knowledge_bases").
+				Where("group_id = ? AND tenant_id = ? AND kb_id IN ?",
+					groupID, env.TargetTenantID, migrated).Count(&bound).Error; err != nil {
 				return err
 			}
-			if len(migrated) > 0 {
-				var bound int64
-				if err := env.DB.Table("permission_group_knowledge_bases").
-					Where("group_id = ? AND tenant_id = ? AND kb_id IN ?",
-						groupID, env.TargetTenantID, migrated).Count(&bound).Error; err != nil {
-					return err
-				}
-				report.count("t16_migrated_kb_in_all_group", bound)
-				status = checkPass
-				if bound != int64(len(migrated)) {
-					status = checkFail
-				}
-				report.add("人力 KB 全员组", status,
-					fmt.Sprintf("迁移 KB %d 个，全员组已绑定 %d 个", len(migrated), bound))
+			report.count("t16_migrated_kb_in_all_group", bound)
+			status = checkPass
+			if bound != int64(len(migrated)) {
+				status = checkFail
 			}
+			report.add("人力 KB 全员组", status,
+				fmt.Sprintf("迁移 KB %d 个，全员组已绑定 %d 个", len(migrated), bound))
 		}
 	}
 	var boundAgents int64

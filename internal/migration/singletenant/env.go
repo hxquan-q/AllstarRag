@@ -67,6 +67,13 @@ type Env struct {
 	// AcceptOrphanUsers 是显式接受的孤儿账号数量：被 T17 跳过、home 仍落在
 	// 待删空间的账号。apply 时该值必须等于实际统计数量，否则拒绝删除。
 	AcceptOrphanUsers int64
+	// StrictSnapshot 为 true 时 snapshot-check 按删除门禁的严格口径校验：
+	// 快照时间/库身份必须可核对、空文件目录必须显式声明、SHA256 覆盖全部文件。
+	// 只有删除类步骤（runner.requireSnapshot）会启用。
+	StrictSnapshot bool
+	// T16Baseline 是整链 dry-run 传阅的 10024 迁移前 KB/agent 清单：
+	// migrate-10022 dry-run 只读采集，bootstrap-groups dry-run 复用，不写库。
+	T16Baseline map[string]int64
 }
 
 // Logf 输出一行命令日志，不打印密码等敏感字段。
@@ -89,7 +96,7 @@ func OpenDB(readOnly bool) (*gorm.DB, Dialect, error) {
 	driver := strings.ToLower(strings.TrimSpace(os.Getenv("DB_DRIVER")))
 	switch driver {
 	case string(DialectPostgres):
-		return openPostgres()
+		return openPostgres(readOnly)
 	case string(DialectSQLite):
 		return openSQLite(readOnly)
 	case "":
@@ -99,7 +106,7 @@ func OpenDB(readOnly bool) (*gorm.DB, Dialect, error) {
 	}
 }
 
-func openPostgres() (*gorm.DB, Dialect, error) {
+func openPostgres(readOnly bool) (*gorm.DB, Dialect, error) {
 	gormDSN := fmt.Sprintf(
 		"host=%s port=%s user=%s password=%s dbname=%s sslmode=disable TimeZone=UTC",
 		os.Getenv("DB_HOST"), os.Getenv("DB_PORT"), os.Getenv("DB_USER"),
@@ -110,8 +117,17 @@ func openPostgres() (*gorm.DB, Dialect, error) {
 		return nil, "", fmt.Errorf("连接 PostgreSQL 失败：%w", err)
 	}
 	// 会话级 advisory lock 要求所有语句走同一条连接。
-	if sqlDB, err := db.DB(); err == nil {
-		sqlDB.SetMaxOpenConns(1)
+	sqlDB, err := db.DB()
+	if err != nil {
+		return nil, "", fmt.Errorf("获取 PostgreSQL 底层连接失败：%w", err)
+	}
+	sqlDB.SetMaxOpenConns(1)
+	if readOnly {
+		// dry-run / verify / preflight 必须是真正只读会话：即使后续代码误写，
+		// PG 也会拒绝（AC-35 的生产只读 dry-run）。
+		if err := db.Exec("SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY").Error; err != nil {
+			return nil, "", fmt.Errorf("设置 PostgreSQL 只读会话失败：%w", err)
+		}
 	}
 	return db, DialectPostgres, nil
 }
@@ -126,9 +142,11 @@ func openSQLite(readOnly bool) (*gorm.DB, Dialect, error) {
 	if err != nil {
 		return nil, "", fmt.Errorf("打开 SQLite 失败：%w", err)
 	}
-	if sqlDB, err := db.DB(); err == nil {
-		sqlDB.SetMaxOpenConns(1)
+	sqlDB, err := db.DB()
+	if err != nil {
+		return nil, "", fmt.Errorf("获取 SQLite 底层连接失败：%w", err)
 	}
+	sqlDB.SetMaxOpenConns(1)
 	return db, DialectSQLite, nil
 }
 

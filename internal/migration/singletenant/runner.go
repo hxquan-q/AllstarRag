@@ -121,10 +121,41 @@ func (env *Env) requireSnapshot(ctx context.Context, step *Step) error {
 	if env.SnapshotPath == "" {
 		return fmt.Errorf("步骤 %s 会删除数据，必须先提供 --snapshot 并通过 snapshot-check", step.Name)
 	}
+	// 删除门禁使用严格口径：库身份/拍摄时间/空目录声明/全量 SHA256。
+	previous := env.StrictSnapshot
+	env.StrictSnapshot = true
+	defer func() { env.StrictSnapshot = previous }()
 	if _, err := RunSnapshotCheck(ctx, env); err != nil {
 		return fmt.Errorf("步骤 %s 的快照校验未通过：%w", step.Name, err)
 	}
 	return nil
+}
+
+// mergeStepMetadata 合并本次计数与已有步骤 metadata。
+// 重跑时源已空、计划为空，若直接用空计划覆盖，会丢掉首次迁移写下的
+// kb_id_*/agent_id_* 等身份字段，让 bootstrap/verify 变成空洞 PASS（H3）。
+// 规则：新值为 0 且旧值非 0 时保留旧值；其余以本次为准。
+func mergeStepMetadata(rec *StepRecord, counts map[string]int64) string {
+	merged := map[string]int64{}
+	if rec != nil && rec.Metadata != "" {
+		_ = json.Unmarshal([]byte(rec.Metadata), &merged)
+	}
+	for key, value := range counts {
+		if value == 0 {
+			if previous, ok := merged[key]; ok && previous != 0 {
+				continue
+			}
+		}
+		merged[key] = value
+	}
+	if len(merged) == 0 {
+		return "{}"
+	}
+	raw, err := json.Marshal(merged)
+	if err != nil {
+		return "{}"
+	}
+	return string(raw)
 }
 
 func (r *Registry) runNotImplemented(env *Env, step *Step) error {
@@ -176,12 +207,7 @@ func (r *Registry) runPersistent(ctx context.Context, env *Env, step *Step, opts
 		return fmt.Errorf("步骤 %s 失败，已停止：%w", step.Name, err)
 	}
 	printResult(env, result)
-	metadata := "{}"
-	if len(result.Counts) > 0 {
-		if raw, marshalErr := json.Marshal(result.Counts); marshalErr == nil {
-			metadata = string(raw)
-		}
-	}
+	metadata := mergeStepMetadata(rec, result.Counts)
 	if err := env.markCompleted(step.Name, metadata); err != nil {
 		return err
 	}

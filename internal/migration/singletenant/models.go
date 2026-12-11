@@ -395,9 +395,21 @@ func fillAppliedModelCounts(env *Env, counts map[string]int64) error {
 	return nil
 }
 
-// tableExists 判断表是否存在；只用 HasTable，不用子串匹配的 HasColumn。
+// tableExists 判断表是否存在；查询系统目录以拿到真实错误，不只返回布尔值。
 func tableExists(env *Env, table string) (bool, error) {
-	return env.DB.Migrator().HasTable(table), nil
+	var n int64
+	var err error
+	if env.Dialect == DialectPostgres {
+		err = env.DB.Raw(`SELECT COUNT(*) FROM information_schema.tables
+			WHERE table_schema = current_schema() AND table_name = ?`, table).Scan(&n).Error
+	} else {
+		err = env.DB.Raw(`SELECT COUNT(*) FROM sqlite_master
+			WHERE type IN ('table', 'view') AND name = ?`, table).Scan(&n).Error
+	}
+	if err != nil {
+		return false, fmt.Errorf("判断表 %s 是否存在失败：%w", table, err)
+	}
+	return n > 0, nil
 }
 
 // tableExistsOn 与 tableExists 相同，但使用传入的连接（事务内必须用它，

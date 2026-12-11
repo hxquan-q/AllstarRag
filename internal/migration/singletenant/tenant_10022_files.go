@@ -44,9 +44,10 @@ type storageFileMover struct {
 	envFallback  map[uint64]interfaces.FileService
 }
 
-// newStorageFileMover 读取源/目标空间的存储后端配置并构造文件服务。
-// 只读配置，不复制 storage_backends 行；凭据仅用于连接，不打印。
-func newStorageFileMover(env *Env) (*storageFileMover, error) {
+// newStorageFileMover 读取源/目标空间的存储后端配置。
+// connect=false 时只解析描述，不构造文件服务——上游 MinIO 构造会在桶不存在
+// 时创建桶，dry-run 与 --confirm-storage 核对之前都不能触发（M1）。
+func newStorageFileMover(env *Env, connect bool) (*storageFileMover, error) {
 	if env.DB == nil {
 		return nil, fmt.Errorf("文件搬运需要数据库连接")
 	}
@@ -66,16 +67,26 @@ func newStorageFileMover(env *Env) (*storageFileMover, error) {
 	if err != nil {
 		return nil, err
 	}
-	targetSvc, err := buildStorageService(target)
-	if err != nil {
-		return nil, err
-	}
-	if target.ID != "" {
-		targetSvc = file.NewBackendScopedFileService(target.ID, targetSvc)
-	}
 	mover.target = target
-	mover.targetScoped = targetSvc
+	if connect {
+		if err := mover.connect(); err != nil {
+			return nil, err
+		}
+	}
 	return mover, nil
+}
+
+// connect 构造目标存储服务；只应在 apply 且 --confirm-storage 通过后调用。
+func (m *storageFileMover) connect() error {
+	targetSvc, err := buildStorageService(m.target)
+	if err != nil {
+		return err
+	}
+	if m.target.ID != "" {
+		targetSvc = file.NewBackendScopedFileService(m.target.ID, targetSvc)
+	}
+	m.targetScoped = targetSvc
+	return nil
 }
 
 // targetBackendID 返回 10024 的默认后端 ID；空表示只能走环境默认。
@@ -226,9 +237,14 @@ func (m *storageFileMover) findBackendByID(id string) (types.StorageBackend, boo
 }
 
 // sourceService 按路径找到能读取该对象的服务，并返回 unwrap 后的 provider 路径。
+// 同时核对源后端主机与目标主机一致：storage://<id> 可能指向其他空间的存储，
+// 不能只靠 DescribeSources 的 10022/10024 后端清单（L12）。
 func (m *storageFileMover) sourceService(path string) (interfaces.FileService, string, error) {
 	if backendID, inner, ok := types.ParseStorageBackendPath(path); ok {
 		if backend, found := m.findBackendByID(backendID); found {
+			if err := m.ensureSourceHost(backend); err != nil {
+				return nil, "", err
+			}
 			svc, err := m.serviceForBackend(backend)
 			return svc, inner, err
 		}
@@ -247,6 +263,9 @@ func (m *storageFileMover) sourceService(path string) (interfaces.FileService, s
 			if provider == "minio" && !minioBucketMatches(backend, path) {
 				continue
 			}
+			if err := m.ensureSourceHost(backend); err != nil {
+				return nil, "", err
+			}
 			svc, err := m.serviceForBackend(backend)
 			if err != nil {
 				return nil, "", err
@@ -259,6 +278,14 @@ func (m *storageFileMover) sourceService(path string) (interfaces.FileService, s
 		return nil, "", err
 	}
 	return svc, path, nil
+}
+
+func (m *storageFileMover) ensureSourceHost(backend types.StorageBackend) error {
+	if storageHost(backend) != m.TargetHost() {
+		return fmt.Errorf("源存储与目标存储主机不一致，拒绝从非目标存储复制；"+
+			"请先用 dry-run 核对业务空间存储后端")
+	}
+	return nil
 }
 
 func minioBucketMatches(backend types.StorageBackend, path string) bool {
@@ -274,6 +301,9 @@ func (m *storageFileMover) envService(tenantID uint64, provider string) (interfa
 	backend := types.StorageBackendFromEnvironment(tenantID)
 	if backend == nil || backend.Provider != provider {
 		return nil, fmt.Errorf("没有可读取 %s 路径的存储配置", provider)
+	}
+	if err := m.ensureSourceHost(*backend); err != nil {
+		return nil, err
 	}
 	svc, err := buildStorageService(*backend)
 	if err != nil {
@@ -297,8 +327,8 @@ func (m *storageFileMover) copyObjects(
 		}
 		newPath, size, err := m.copyOne(ctx, move)
 		if err != nil {
-			return result, fmt.Errorf("复制第 %d/%d 个对象失败（%T）：读取/写入/校验失败",
-				index+1, len(unique), err)
+			return result, fmt.Errorf("复制第 %d/%d 个对象失败：读取/写入/校验失败",
+				index+1, len(unique))
 		}
 		result.Mapping[move.Source] = newPath
 		result.Objects++

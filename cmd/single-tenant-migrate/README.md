@@ -54,6 +54,9 @@
 ```json
 {
   "created_at": "2026-12-10T16:00:00+08:00",
+  "db_name": "weknora",
+  "system_identifier": "1234567890123456789",
+  "files_empty": false,
   "db_dump": "db/weknora.dump",
   "globals": "globals.sql",
   "files_dir": "minio",
@@ -65,6 +68,12 @@
   }
 }
 ```
+
+- 删除门禁（runner 执行 delete-tenants 前的内联 snapshot-check）使用**严格模式**：
+  `created_at` 必须是 RFC3339；PG 环境 `db_name`/`system_identifier` 必须与当前连接
+  一致；文件目录为空时清单必须声明 `"files_empty": true`；SHA256 清单必须覆盖快照
+  目录内全部文件（不只是 dump/globals）。独立 `snapshot-check` 命令保持宽松口径，
+  只做存在性/格式/校验和诊断。
 
 - 相对路径按清单所在目录解析。
 - 目录自动识别：先在根目录、再下探 `db/`；`*.dump/*.sql.gz/*.tar*/*.backup/*.sql`（排除
@@ -160,11 +169,14 @@
   的存储主机必须一致**，否则拒绝从非目标存储复制。错误信息不打印具体主机，需先用
   dry-run 核对。**导入生产副本到演练库后，先启动一次 8084 应用刷新 env 存储后端，
   再核对 `storage_backends` 全部是演练环境地址**，然后才允许 apply。
-- **bootstrap agent 范围**：默认只绑 10024 现有 agent，排除 migrate-10022 迁入的 2 个
-  agent；缺少 migrate-10022 metadata 时 apply FAIL。确需单独全绑时显式传
-  `--bind-all-agents`（会绑定全部 10024 自定义 agent，含迁入，风险自负）。
-- **会话附件**：`resources` 中 owner_type=message/temporary_document 的资源及 binding
-  不迁，留在 10022 随 T18 删除；dry-run 输出排除计数。
+- **bootstrap agent 范围（Q4 baseline）**：`migrate-10022` 首次 apply 前会把 10024
+  当时已有的 KB/agent 写入 `migrate-10022:baseline` 子步骤；`bootstrap-groups` 只绑
+  这份 baseline + 本次迁入的人力 KB，迁入 agent 默认不进组。之后重跑/`--rerun` 复用
+  已存 baseline，**不会**把迁移后新建的私有 KB 公开。baseline 缺失时 apply FAIL；
+  dry-run 不绑 agent。确需全绑时显式传 `--bind-all-agents`。
+- **会话附件（H5）**：只排除「没有任何 knowledge binding」的 message/temporary_document
+  资源；同时挂 knowledge + message binding 的资源随 KB 迁移（对话保存进 KB 时共用同一
+  resource）。T18 门禁会检查待删空间是否仍有这类共享资源，>0 说明需重跑 migrate-10022。
 - **agent 依赖**：2 个自定义 agent 的 sandbox/MCP/skill 引用若在 10022，随 agent 一起
   重归属；10024 找不到的引用在 dry-run 列出、verify FAIL。`agent_shares` 按真实复合
   外键先暂存后重建，`source_tenant_id` 改为 10024；`tenant_disabled_shared_agents`
@@ -189,6 +201,12 @@
 
 - T16 通过要求 **Retained（非源空间行）引用值 = 0**；10022 自身行的 Total 只输出，
   随 T18 删除，不作为 T16 失败条件；
+- 软删 knowledge/chunk/tag/wiki 行**不迁、不计数**，留在 10022 随 T18 删除；verify 的
+  源残留与目标计数都按 `deleted_at IS NULL` / 父行未软删口径（H1）。
+- 向量只按 `kb_id` 对账迁移 KB 的 embeddings 数，不再比较全库总数（T18 删除其他
+  空间会合法减少总数，H2）。
+- 模型引用口径（Q2）：运行时只认「10024 模型」或「10000 且 `is_builtin=true`」；
+  10000 的非内置模型引用会被 verify FAIL，先迁移/改引用/标记内置再重跑。
 - 同一函数也供 T18 删除 10022 前缀对象前复用：先删 DB 行，再删前缀对象，
   并要求 Retained=0；
 - 软删行不参与路径/残留统计。
@@ -235,6 +253,8 @@
   `rbac.owner_transferred`（details 含脱敏 from/to）以及必要的 member_added /
   member_role_changed / member_removed，actor=`system`。
 - **幂等**：active owner 已是 lhg 且无旧空间 active 行时重跑 0 变更。
+- **Q1 例外说明**：lhg 在 10024 只有已软删成员行时，按行 id 恢复为 owner 是**指定
+  主管理员**的显式例外；普通软删成员（非 lhg）仍跳过、不复活。两者不要混为一谈。
 - **verify**：只有 `transfer-owner` / `merge-users` 步骤 completed 后才严格校验；
   未执行时输出 WARN，兼容 T14–T16 的 verify 场景。transfer 已完成后 **verify 必须
   带 `--lhg-user`**，否则 FAIL；10022 来的成员按 user_id 逐人核对必须是 10024
@@ -247,14 +267,20 @@
   ID、名称、主要表行数、对象前缀与存储描述，并输出删除清单指纹
   `<数量>:<排序后 ID 列表 sha256 前 12 位>`。apply 必须带 `--confirm-tenants=<指纹>`；
   数量或 ID 变化即拒绝，保证只删 dry-run 看过的那一批。
-- **门禁顺序**（全部通过才删）：前置迁移步骤 `migrate-models`、`migrate-10022`、
-  `bootstrap-groups`、`merge-users`、`transfer-owner` 必须全部 completed → 真实
-  schema 必需表/列齐全 → `--snapshot` + snapshot-check（runner 强制）→
+- **门禁顺序**（全部通过才删）：所有 `--apply` 命令先自动跑只读 preflight →
+  前置迁移步骤 `migrate-models`、`migrate-10022`、`bootstrap-groups`、`merge-users`、
+  `transfer-owner` 必须全部 completed → 真实 schema 必需表/列齐全（缺表/列显式 FAIL，
+  不静默跳过）→ `--snapshot` + 严格 snapshot-check（manifest 记录 `created_at`/
+  `db_name`/`system_identifier`；空文件目录声明 `files_empty`；SHA256 覆盖全部文件）→
   `--confirm-db`（CLI 强制）→ 存储 provider 只允许 local/minio →
   `--confirm-storage`（所有待删空间与 10024/环境存储主机必须一致）→ T16 路径前缀
-  `Retained=0` → 孤儿账号数量必须等于 `--accept-orphan-users` → 10024 只引用
-  10024/10000 模型与 10024 KB、待删空间共享资源不被 10000/10024 组织消费、
-  10024 会话/IM/数据源/收藏/置顶不引用待删 KB → 10000/10024 active 成员按用户唯一。
+  `Retained=0` → 孤儿账号数量必须等于 `--accept-orphan-users` → 清单内孤儿 home
+  与待置空数量在删除前核对（M5）→ `is_builtin` 的 mcp_services/models 为 0（M11）→
+  KB 级 cos/storage_provider/独立 vector_store 已清理（M10）→ 无共享附件资源遗留（H5）→
+  10024 只引用 10024/10000 内置模型与 10024 KB、待删空间共享资源不被 10000/10024
+  组织消费、10024 会话/IM/数据源/收藏/置顶不引用待删 KB → 10000/10024 active 成员按用户唯一。
+- **保护空间计数基线**：首次 apply 写入 `delete-tenants:protected-baseline` 子步骤，
+  重跑复用；已完成的逐空间子步骤计数会并回整体 metadata，避免重跑后 verify 空洞 PASS（M6）。
 - **孤儿账号**：home 为空或不在 10000/10024、未软删、且没有 10000/10024 active
   成员关系的账号。>0 时 apply 必须显式传 `--accept-orphan-users=<数量>`，数量
   不一致即拒绝；删除前把清单（ID/状态/原 home）写入审计与 metadata。verify 按

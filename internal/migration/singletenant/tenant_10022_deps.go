@@ -155,15 +155,13 @@ func collectReferences(env *Env, plan *tenant10022Plan) error {
 }
 
 func collectVectors(env *Env, plan *tenant10022Plan) error {
+	// 只记录迁移 KB 的 embeddings 数，按 kb_id 对账；不再比较「全库 embeddings
+	// 总数」——T18 删除其他空间会合法减少总数，那样最终 verify 必然 FAIL（H2）。
 	count, err := embeddingCountForKBs(env, plan.IDs)
 	if err != nil {
 		return err
 	}
 	plan.EmbeddingsKB = count
-	total, err := countEmbeddings(env, "")
-	if err == nil {
-		plan.EmbeddingsTotal = total
-	}
 	for _, kb := range plan.KBs {
 		newID, note, move, err := remapVectorStore(env, kb)
 		if err != nil {
@@ -188,10 +186,20 @@ func modelRefMissing(env *Env, modelID string) (bool, error) {
 	if strings.TrimSpace(modelID) == "" {
 		return false, nil
 	}
-	var n int64
-	err := env.DB.Table("models").Where("id = ? AND tenant_id IN ? AND deleted_at IS NULL",
-		modelID, ProtectedTenantIDs).Count(&n).Error
+	hasBuiltin, err := tableHasColumn(env, "models", "is_builtin")
 	if err != nil {
+		return false, err
+	}
+	query := env.DB.Table("models").Where("id = ? AND deleted_at IS NULL", modelID)
+	if hasBuiltin {
+		// 运行时只认「本空间模型 OR 10000 的 is_builtin 模型」（Q2）。
+		query = query.Where("tenant_id = ? OR (tenant_id = ? AND is_builtin = ?)",
+			env.TargetTenantID, ProtectedTenantIDPlatform, true)
+	} else {
+		query = query.Where("tenant_id = ?", env.TargetTenantID)
+	}
+	var n int64
+	if err := query.Count(&n).Error; err != nil {
 		return false, fmt.Errorf("检查模型引用失败：%w", err)
 	}
 	return n == 0, nil
@@ -309,7 +317,7 @@ func vectorStoreConnectionKey(store types.VectorStore) string {
 	if endpoint == "" && config.GrpcAddress == "" && !config.UseDefaultConnection {
 		return ""
 	}
-	return fmt.Sprintf("%s|%s|%s|%s|%t|%d",
-		store.EngineType, endpoint, config.GrpcAddress, config.Scheme,
+	return fmt.Sprintf("%s|%s|%s|%s|%s|%t|%d",
+		store.EngineType, endpoint, config.Database, config.GrpcAddress, config.Scheme,
 		config.UseDefaultConnection, config.HTTPPort)
 }

@@ -30,9 +30,11 @@ func applyTenantDeletions(
 		return nil, err
 	}
 	deleted["member_duplicates_removed"] = cleaned
-	if err := captureProtectedCounts(env, deleted); err != nil {
+	baseline, err := ensureProtectedBaseline(env)
+	if err != nil {
 		return nil, err
 	}
+	mergeCounts(deleted, baseline)
 	cross, err := deleteCrossTenantRefs(env, plan.AllIDs)
 	if err != nil {
 		return nil, err
@@ -48,6 +50,13 @@ func applyTenantDeletions(
 		}
 		if rec != nil && rec.Status == StepStatusCompleted {
 			env.Logf("[skip] %s：已完成，跳过空间 %d", subStep, target.ID)
+			// 重跑时把已完成空间的计数并回整体 metadata，避免 verify 丢掉
+			// object_residual / 保护空间计数而变成空洞 PASS（M2）。
+			if meta := parseStepMetadataJSON(rec.Metadata); meta != nil {
+				for key, value := range meta {
+					deleted[key] += value
+				}
+			}
 			continue
 		}
 		if err := env.markRunning(subStep); err != nil {
@@ -371,10 +380,38 @@ func deleteOrganizationTree(env *Env, orgID string) error {
 	return nil
 }
 
+// ensureProtectedBaseline 只采集一次 10000/10024 删除前计数：首次 apply 写入
+// 独立子步骤，重跑直接复用，避免用删除后的计数覆盖基线（M6）。
+func ensureProtectedBaseline(env *Env) (map[string]int64, error) {
+	if baseline, ok, err := loadStepMetadata(env, deleteBaselineStep); err != nil {
+		return nil, err
+	} else if ok && len(baseline) > 0 {
+		return baseline, nil
+	}
+	baseline := map[string]int64{}
+	if err := captureProtectedCounts(env, baseline); err != nil {
+		return nil, err
+	}
+	if err := persistStepMetadata(env, deleteBaselineStep, baseline); err != nil {
+		return nil, err
+	}
+	return baseline, nil
+}
+
+func parseStepMetadataJSON(raw string) map[string]int64 {
+	if raw == "" {
+		return nil
+	}
+	meta := map[string]int64{}
+	if err := json.Unmarshal([]byte(raw), &meta); err != nil {
+		return nil
+	}
+	return meta
+}
+
 // captureProtectedCounts 记录 10000/10024 在删除前的逐表行数，供 verify 对账。
 // 调用时机在重复成员清理与跨租户共享清理之后、逐空间删除之前。
-func captureProtectedCounts(env *Env, counts map[string]int64) error {
-	tables, err := tenantScopedTables(env)
+func captureProtectedCounts(env *Env, counts map[string]int64) error {	tables, err := tenantScopedTables(env)
 	if err != nil {
 		return err
 	}

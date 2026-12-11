@@ -71,7 +71,8 @@ func collectProtectedObjectRefs(env *Env) (map[string]bool, error) {
 			return nil, err
 		}
 		if !ready {
-			continue
+			return nil, fmt.Errorf("缺少表/列 %s.%s，无法收集 10024 对象引用；"+
+				"preflight 要求 schema 已到预期版本", source.table, source.column)
 		}
 		values, err := scanProtectedValues(env, source.table, source.column)
 		if err != nil {

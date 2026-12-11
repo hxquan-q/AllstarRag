@@ -8,6 +8,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/Tencent/WeKnora/internal/types"
 )
 
 // delete-tenants 是 P4 唯一的破坏性步骤：删除除 10000/10024 外的全部空间。
@@ -16,6 +18,7 @@ import (
 const (
 	deleteStepName      = "delete-tenants"
 	deleteSubStepPrefix = "delete-tenants:"
+	deleteBaselineStep  = deleteSubStepPrefix + "protected-baseline"
 	targetMetaPrefix    = "target_"
 	orphanFoundKey      = "orphan_users_found"
 	orphanAcceptedKey   = "orphan_users_accepted"
@@ -49,6 +52,8 @@ type tenantDeletePlan struct {
 	OrphanRows          []orphanUser
 	OrphanHomeMissing   []string
 	DuplicateMemberRows int64
+	BuiltinRows         map[string]int64
+	SharedResources     int64
 	CrossTenant         map[string]int64
 	Notes               []string
 }
@@ -195,7 +200,76 @@ func buildTenantDeletePlan(env *Env) (*tenantDeletePlan, error) {
 	for _, key := range sortedKeys(crossPlan) {
 		plan.Notes = append(plan.Notes, fmt.Sprintf("[cross] %s=%d", key, crossPlan[key]))
 	}
+	plan.BuiltinRows, err = countBuiltinRowsForTargets(env, plan.AllIDs)
+	if err != nil {
+		return nil, err
+	}
+	for _, table := range sortedKeys(plan.BuiltinRows) {
+		if plan.BuiltinRows[table] > 0 {
+			plan.Notes = append(plan.Notes, fmt.Sprintf(
+				"[gate] %s 有 %d 行 is_builtin=true 属于待删空间；apply 会 FAIL，需先人工决定",
+				table, plan.BuiltinRows[table]))
+		}
+	}
+	plan.SharedResources, err = countSharedResourcesForTargets(env, plan.AllIDs)
+	if err != nil {
+		return nil, err
+	}
+	if plan.SharedResources > 0 {
+		plan.Notes = append(plan.Notes, fmt.Sprintf(
+			"[gate] 待删空间仍有 %d 个共享附件资源（message+knowledge binding）未迁走；"+
+				"apply 会 FAIL，先重跑 migrate-10022", plan.SharedResources))
+	}
 	return plan, nil
+}
+
+func countBuiltinRowsForTargets(env *Env, targets []uint64) (map[string]int64, error) {
+	counts := map[string]int64{}
+	for _, table := range []string{"mcp_services", "models"} {
+		exists, err := tableExists(env, table)
+		if err != nil {
+			return nil, err
+		}
+		if !exists {
+			continue
+		}
+		hasBuiltin, err := tableHasColumn(env, table, "is_builtin")
+		if err != nil {
+			return nil, err
+		}
+		if !hasBuiltin {
+			continue
+		}
+		var n int64
+		if err := env.DB.Table(table).
+			Where("tenant_id IN ? AND is_builtin = ?", targets, true).
+			Count(&n).Error; err != nil {
+			return nil, fmt.Errorf("统计 %s 内置行失败：%w", table, err)
+		}
+		counts[table] = n
+	}
+	return counts, nil
+}
+
+func countSharedResourcesForTargets(env *Env, targets []uint64) (int64, error) {
+	if !tableReadyNoErr(env, "resources", "id", "tenant_id") ||
+		!tableReadyNoErr(env, "resource_bindings", "resource_id", "owner_type") {
+		return 0, nil
+	}
+	var n int64
+	err := env.DB.Raw(`SELECT COUNT(*) FROM resources r
+        WHERE r.tenant_id IN ? AND r.deleted_at IS NULL
+          AND EXISTS (SELECT 1 FROM resource_bindings b
+              WHERE b.resource_id = r.id AND b.owner_type IN ?)
+          AND EXISTS (SELECT 1 FROM resource_bindings k
+              WHERE k.resource_id = r.id AND k.owner_type = ?)`,
+		targets, []string{
+			types.ResourceOwnerMessage, types.ResourceOwnerTemporaryDocument,
+		}, types.ResourceOwnerKnowledge).Scan(&n).Error
+	if err != nil {
+		return 0, fmt.Errorf("统计共享附件资源失败：%w", err)
+	}
+	return n, nil
 }
 
 // loadDeleteSubStepIDs 读取已存在的 delete-tenants:<id> 子步骤，供失败重跑并回。
@@ -304,7 +378,7 @@ func tenantDeletePlanCounts(plan *tenantDeletePlan) map[string]int64 {
 	counts := map[string]int64{
 		"targets":         int64(len(plan.AllIDs)),
 		orphanFoundKey:    plan.OrphanUsers,
-		"target_snapshot": 1,
+		"snapshot_recorded": 1,
 	}
 	for _, id := range plan.AllIDs {
 		counts[targetMetaPrefix+strconv.FormatUint(id, 10)] = 1
@@ -312,6 +386,10 @@ func tenantDeletePlanCounts(plan *tenantDeletePlan) map[string]int64 {
 	for key, value := range plan.CrossTenant {
 		counts["cross_"+key] = value
 	}
+	for table, value := range plan.BuiltinRows {
+		counts["builtin_"+table] = value
+	}
+	counts["shared_attachment_resources"] = plan.SharedResources
 	return counts
 }
 

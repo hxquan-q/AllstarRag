@@ -146,7 +146,8 @@ func checkT18ChildResiduals(env *Env, report *preflightReport) error {
 			return err
 		}
 		if !exists {
-			continue
+			return fmt.Errorf("T18 残留检查缺少表 %s；preflight 要求 schema 已到预期版本",
+				check.table)
 		}
 		var n int64
 		args := []any{ProtectedTenantIDs}
@@ -168,12 +169,18 @@ func checkT18ChildResiduals(env *Env, report *preflightReport) error {
 
 func checkT18Organizations(env *Env, report *preflightReport) error {
 	exists, err := tableExists(env, "organizations")
-	if err != nil || !exists {
+	if err != nil {
 		return err
 	}
+	if !exists {
+		return fmt.Errorf("T18 残留检查缺少表 organizations；preflight 要求 schema 已到预期版本")
+	}
 	hasOwner, err := tableHasColumn(env, "organizations", "owner_tenant_id")
-	if err != nil || !hasOwner {
+	if err != nil {
 		return err
+	}
+	if !hasOwner {
+		return fmt.Errorf("organizations 缺少 owner_tenant_id，无法检查残留")
 	}
 	var n int64
 	if err := env.DB.Raw(`SELECT COUNT(*) FROM organizations

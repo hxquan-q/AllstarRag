@@ -34,15 +34,7 @@ func RunBootstrapGroups(ctx context.Context, env *Env) (StepResult, error) {
 			return StepResult{}, fmt.Errorf("表 %s 不存在，无法执行 bootstrap-groups", table)
 		}
 	}
-	kbIDs, err := listTargetIDs(env, "knowledge_bases")
-	if err != nil {
-		return StepResult{}, err
-	}
-	agentIDs, err := listCustomAgentIDs(env)
-	if err != nil {
-		return StepResult{}, err
-	}
-	bindNote, err := resolveBootstrapAgents(env, &agentIDs)
+	kbIDs, agentIDs, bindNote, err := resolveBootstrapScope(env)
 	if err != nil {
 		return StepResult{}, err
 	}
@@ -122,41 +114,77 @@ func listTargetIDs(env *Env, table string) ([]string, error) {
 	return ids, nil
 }
 
-// resolveBootstrapAgents 决定本次要绑定的 agent 集合。
-// 默认只绑 10024 现有 agent，排除 migrate-10022 迁入的 agent；
-// 缺少 T16 metadata 时 apply FAIL，dry-run 不绑 agent 并提示；
-// --bind-all-agents 是显式逃生口，会绑定全部 10024 自定义 agent（含迁入）。
-func resolveBootstrapAgents(env *Env, agentIDs *[]string) (string, error) {
+// resolveBootstrapScope 决定全员组要绑定的 KB/agent 集合（Q4）：
+//   - KB = migrate-10022 首次 apply 前采集的 10024 baseline KB + 本次迁入的人力 KB；
+//   - agent = baseline agent（迁入 agent 默认不进组）；
+//   - 缺少 baseline 时 apply 直接 FAIL，dry-run 不绑 agent；
+//   - --bind-all-agents 是显式逃生口，绑定当前 10024 全部 KB/自定义 agent。
+//
+// baseline 只在首次 apply 前采集一次；之后重跑/--rerun 复用已存 metadata，
+// 不会把迁移后新建的私有 KB 当成 baseline 公开出去。
+func resolveBootstrapScope(env *Env) ([]string, []string, string, error) {
+	allKBs, err := listTargetIDs(env, "knowledge_bases")
+	if err != nil {
+		return nil, nil, "", err
+	}
+	allAgents, err := listCustomAgentIDs(env)
+	if err != nil {
+		return nil, nil, "", err
+	}
 	if env.BindAllAgents {
-		return "[warn] --bind-all-agents：把 10024 全部自定义 agent（含迁入）绑入全员组", nil
+		return allKBs, allAgents,
+			"[warn] --bind-all-agents：把 10024 全部 KB/自定义 agent（含迁入）绑入全员组", nil
+	}
+	baseline, hasBaseline, err := loadStepMetadata(env, t16BaselineStep)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	if env.DryRun && len(env.T16Baseline) > 0 {
+		baseline, hasBaseline = env.T16Baseline, true
 	}
 	metadata, hasMetadata, err := completedStepCounts(env, "migrate-10022")
 	if err != nil {
-		return "", err
+		return nil, nil, "", err
 	}
-	if !hasMetadata {
+	if !hasBaseline {
 		if !env.DryRun {
-			return "", fmt.Errorf(
-				"bootstrap-groups 未找到已完成的 migrate-10022 metadata，无法区分迁入 agent；" +
-					"请先执行 migrate-10022，或显式传 --bind-all-agents（会绑定全部 10024 自定义 agent）")
+			return nil, nil, "", fmt.Errorf(
+				"bootstrap-groups 未找到已完成的 migrate-10022 metadata（baseline 缺失），"+
+					"无法区分迁移前 KB/agent；请先执行 migrate-10022，或显式传 "+
+					"--bind-all-agents（会绑定全部 10024 KB/agent）")
 		}
-		*agentIDs = nil
-		return "[warn] 无 migrate-10022 metadata：dry-run 不绑定 agent；apply 需先迁移或显式 --bind-all-agents", nil
+		return allKBs, nil,
+			"[warn] 无 migrate-10022 metadata：dry-run 不绑定 agent；" +
+				"apply 需先迁移或显式 --bind-all-agents", nil
 	}
-	migrated := map[string]bool{}
-	for key := range metadata {
-		if strings.HasPrefix(key, "agent_id_") {
-			migrated[strings.TrimPrefix(key, "agent_id_")] = true
+	scopeKBs := map[string]bool{}
+	for _, id := range baselineIDs(baseline, "baseline_kb_") {
+		scopeKBs[id] = true
+	}
+	if hasMetadata {
+		for _, id := range baselineIDs(metadata, "kb_id_") {
+			scopeKBs[id] = true
 		}
 	}
-	filtered := (*agentIDs)[:0]
-	for _, id := range *agentIDs {
-		if !migrated[id] {
-			filtered = append(filtered, id)
+	scopeAgents := map[string]bool{}
+	for _, id := range baselineIDs(baseline, "baseline_agent_") {
+		scopeAgents[id] = true
+	}
+	kbIDs := filterExisting(allKBs, scopeKBs)
+	agentIDs := filterExisting(allAgents, scopeAgents)
+	return kbIDs, agentIDs, fmt.Sprintf(
+		"[plan] baseline KB %d + 迁入 KB，共 %d；baseline agent %d（迁入 agent 不进组）",
+		countPrefix(baseline, "baseline_kb_"), len(kbIDs), len(agentIDs)), nil
+}
+
+func filterExisting(all []string, allowed map[string]bool) []string {
+	out := make([]string, 0, len(allowed))
+	for _, id := range all {
+		if allowed[id] {
+			out = append(out, id)
 		}
 	}
-	*agentIDs = filtered
-	return fmt.Sprintf("[plan] 排除 migrate-10022 迁入的 agent %d 个", len(migrated)), nil
+	return out
 }
 
 func listCustomAgentIDs(env *Env) ([]string, error) {
@@ -317,6 +345,23 @@ func checkT16Residual(env *Env, report *preflightReport, hasMetadata bool, kbIDs
 		}
 		if hasKB && len(kbIDs) > 0 {
 			query = query.Where("knowledge_base_id IN ?", kbIDs)
+		}
+		// 软删 knowledge/chunk/wiki 名下的子表行本来就不迁，不算残留（H1）。
+		if hasKnowledge, err := tableHasColumn(env, table, "knowledge_id"); err != nil {
+			return err
+		} else if hasKnowledge {
+			query = query.Where("knowledge_id NOT IN (?)", env.DB.Table("knowledges").
+				Select("id").Where("deleted_at IS NOT NULL"))
+		}
+		if hasChunk, err := tableHasColumn(env, table, "chunk_id"); err != nil {
+			return err
+		} else if hasChunk {
+			query = query.Where("chunk_id NOT IN (?)", env.DB.Table("chunks").
+				Select("id").Where("deleted_at IS NOT NULL"))
+		}
+		if table == "wiki_page_revisions" {
+			query = query.Where("page_id NOT IN (?)", env.DB.Table("wiki_pages").
+				Select("id").Where("deleted_at IS NOT NULL"))
 		}
 		hasDeleted, err := tableHasColumn(env, table, "deleted_at")
 		if err != nil {

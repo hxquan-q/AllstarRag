@@ -188,8 +188,12 @@ func updateChunks(
 		}
 	}
 	// 触发器已把 chunk_images 一并改租户；这里兜底覆盖没有触发器的表结构。
+	// 只覆盖未软删 knowledge 名下的行：软删 knowledge 的图片留在 10022 随 T18。
 	return tx.Table("chunk_images").
 		Where("tenant_id = ? AND knowledge_base_id IN ?", env.SourceSpaceTenantID, plan.IDs).
+		Where("knowledge_id IN (?)", tx.Table("knowledges").Select("id").
+			Where("tenant_id = ? AND knowledge_base_id IN ? AND deleted_at IS NULL",
+				env.SourceSpaceTenantID, plan.IDs)).
 		UpdateColumn("tenant_id", env.TargetTenantID).Error
 }
 
@@ -283,6 +287,11 @@ func updateBulkTenantTables(tx *gorm.DB, env *Env, plan *tenant10022Plan) error 
 		query := tx.Table(table).Where("tenant_id = ?", env.SourceSpaceTenantID)
 		if hasKB {
 			query = query.Where("knowledge_base_id IN ?", plan.IDs)
+		}
+		if hasDeleted, err := tableHasColumnOn(tx, env, table, "deleted_at"); err != nil {
+			return err
+		} else if hasDeleted {
+			query = query.Where("deleted_at IS NULL")
 		}
 		if err := query.UpdateColumn("tenant_id", env.TargetTenantID).Error; err != nil {
 			return fmt.Errorf("迁移 %s 归属失败：%w", table, err)
@@ -383,7 +392,7 @@ func updateCustomAgents(
 	return nil
 }
 
-func stageAgentShares(tx *gorm.DB, _ *Env, plan *tenant10022Plan) (bool, error) {
+func stageAgentShares(tx *gorm.DB, env *Env, plan *tenant10022Plan) (bool, error) {
 	if plan.ShareCount == 0 || !plan.Tables["agent_shares"].Exists {
 		return false, nil
 	}
@@ -392,14 +401,18 @@ func stageAgentShares(tx *gorm.DB, _ *Env, plan *tenant10022Plan) (bool, error) 
 		ids = append(ids, row.ID)
 	}
 	list, args := inList(ids)
+	args = append(args, env.SourceSpaceTenantID)
 	if err := tx.Exec("DROP TABLE IF EXISTS t16_agent_shares_stage").Error; err != nil {
 		return false, fmt.Errorf("清理 agent_shares 暂存表失败：%w", err)
 	}
-	create := "CREATE TEMP TABLE t16_agent_shares_stage AS SELECT * FROM agent_shares WHERE agent_id IN (" + list + ")"
+	// custom_agents 是复合主键（id + tenant_id）；只处理 10022 作为来源的共享，
+	// 避免别的空间同 ID agent 的共享被改写。
+	create := "CREATE TEMP TABLE t16_agent_shares_stage AS SELECT * FROM agent_shares " +
+		"WHERE agent_id IN (" + list + ") AND source_tenant_id = ?"
 	if err := tx.Exec(create, args...).Error; err != nil {
 		return false, fmt.Errorf("暂存 agent_shares 失败：%w", err)
 	}
-	del := "DELETE FROM agent_shares WHERE agent_id IN (" + list + ")"
+	del := "DELETE FROM agent_shares WHERE agent_id IN (" + list + ") AND source_tenant_id = ?"
 	if err := tx.Exec(del, args...).Error; err != nil {
 		return false, fmt.Errorf("删除旧 agent_shares 失败：%w", err)
 	}

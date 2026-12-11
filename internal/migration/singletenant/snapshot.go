@@ -11,17 +11,22 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
 // SnapshotManifest 是快照清单的最小约定；相对路径按清单所在目录解析。
 type SnapshotManifest struct {
 	CreatedAt      string          `json:"created_at"`
+	DBName         string          `json:"db_name"`
+	SystemID       string          `json:"system_identifier"`
+	FilesEmpty     bool            `json:"files_empty"`
 	DBDump         string          `json:"db_dump"`
 	Globals        string          `json:"globals"`
 	FilesDir       string          `json:"files_dir"`
@@ -51,9 +56,7 @@ func RunSnapshotCheck(_ context.Context, env *Env) (StepResult, error) {
 	}
 	report := &preflightReport{counts: map[string]int64{}}
 	report.add("快照来源", checkPass, env.SnapshotPath)
-	if manifest.CreatedAt != "" {
-		report.add("快照时间", checkPass, manifest.CreatedAt)
-	}
+	checkSnapshotIdentity(report, env, manifest)
 	dumpPath := resolvePath(manifestDir, manifest.DBDump)
 	globalsPath := resolvePath(manifestDir, manifest.Globals)
 	checkDumpFile(report, dumpPath)
@@ -62,8 +65,13 @@ func RunSnapshotCheck(_ context.Context, env *Env) (StepResult, error) {
 	} else {
 		checkRegularFile(report, "globals", globalsPath)
 	}
-	checkDir(report, "文件目录", resolvePath(manifestDir, manifest.FilesDir), true)
-	checkSHA256(report, resolvePath(manifestDir, manifest.SHA256Manifest), dumpPath, globalsPath)
+	filesDir := resolvePath(manifestDir, manifest.FilesDir)
+	checkDir(report, "文件目录", filesDir, !env.StrictSnapshot, manifest.FilesEmpty)
+	shaPath := resolvePath(manifestDir, manifest.SHA256Manifest)
+	entries := checkSHA256(report, shaPath, dumpPath, globalsPath)
+	if env.StrictSnapshot {
+		checkSnapshotCoverage(report, manifestDir, filesDir, shaPath, entries)
+	}
 	checkVectorSnapshot(report, manifest, manifestDir)
 	printReport(env, "snapshot-check", report)
 	if report.failures() > 0 {
@@ -291,7 +299,7 @@ func looksLikeSQL(head []byte) bool {
 	return false
 }
 
-func checkDir(report *preflightReport, label, path string, allowEmpty bool) {
+func checkDir(report *preflightReport, label, path string, allowEmpty, declaredEmpty bool) {
 	if path == "" {
 		report.add(label, checkFail, "清单未提供路径")
 		return
@@ -310,9 +318,16 @@ func checkDir(report *preflightReport, label, path string, allowEmpty bool) {
 		report.add(label, checkFail, fmt.Sprintf("%s 不可读：%v", path, err))
 		return
 	}
-	if len(entries) == 0 && !allowEmpty {
-		report.add(label, checkFail, fmt.Sprintf("%s 为空目录", path))
-		return
+	if len(entries) == 0 {
+		if declaredEmpty {
+			report.add(label, checkPass, fmt.Sprintf("%s（空目录，清单已声明 files_empty）", path))
+			return
+		}
+		if !allowEmpty {
+			report.add(label, checkFail,
+				fmt.Sprintf("%s 为空目录；如确无文件，请在清单声明 \"files_empty\": true", path))
+			return
+		}
 	}
 	status := checkPass
 	if len(entries) == 0 {
@@ -322,26 +337,130 @@ func checkDir(report *preflightReport, label, path string, allowEmpty bool) {
 	report.count(strings.ReplaceAll(label, " ", "_")+"_entries", int64(len(entries)))
 }
 
+// checkSnapshotIdentity 校验快照的拍摄时间与所属数据库身份（INV-5）。
+// 严格模式（删除门禁）要求时间可解析；PG 环境还要求 dbname/system_identifier
+// 与当前连接一致，避免拿错库的快照当回滚点。
+func checkSnapshotIdentity(report *preflightReport, env *Env, manifest *SnapshotManifest) {
+	created := strings.TrimSpace(manifest.CreatedAt)
+	switch {
+	case created == "":
+		status := checkWarn
+		if env.StrictSnapshot {
+			status = checkFail
+		}
+		report.add("快照时间", status, "清单未提供 created_at（拍摄时间）")
+	case parsedTimeError(created) != nil:
+		status := checkWarn
+		if env.StrictSnapshot {
+			status = checkFail
+		}
+		report.add("快照时间", status, "created_at 不是 RFC3339 时间："+created)
+	default:
+		report.add("快照时间", checkPass, created)
+	}
+	if !env.StrictSnapshot || env.Dialect != DialectPostgres || env.DB == nil {
+		return
+	}
+	var dbName string
+	if err := env.DB.Raw("SELECT current_database()").Scan(&dbName).Error; err != nil {
+		report.add("快照库身份", checkFail, "读取 current_database() 失败："+err.Error())
+		return
+	}
+	var systemID string
+	if err := env.DB.Raw("SELECT system_identifier FROM pg_control_system()").Scan(&systemID).Error; err != nil {
+		report.add("快照库身份", checkFail, "读取 system_identifier 失败："+err.Error())
+		return
+	}
+	if strings.TrimSpace(manifest.DBName) == "" || strings.TrimSpace(manifest.SystemID) == "" {
+		report.add("快照库身份", checkFail,
+			"清单必须记录 db_name 与 system_identifier，才能确认快照属于当前库")
+		return
+	}
+	if manifest.DBName != dbName || strings.TrimSpace(manifest.SystemID) != strings.TrimSpace(systemID) {
+		report.add("快照库身份", checkFail, "清单的 db_name/system_identifier 与当前连接不一致")
+		return
+	}
+	report.add("快照库身份", checkPass, dbName+"@"+systemID)
+}
+
+func parsedTimeError(value string) error {
+	_, err := time.Parse(time.RFC3339, value)
+	return err
+}
+
+// checkSnapshotCoverage 在严格模式要求快照目录内每个文件都出现在 SHA256 清单里，
+// 而不只是 dump/globals；否则文件目录可能被替换/漏备份而门禁仍 PASS。
+func checkSnapshotCoverage(
+	report *preflightReport, manifestDir, filesDir, shaPath string, entries []sha256Entry,
+) {
+	if len(entries) == 0 {
+		return
+	}
+	listed := map[string]bool{}
+	for _, entry := range entries {
+		listed[filepath.ToSlash(filepath.Clean(entry.name))] = true
+	}
+	skip := map[string]bool{
+		filepath.Clean(shaPath): true,
+		filepath.Join(manifestDir, "manifest.json"): true,
+		filepath.Join(manifestDir, "snapshot.json"): true,
+	}
+	var missing []string
+	walkErr := filepath.WalkDir(manifestDir, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() || skip[filepath.Clean(path)] {
+			return nil
+		}
+		rel, relErr := filepath.Rel(manifestDir, path)
+		if relErr != nil {
+			return relErr
+		}
+		if !listed[filepath.ToSlash(rel)] {
+			missing = append(missing, filepath.ToSlash(rel))
+		}
+		return nil
+	})
+	if walkErr != nil {
+		report.add("SHA256 覆盖全部文件", checkFail, "遍历快照目录失败："+walkErr.Error())
+		return
+	}
+	if len(missing) > 0 {
+		sort.Strings(missing)
+		if len(missing) > 10 {
+			missing = missing[:10]
+		}
+		report.add("SHA256 覆盖全部文件", checkFail,
+			fmt.Sprintf("%d 个文件未列入 SHA256（示例：%s）", len(missing), strings.Join(missing, ", ")))
+		return
+	}
+	report.add("SHA256 覆盖全部文件", checkPass, "快照目录内所有文件均在清单内")
+}
+
 // checkSHA256 重算清单内每个文件的 SHA256，并要求 dump/globals 出现在清单里。
-func checkSHA256(report *preflightReport, path, dumpPath, globalsPath string) {
+func checkSHA256(
+	report *preflightReport, path, dumpPath, globalsPath string,
+) []sha256Entry {
 	if path == "" {
 		report.add("SHA256 清单", checkFail, "清单未提供路径")
-		return
+		return nil
 	}
 	checkRegularFile(report, "SHA256 清单", path)
 	entries, err := readSHA256Entries(path)
 	if err != nil {
 		report.add("SHA256 清单格式", checkFail, err.Error())
-		return
+		return nil
 	}
 	if len(entries) == 0 {
 		report.add("SHA256 清单格式", checkFail, "没有可识别的 sha256 行")
-		return
+		return nil
 	}
 	report.add("SHA256 清单格式", checkPass, fmt.Sprintf("%d 行校验和", len(entries)))
 	report.count("sha256_entries", int64(len(entries)))
 	verifySHA256Entries(report, filepath.Dir(path), entries)
 	requireInSHA256(report, entries, dumpPath, globalsPath)
+	return entries
 }
 
 type sha256Entry struct {
@@ -444,7 +563,7 @@ func checkVectorSnapshot(report *preflightReport, manifest *SnapshotManifest, ma
 			"RETRIEVE_DRIVER 含 qdrant：清单必须提供 vector.directory（离线快照文件）")
 		return
 	}
-	checkDir(report, "Qdrant 快照目录", resolvePath(manifestDir, manifest.Vector.Directory), false)
+	checkDir(report, "Qdrant 快照目录", resolvePath(manifestDir, manifest.Vector.Directory), false, false)
 	detail := "离线快照只校验文件完整性与清单；在线查询留给 T19 恢复演练"
 	if len(manifest.Vector.Collections) > 0 {
 		detail += "；清单 collection：" + strings.Join(manifest.Vector.Collections, ", ")

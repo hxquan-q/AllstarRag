@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/Tencent/WeKnora/internal/types"
+	"gorm.io/gorm"
 )
 
 // 10022 资源迁移涉及的 KB 子表。只更新 tenant_id 与路径列，不动业务主键。
@@ -157,6 +158,23 @@ func countKBScopedRows(env *Env, table string, tenantID uint64, ids []string) (i
 	query := env.DB.Table(table).Where("tenant_id = ?", tenantID)
 	if len(ids) > 0 {
 		query = query.Where("knowledge_base_id IN ?", ids)
+		if hasKnowledge, err := tableHasColumn(env, table, "knowledge_id"); err != nil {
+			return 0, true, err
+		} else if hasKnowledge {
+			// 软删 knowledge 名下的子表行不迁、不计数（H1）。
+			query = query.Where("knowledge_id IN (?)", activeKnowledgeSubquery(env, ids))
+		}
+		if hasChunk, err := tableHasColumn(env, table, "chunk_id"); err != nil {
+			return 0, true, err
+		} else if hasChunk {
+			query = query.Where("chunk_id IN (?)", activeChunkSubquery(env, ids))
+		}
+		if table == "wiki_page_revisions" {
+			activePages := env.DB.Table("wiki_pages").Select("id").
+				Where("tenant_id = ? AND knowledge_base_id IN ? AND deleted_at IS NULL",
+					tenantID, ids)
+			query = query.Where("page_id IN (?)", activePages)
+		}
 	} else {
 		query = query.Where("1 = 0")
 	}
@@ -188,17 +206,42 @@ func loadKnowledgePaths(env *Env, ids []string) ([]knowledgePathRow, error) {
 	return rows, nil
 }
 
+// activeKnowledgeSubquery 限定「未软删且属于待迁 KB」的 knowledge 行。
+// 软删 knowledge 名下的 chunk/chunk_image/revision 不迁，留在 10022 随 T18 删除。
+func activeKnowledgeSubquery(env *Env, ids []string) *gorm.DB {
+	return env.DB.Table("knowledges").Select("id").
+		Where("tenant_id = ? AND knowledge_base_id IN ? AND deleted_at IS NULL",
+			env.SourceSpaceTenantID, ids)
+}
+
+// activeChunkSubquery 限定未软删的 chunk 行：软删 chunk 的图片/修订不迁。
+func activeChunkSubquery(env *Env, ids []string) *gorm.DB {
+	return env.DB.Table("chunks").Select("id").
+		Where("tenant_id = ? AND knowledge_base_id IN ? AND deleted_at IS NULL",
+			env.SourceSpaceTenantID, ids)
+}
+
+// resourceAttachmentExclusion 只排除「没有任何 knowledge binding」的会话附件/
+// 临时文档资源：同时挂 knowledge + message binding 的资源必须随 KB 迁移，
+// 否则 T18 删除会话后人力 KB 里的文件会断链（H5）。
+func resourceAttachmentExclusion(env *Env) *gorm.DB {
+	knowledgeBinding := env.DB.Table("resource_bindings").Select("1").
+		Where("resource_bindings.resource_id = resources.id").
+		Where("owner_type = ?", types.ResourceOwnerKnowledge)
+	return env.DB.Table("resource_bindings").Select("1").
+		Where("resource_bindings.resource_id = resources.id").
+		Where("owner_type IN ?", []string{
+			types.ResourceOwnerMessage, types.ResourceOwnerTemporaryDocument,
+		}).
+		Where("NOT EXISTS (?)", knowledgeBinding)
+}
+
 func loadResourcePaths(env *Env) ([]resourcePathRow, error) {
 	var rows []resourcePathRow
-	excluded := env.DB.Table("resource_bindings").
-		Select("1").Where("resource_bindings.resource_id = resources.id").
-		Where("resource_bindings.owner_type IN ?", []string{
-			types.ResourceOwnerMessage, types.ResourceOwnerTemporaryDocument,
-		})
 	err := env.DB.Table("resources").
 		Select("id, physical_path, size, (deleted_at IS NOT NULL) AS deleted").
 		Where("tenant_id = ? AND deleted_at IS NULL", env.SourceSpaceTenantID).
-		Where("NOT EXISTS (?)", excluded).
+		Where("NOT EXISTS (?)", resourceAttachmentExclusion(env)).
 		Order("id").Scan(&rows).Error
 	if err != nil {
 		return nil, fmt.Errorf("读取 resources 路径失败：%w", err)
@@ -207,20 +250,41 @@ func loadResourcePaths(env *Env) ([]resourcePathRow, error) {
 }
 
 func migratableResourceIDs(env *Env) ([]string, error) {
-	excluded := env.DB.Table("resource_bindings").
-		Select("1").Where("resource_bindings.resource_id = resources.id").
-		Where("resource_bindings.owner_type IN ?", []string{
-			types.ResourceOwnerMessage, types.ResourceOwnerTemporaryDocument,
-		})
 	var ids []string
 	err := env.DB.Table("resources").
 		Where("tenant_id = ? AND deleted_at IS NULL", env.SourceSpaceTenantID).
-		Where("NOT EXISTS (?)", excluded).
+		Where("NOT EXISTS (?)", resourceAttachmentExclusion(env)).
 		Order("id").Pluck("id", &ids).Error
 	if err != nil {
 		return nil, fmt.Errorf("读取可迁移资源失败：%w", err)
 	}
 	return ids, nil
+}
+
+// countSharedAttachmentResources 统计「同时挂 message/temporary_document 与
+// knowledge binding」的资源数（新规则下它们会迁移；dry-run 用于人工核对）。
+func countSharedAttachmentResources(env *Env, ids []string) (int64, error) {
+	messageBinding := env.DB.Table("resource_bindings").Select("1").
+		Where("resource_bindings.resource_id = resources.id").
+		Where("owner_type IN ?", []string{
+			types.ResourceOwnerMessage, types.ResourceOwnerTemporaryDocument,
+		})
+	knowledgeBinding := env.DB.Table("resource_bindings AS k").Select("1").
+		Joins("JOIN knowledges kn ON kn.id = k.owner_id").
+		Where("k.resource_id = resources.id").
+		Where("k.owner_type = ?", types.ResourceOwnerKnowledge).
+		Where("kn.tenant_id = ? AND kn.knowledge_base_id IN ? AND kn.deleted_at IS NULL",
+			env.SourceSpaceTenantID, ids)
+	var n int64
+	err := env.DB.Table("resources").
+		Where("tenant_id = ? AND deleted_at IS NULL", env.SourceSpaceTenantID).
+		Where("EXISTS (?)", messageBinding).
+		Where("EXISTS (?)", knowledgeBinding).
+		Count(&n).Error
+	if err != nil {
+		return 0, fmt.Errorf("统计共享附件资源失败：%w", err)
+	}
+	return n, nil
 }
 
 func countResourceBindings(env *Env, tenantID uint64, resourceIDs []string) (int64, error) {
@@ -237,18 +301,13 @@ func countResourceBindings(env *Env, tenantID uint64, resourceIDs []string) (int
 	return n, nil
 }
 
-// countMigratableResources 只统计会迁入 10024 的活动资源；会话附件/临时文档
-// 随 10022 会话留给 T18。
+// countMigratableResources 只统计会迁入 10024 的活动资源；没有任何 knowledge
+// binding 的会话附件/临时文档随 10022 会话留给 T18。
 func countMigratableResources(env *Env) (int64, error) {
-	excluded := env.DB.Table("resource_bindings").
-		Select("1").Where("resource_bindings.resource_id = resources.id").
-		Where("resource_bindings.owner_type IN ?", []string{
-			types.ResourceOwnerMessage, types.ResourceOwnerTemporaryDocument,
-		})
 	var n int64
 	err := env.DB.Table("resources").
 		Where("tenant_id = ? AND deleted_at IS NULL", env.SourceSpaceTenantID).
-		Where("NOT EXISTS (?)", excluded).Count(&n).Error
+		Where("NOT EXISTS (?)", resourceAttachmentExclusion(env)).Count(&n).Error
 	if err != nil {
 		return 0, fmt.Errorf("统计可迁移资源失败：%w", err)
 	}
@@ -262,7 +321,9 @@ func loadChunkPaths(env *Env, ids []string) ([]chunkPathRow, error) {
 	var rows []chunkPathRow
 	err := env.DB.Table("chunks").
 		Select("id, knowledge_id, content, image_info, (deleted_at IS NOT NULL) AS deleted").
-		Where("tenant_id = ? AND knowledge_base_id IN ?", env.SourceSpaceTenantID, ids).
+		Where("tenant_id = ? AND knowledge_base_id IN ? AND deleted_at IS NULL",
+			env.SourceSpaceTenantID, ids).
+		Where("knowledge_id IN (?)", activeKnowledgeSubquery(env, ids)).
 		Order("id").Scan(&rows).Error
 	if err != nil {
 		return nil, fmt.Errorf("读取 chunks 图片路径失败：%w", err)
@@ -278,6 +339,8 @@ func loadChunkImagePaths(env *Env, ids []string) ([]chunkImagePathRow, error) {
 	err := env.DB.Table("chunk_images").
 		Select("chunk_id, image_index, knowledge_id, url, original_url, image_key").
 		Where("tenant_id = ? AND knowledge_base_id IN ?", env.SourceSpaceTenantID, ids).
+		Where("knowledge_id IN (?)", activeKnowledgeSubquery(env, ids)).
+		Where("chunk_id IN (?)", activeChunkSubquery(env, ids)).
 		Order("chunk_id, image_index").Scan(&rows).Error
 	if err != nil {
 		return nil, fmt.Errorf("读取 chunk_images 路径失败：%w", err)
@@ -293,6 +356,8 @@ func loadChunkRevisions(env *Env, ids []string) ([]contentPathRow, error) {
 	err := env.DB.Table("chunk_revisions").
 		Select("id, content").
 		Where("tenant_id = ? AND knowledge_base_id IN ?", env.SourceSpaceTenantID, ids).
+		Where("knowledge_id IN (?)", activeKnowledgeSubquery(env, ids)).
+		Where("chunk_id IN (?)", activeChunkSubquery(env, ids)).
 		Order("id").Scan(&rows).Error
 	if err != nil {
 		return nil, fmt.Errorf("读取 chunk_revisions 失败：%w", err)
@@ -311,7 +376,8 @@ func loadWikiPages(env *Env, ids []string) ([]wikiPathRow, error) {
 	var rows []wikiPathRow
 	err = env.DB.Table("wiki_pages").
 		Select("id, content, summary").
-		Where("tenant_id = ? AND knowledge_base_id IN ?", env.SourceSpaceTenantID, ids).
+		Where("tenant_id = ? AND knowledge_base_id IN ? AND deleted_at IS NULL",
+			env.SourceSpaceTenantID, ids).
 		Order("id").Scan(&rows).Error
 	if err != nil {
 		return nil, fmt.Errorf("读取 wiki_pages 失败：%w", err)
@@ -323,14 +389,18 @@ func loadWikiRevisions(env *Env, ids []string) ([]contentPathRow, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
-	ok, err := tableReady(env, "wiki_page_revisions", "id", "content", "knowledge_base_id")
+	ok, err := tableReady(env, "wiki_page_revisions", "id", "content", "knowledge_base_id", "page_id")
 	if err != nil || !ok {
 		return nil, err
 	}
+	activePages := env.DB.Table("wiki_pages").Select("id").
+		Where("tenant_id = ? AND knowledge_base_id IN ? AND deleted_at IS NULL",
+			env.SourceSpaceTenantID, ids)
 	var rows []contentPathRow
 	err = env.DB.Table("wiki_page_revisions").
 		Select("id, content").
 		Where("tenant_id = ? AND knowledge_base_id IN ?", env.SourceSpaceTenantID, ids).
+		Where("page_id IN (?)", activePages).
 		Order("id").Scan(&rows).Error
 	if err != nil {
 		return nil, fmt.Errorf("读取 wiki_page_revisions 失败：%w", err)
@@ -367,10 +437,6 @@ func loadSourceAgents(env *Env) ([]agentRow, error) {
 		return nil, fmt.Errorf("读取 custom_agents 失败：%w", err)
 	}
 	return rows, nil
-}
-
-func countAgentShares(env *Env, agentIDs []string) (int64, error) {
-	return countAgentSharesBySource(env, agentIDs, 0)
 }
 
 func countAgentSharesBySource(env *Env, agentIDs []string, sourceTenant uint64) (int64, error) {

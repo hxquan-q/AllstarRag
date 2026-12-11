@@ -21,6 +21,9 @@ var modelReferences = []modelReference{
 	{table: "knowledge_bases", column: "embedding_model_id"},
 	{table: "knowledge_bases", column: "summary_model_id"},
 	{table: "knowledge_bases", column: "rerank_model_id"},
+	{table: "knowledge_bases", column: "asr_config", jsonPath: "model_id"},
+	{table: "knowledge_bases", column: "auto_tag_config", jsonPath: "model_id"},
+	{table: "knowledge_bases", column: "profile_config", jsonPath: "model_id"},
 	{table: "knowledge_bases", column: "vlm_config", jsonPath: "model_id"},
 	{table: "knowledge_bases", column: "image_processing_config", jsonPath: "model_id"},
 	{table: "knowledge_bases", column: "wiki_config", jsonPath: "synthesis_model_id"},
@@ -33,6 +36,7 @@ var modelReferences = []modelReference{
 	{table: "custom_agents", column: "config", jsonPath: "vlm_model_id"},
 	{table: "custom_agents", column: "config", jsonPath: "asr_model_id"},
 	{table: "custom_agents", column: "config", jsonPath: "query_understand_model_id"},
+	{table: "custom_agents", column: "config", jsonPath: "question_suggestions.follow_ups.model_id"},
 	{table: "automations", column: "model_id"},
 	{table: "memory_item_embeddings", column: "model_id"},
 	{table: "tenants", column: "default_settings", jsonPath: "chat_model_id", tenantColumn: "id"},
@@ -42,6 +46,11 @@ var modelReferences = []modelReference{
 	{table: "tenants", column: "default_settings", jsonPath: "vlm_model_id", tenantColumn: "id"},
 	{table: "tenants", column: "default_settings", jsonPath: "asr_model_id", tenantColumn: "id"},
 	{table: "tenants", column: "chat_history_config", jsonPath: "embedding_model_id", tenantColumn: "id"},
+	{table: "tenants", column: "retrieval_config", jsonPath: "rerank_model_id", tenantColumn: "id"},
+	{table: "tenants", column: "memory_config", jsonPath: "extract_model_id", tenantColumn: "id"},
+	{table: "tenants", column: "memory_config", jsonPath: "embedding_model_id", tenantColumn: "id"},
+	{table: "tenants", column: "web_search_config", jsonPath: "embedding_model_id", tenantColumn: "id"},
+	{table: "tenants", column: "web_search_config", jsonPath: "rerank_model_id", tenantColumn: "id"},
 }
 
 func checkDanglingModelRefs(env *Env, report *preflightReport) error {
@@ -97,18 +106,31 @@ func countDanglingModelRefs(env *Env, ref modelReference, modelsHasDeletedAt boo
 	if hasDeletedAt {
 		conditions = append(conditions, ref.table+".deleted_at IS NULL")
 	}
+	predicate, args := allowedModelPredicate(env)
 	subquery := "SELECT 1 FROM models AS m WHERE m.id = " + expression
 	if modelsHasDeletedAt {
 		subquery += " AND m.deleted_at IS NULL"
 	}
+	subquery += " AND " + predicate
 	statement := fmt.Sprintf(
 		"SELECT COUNT(*) FROM %s WHERE %s AND NOT EXISTS (%s)",
 		ref.table, strings.Join(conditions, " AND "), subquery)
 	var n int64
-	if err := env.DB.Raw(statement).Scan(&n).Error; err != nil {
+	if err := env.DB.Raw(statement, args...).Scan(&n).Error; err != nil {
 		return 0, fmt.Errorf("检查 %s 模型引用失败：%w", ref.countKey(), err)
 	}
 	return n, nil
+}
+
+// allowedModelPredicate 是运行时真正认可的模型范围：本空间模型，或 10000 的
+// is_builtin 模型。10000 的非内置模型运行时会报“模型不存在”，门禁必须一致（Q2）。
+func allowedModelPredicate(env *Env) (string, []any) {
+	hasBuiltin, err := tableHasColumn(env, "models", "is_builtin")
+	if err != nil || !hasBuiltin {
+		return "m.tenant_id = ?", []any{env.TargetTenantID}
+	}
+	return "(m.tenant_id = ? OR (m.tenant_id = ? AND m.is_builtin = ?))",
+		[]any{env.TargetTenantID, ProtectedTenantIDPlatform, true}
 }
 
 func modelRefExpression(env *Env, ref modelReference) string {
@@ -116,13 +138,22 @@ func modelRefExpression(env *Env, ref modelReference) string {
 	if ref.jsonPath == "" {
 		return base
 	}
+	parts := strings.Split(ref.jsonPath, ".")
 	if env.Dialect == DialectSQLite {
 		// SQLite 的 JSON 列是 TEXT，历史行可能是空串/非 JSON；json_valid 先挡住。
 		return fmt.Sprintf(
 			"CASE WHEN json_valid(%s) THEN json_extract(%s, '$.%s') END",
-			base, base, ref.jsonPath)
+			base, base, strings.Join(parts, "."))
 	}
-	return fmt.Sprintf("(%s->>'%s')", base, ref.jsonPath)
+	expression := base
+	for index, part := range parts {
+		if index == len(parts)-1 {
+			expression += fmt.Sprintf("->>'%s'", part)
+			continue
+		}
+		expression = fmt.Sprintf("(%s->'%s')", expression, part)
+	}
+	return expression
 }
 
 // checkModelTenantConsistency 要求 10024 资源引用的模型属于 10024 或 10000（平台内置）。
@@ -192,11 +223,14 @@ func countForeignModelRefs(
 	if modelsHasDeletedAt {
 		subquery += " AND m.deleted_at IS NULL"
 	}
-	subquery += " AND m.tenant_id NOT IN (?, ?)"
+	predicate, predicateArgs := allowedModelPredicate(env)
+	// 悬空之外还有一类要 FAIL：模型存在，但属于 10000 且非 is_builtin。
+	subquery += " AND NOT " + predicate
 	statement := fmt.Sprintf(
 		"SELECT COUNT(*) FROM %s WHERE %s AND EXISTS (%s)",
 		ref.table, strings.Join(conditions, " AND "), subquery)
-	args := []any{env.TargetTenantID, env.TargetTenantID, ProtectedTenantIDPlatform}
+	args := []any{env.TargetTenantID}
+	args = append(args, predicateArgs...)
 	var n int64
 	if err := env.DB.Raw(statement, args...).Scan(&n).Error; err != nil {
 		return 0, fmt.Errorf("检查 %s 模型租户一致性失败：%w", ref.countKey(), err)

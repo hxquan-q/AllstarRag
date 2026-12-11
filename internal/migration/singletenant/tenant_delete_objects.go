@@ -109,16 +109,30 @@ func resolveTargetObjectStores(
 
 func objectStoreConfigFromBackend(backend types.StorageBackend) objectStoreConfig {
 	endpoint := strings.TrimSpace(backend.Config.Endpoint)
+	accessKey := backend.Config.AccessKeyID
+	secretKey := backend.Config.SecretAccessKey
+	bucket := strings.TrimSpace(backend.Config.BucketName)
+	// Mode=docker 的 MinIO 与应用一致：endpoint/凭据/桶名都取环境变量，
+	// 否则会连错库或删错前缀（M10）。
+	if strings.EqualFold(strings.TrimSpace(backend.Provider), "minio") &&
+		strings.EqualFold(strings.TrimSpace(backend.Config.Mode), "docker") {
+		endpoint = strings.TrimSpace(os.Getenv("MINIO_ENDPOINT"))
+		accessKey = strings.TrimSpace(os.Getenv("MINIO_ACCESS_KEY_ID"))
+		secretKey = strings.TrimSpace(os.Getenv("MINIO_SECRET_ACCESS_KEY"))
+		if bucket == "" {
+			bucket = strings.TrimSpace(os.Getenv("MINIO_BUCKET_NAME"))
+		}
+	}
 	endpoint = strings.TrimPrefix(endpoint, "https://")
 	endpoint = strings.TrimPrefix(endpoint, "http://")
 	endpoint = strings.TrimRight(endpoint, "/")
 	config := objectStoreConfig{
 		Provider:        strings.ToLower(strings.TrimSpace(backend.Provider)),
 		Endpoint:        endpoint,
-		Bucket:          strings.TrimSpace(backend.Config.BucketName),
+		Bucket:          bucket,
 		PathPrefix:      strings.TrimSpace(backend.Config.PathPrefix),
-		AccessKeyID:     backend.Config.AccessKeyID,
-		SecretAccessKey: backend.Config.SecretAccessKey,
+		AccessKeyID:     accessKey,
+		SecretAccessKey: secretKey,
 		UseSSL:          backend.Config.UseSSL,
 	}
 	if config.Provider == "local" {

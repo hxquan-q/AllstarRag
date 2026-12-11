@@ -30,7 +30,7 @@ type tenant10022Plan struct {
 	VectorRemap     map[string]string
 	VectorStoreMove []string
 	EmbeddingsKB    int64
-	EmbeddingsTotal int64
+	SharedRes       int64
 	SessionsRefs    int64
 	OtherRefs       map[string]int64
 	Deps            agentDependencies
@@ -80,13 +80,22 @@ func RunMigrate10022(ctx context.Context, env *Env) (StepResult, error) {
 	if err != nil {
 		return StepResult{}, err
 	}
-	mover, err := newStorageFileMover(env)
+	baseline, identity, metaNotes, err := prepareT16Metadata(env, plan)
+	if err != nil {
+		return StepResult{}, err
+	}
+	plan.Notes = append(plan.Notes, metaNotes...)
+	// dry-run 只构造描述，不创建存储服务：上游 MinIO 构造会在桶不存在时建桶。
+	mover, err := newStorageFileMover(env, false)
 	if err != nil {
 		return StepResult{}, err
 	}
 	plan.Notes = append(plan.Notes, storeDescriptionNotes(mover)...)
 	if env.DryRun {
+		env.T16Baseline = baseline
 		counts := tenant10022PlanCounts(env, plan)
+		mergeCounts(counts, identity)
+		mergeCounts(counts, baseline)
 		counts["planned_objects"] = int64(len(dedupeMoves(plan.Moves)))
 		counts["planned_agents"] = int64(len(plan.MigratedAgents))
 		return StepResult{Counts: counts, Notes: plan.Notes}, nil
@@ -94,7 +103,16 @@ func RunMigrate10022(ctx context.Context, env *Env) (StepResult, error) {
 	if err := confirmStorageTarget(env, mover); err != nil {
 		return StepResult{}, err
 	}
-	return applyTenant10022(ctx, env, plan, mover)
+	if err := mover.connect(); err != nil {
+		return StepResult{}, err
+	}
+	result, err := applyTenant10022(ctx, env, plan, mover)
+	if err != nil {
+		return StepResult{}, err
+	}
+	mergeCounts(result.Counts, identity)
+	mergeCounts(result.Counts, baseline)
+	return result, nil
 }
 
 func buildTenant10022Plan(env *Env) (*tenant10022Plan, error) {
@@ -161,7 +179,9 @@ func buildTablePlan(env *Env, table string, ids []string) (tablePlan, error) {
 	if table == "agent_shares" {
 		return item, nil
 	}
-	if table == "resources" || table == "resource_bindings" || table == "custom_agents" {
+	if table == "resources" {
+		item.TargetBefore, err = countActiveResourcesForTenant(env, env.TargetTenantID)
+	} else if table == "resource_bindings" || table == "custom_agents" {
 		item.TargetBefore, _, err = countTableForTenant(env, table, env.TargetTenantID)
 	} else {
 		item.TargetBefore, _, err = countKBScopedTarget(env, table, env.TargetTenantID, ids)
@@ -170,16 +190,42 @@ func buildTablePlan(env *Env, table string, ids []string) (tablePlan, error) {
 }
 
 // countKBScopedTarget 只统计目标空间里与待迁 KB 相同 ID 的行；KB ID 迁移后不变。
+// 有 deleted_at 的表排除软删行：软删子表行不迁、不计数（H1）。
 func countKBScopedTarget(env *Env, table string, tenantID uint64, ids []string) (int64, bool, error) {
 	if len(ids) == 0 {
 		return 0, true, nil
 	}
 	query := env.DB.Table(table).Where("tenant_id = ? AND knowledge_base_id IN ?", tenantID, ids)
+	if hasDeleted, err := tableHasColumn(env, table, "deleted_at"); err != nil {
+		return 0, true, err
+	} else if hasDeleted {
+		query = query.Where("deleted_at IS NULL")
+	}
+	if table == "wiki_page_revisions" {
+		activePages := env.DB.Table("wiki_pages").Select("id").
+			Where("tenant_id = ? AND knowledge_base_id IN ? AND deleted_at IS NULL", tenantID, ids)
+		query = query.Where("page_id IN (?)", activePages)
+	}
 	var n int64
 	if err := query.Count(&n).Error; err != nil {
 		return 0, true, fmt.Errorf("统计目标 %s 失败：%w", table, err)
 	}
 	return n, true, nil
+}
+
+// countActiveResourcesForTenant 统计目标空间的活动资源（排除软删）。
+func countActiveResourcesForTenant(env *Env, tenantID uint64) (int64, error) {
+	var n int64
+	query := env.DB.Table("resources").Where("tenant_id = ?", tenantID)
+	if hasDeleted, err := tableHasColumn(env, "resources", "deleted_at"); err != nil {
+		return 0, err
+	} else if hasDeleted {
+		query = query.Where("deleted_at IS NULL")
+	}
+	if err := query.Count(&n).Error; err != nil {
+		return 0, fmt.Errorf("统计目标 resources 失败：%w", err)
+	}
+	return n, nil
 }
 
 func collectPathRows(env *Env, plan *tenant10022Plan) error {
@@ -240,16 +286,23 @@ func collectPathRows(env *Env, plan *tenant10022Plan) error {
 	if plan.KBConfigRows, err = loadKBConfigPaths(env, plan.IDs); err != nil {
 		return err
 	}
-	plan.Moves = collectObjectMoves(plan)
+	if plan.SharedRes, err = countSharedAttachmentResources(env, plan.IDs); err != nil {
+		return err
+	}
+	if plan.SharedRes > 0 {
+		plan.Notes = append(plan.Notes, fmt.Sprintf(
+			"[files] %d 个资源同时挂 message/temporary_document 与 knowledge binding，按 H5 随 KB 迁移", plan.SharedRes))
+	}
+	plan.Moves = collectObjectMoves(env, plan)
 	plan.Notes = append(plan.Notes, fmt.Sprintf("[files] 待复制对象 %d 个（去重后），字节数只在 apply 时统计",
 		int64(len(dedupeMoves(plan.Moves)))))
 	return nil
 }
 
-func collectObjectMoves(plan *tenant10022Plan) []objectMove {
+func collectObjectMoves(env *Env, plan *tenant10022Plan) []objectMove {
 	var moves []objectMove
 	add := func(value, segment string) {
-		for _, path := range ExtractTenantPaths(value, DefaultSourceSpaceTenantID) {
+		for _, path := range ExtractTenantPaths(value, env.SourceSpaceTenantID) {
 			moves = append(moves, objectMove{Source: path, Segment: segment})
 		}
 	}
@@ -318,7 +371,7 @@ func collectAgents(env *Env, plan *tenant10022Plan) error {
 	for _, row := range plan.MigratedAgents {
 		agentIDs = append(agentIDs, row.ID)
 	}
-	if plan.ShareCount, err = countAgentShares(env, agentIDs); err != nil {
+	if plan.ShareCount, err = countAgentSharesBySource(env, agentIDs, env.SourceSpaceTenantID); err != nil {
 		return err
 	}
 	plan.Tables["agent_shares"] = tablePlan{
@@ -352,8 +405,8 @@ func tenant10022PlanCounts(_ *Env, plan *tenant10022Plan) map[string]int64 {
 		"mcp_moves":        int64(len(plan.MCPMoves)),
 		"skill_moves":      int64(len(plan.SkillMoves)),
 		"sessions_refs":    plan.SessionsRefs,
-		"embeddings_total": plan.EmbeddingsTotal,
 		"embeddings_kb":    plan.EmbeddingsKB,
+		"shared_resources": plan.SharedRes,
 	}
 	for table, item := range plan.Tables {
 		counts["source_"+table] = item.Source

@@ -37,16 +37,16 @@ const usage = `用法：single-tenant-migrate <命令> [参数]
   --confirm-db <id>   --apply 必填；PG 为 host:port/dbname@<完整 system_identifier>，
                       SQLite 为数据库绝对路径
   --confirm-storage <host>
-                      migrate-10022 --apply 必填；目标存储 endpoint 主机
-                      （local 存储填 local），防止误连生产 MinIO/S3
+                      migrate-10022 / delete-tenants --apply 必填；目标存储
+                      endpoint 主机（local 存储填 local），防止误连生产 MinIO/S3
   --expected-schema-version <n>
                       preflight 要求的 schema_migrations 版本；
                       PG 未传时默认 139，SQLite 必须显式传
   --on-conflict <keep|suffix>
                       migrate-models 重名策略：默认 suffix 加「(源空间)」后缀，
                       keep 保留原名（models 无 name 唯一约束）
-  --bind-all-agents   bootstrap-groups 显式把 10024 全部自定义 agent（含迁入）
-                      绑入全员组；默认关闭，迁入 agent 不自动进组
+  --bind-all-agents   bootstrap-groups 显式把 10024 全部 KB/自定义 agent（含迁入）
+                      绑入全员组；默认只绑迁移前 baseline + 迁入人力 KB
   --lhg-user <id|email>
                       transfer-owner 必填；UUID 按 users.id 精确匹配，否则按邮箱
                       大小写不敏感精确匹配（0/多个匹配即失败）
@@ -56,6 +56,8 @@ const usage = `用法：single-tenant-migrate <命令> [参数]
   --accept-orphan-users <n>
                       显式接受 n 个孤儿账号（被 T17 跳过、home 仍落在待删空间）；
                       n 必须等于实际统计数量，否则 delete-tenants 拒绝执行
+
+所有 --apply 命令都会先自动跑一次只读 preflight；preflight 失败即停止。
 
 工具不会自动执行应用迁移；preflight 发现版本不符会停下并提示。
 
@@ -81,6 +83,7 @@ type options struct {
 	lhgUser               string
 	confirmTenants        string
 	acceptOrphanUsers     int64
+	preflightFirst        bool
 }
 
 func main() {
@@ -96,7 +99,7 @@ func main() {
 func run(args []string) error {
 	if len(args) == 0 {
 		printUsage()
-		return flag.ErrHelp
+		return fmt.Errorf("缺少命令；请指定 preflight/dry-run/migrate-*/verify 等")
 	}
 	command := args[0]
 	if command == "help" || command == "-h" || command == "--help" {
@@ -110,6 +113,8 @@ func run(args []string) error {
 	if opts.apply && opts.dryRun {
 		return fmt.Errorf("--apply 与 --dry-run 不能同时使用")
 	}
+	// apply 前强制 preflight（单步 apply 也一样），避免跳过 schema/唯一冲突检查。
+	opts.preflightFirst = opts.apply && command != "preflight"
 	registry := singletenant.DefaultRegistry()
 	if err := rejectUnknownOrUnimplemented(registry, command); err != nil {
 		return err
@@ -148,6 +153,9 @@ func parseOptions(command string, args []string) (*options, error) {
 		"delete-tenants 显式接受的孤儿账号数量；必须等于实际统计数量")
 	if err := fs.Parse(args); err != nil {
 		return nil, err
+	}
+	if fs.NArg() > 0 {
+		return nil, fmt.Errorf("命令 %s 不接受多余参数：%v", command, fs.Args())
 	}
 	return opts, nil
 }
@@ -214,6 +222,13 @@ func runWithDB(registry *singletenant.Registry, command string, opts *options, e
 		runOpts.Only = command
 		runOpts.Rerun = opts.rerun
 		runOpts.Resume = opts.resume
+	}
+	if opts.preflightFirst {
+		probe := *env
+		probe.DryRun = true
+		if _, err := singletenant.RunPreflight(context.Background(), &probe); err != nil {
+			return fmt.Errorf("apply 前 preflight 未通过：%w", err)
+		}
 	}
 	return registry.Run(context.Background(), env, runOpts)
 }

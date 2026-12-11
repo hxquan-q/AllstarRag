@@ -200,14 +200,21 @@ func deleteSpecialTenantRows(env *Env, tenantID uint64, counts map[string]int64)
 	return deleteSessionSandboxByConfig(env, tenantID, counts)
 }
 
-// deleteSessionSandboxByConfig 清理 config_tenant_id 指向本空间的沙箱分配行
-// （会话属于其他空间时按 session 删不到）。
+// deleteSessionSandboxByConfig 清理 config_tenant_id 指向本空间的沙箱分配行，
+// 但不删 10000/10024 会话行（它们只是借用了待删空间的 sandbox 配置）。
 func deleteSessionSandboxByConfig(env *Env, tenantID uint64, counts map[string]int64) error {
 	ready, err := tableReady(env, "session_sandbox_assignments", "config_tenant_id")
-	if err != nil || !ready {
+	if err != nil {
 		return err
 	}
-	res := env.DB.Exec("DELETE FROM session_sandbox_assignments WHERE config_tenant_id = ?", tenantID)
+	if !ready {
+		return fmt.Errorf("缺少 session_sandbox_assignments.config_tenant_id，无法清理沙箱分配")
+	}
+	res := env.DB.Exec(`DELETE FROM session_sandbox_assignments
+        WHERE config_tenant_id = ?
+          AND NOT EXISTS (SELECT 1 FROM sessions s
+              WHERE s.id = session_sandbox_assignments.session_id AND s.tenant_id IN ?)`,
+		tenantID, ProtectedTenantIDs)
 	if res.Error != nil {
 		return fmt.Errorf("删除 session_sandbox_assignments 失败：%w", res.Error)
 	}
