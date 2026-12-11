@@ -119,6 +119,10 @@ func gateSupportedProviders(plan *tenantDeletePlan) error {
 // gateConfirmStorage 要求所有待删空间的存储主机与 --confirm-storage 一致，
 // 且与 10024/环境后端一致，避免从/删错误的 MinIO/S3。
 func gateConfirmStorage(env *Env, plan *tenantDeletePlan) error {
+	if len(plan.Targets) == 0 {
+		// 已全部删除后的重跑：没有空间要删，无需核对存储（H-1 重跑路径）。
+		return nil
+	}
 	expected := strings.TrimSpace(env.ConfirmStorage)
 	if expected == "" {
 		return fmt.Errorf("delete-tenants --apply 必须带 --confirm-storage=<目标存储 endpoint 主机>；" +
