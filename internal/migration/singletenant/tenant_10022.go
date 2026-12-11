@@ -109,7 +109,7 @@ func RunMigrate10022(ctx context.Context, env *Env) (StepResult, error) {
 		return StepResult{}, err
 	}
 	// 计划计数以首次 apply 前写入的 plan 子步骤为准，覆盖重跑时的空计划计数（N-H1）。
-	mergeCounts(result.Counts, planMeta)
+	mergePlanCounts(result.Counts, planMeta)
 	mergeCounts(result.Counts, baseline)
 	return result, nil
 }

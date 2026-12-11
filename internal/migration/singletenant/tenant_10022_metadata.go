@@ -174,6 +174,22 @@ func mergeCounts(dst, src map[string]int64) {
 	}
 }
 
+// mergePlanCounts 只把 verify 对账所需的计划计数覆盖到本次结果：
+// source_*/target_before_*/embeddings_*/kb_id_*/agent_id_。运行期计数
+// （kb_migrated/objects_copied/etc）保持本次值，幂等重跑仍显示 0 迁移。
+func mergePlanCounts(dst, src map[string]int64) {
+	for key, value := range src {
+		switch {
+		case strings.HasPrefix(key, "source_"),
+			strings.HasPrefix(key, "target_before_"),
+			strings.HasPrefix(key, "embeddings_"),
+			strings.HasPrefix(key, "kb_id_"),
+			strings.HasPrefix(key, "agent_id_"):
+			dst[key] = value
+		}
+	}
+}
+
 // mergeIdentityCounts 只补身份字段（kb_id_/agent_id_），不覆盖计数。
 func mergeIdentityCounts(dst, src map[string]int64) {
 	for key, value := range src {

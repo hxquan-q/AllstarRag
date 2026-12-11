@@ -115,7 +115,8 @@ func checkResidualTables(env *Env, report *preflightReport, expected bool) error
 		}
 		report.count(table+".total", total)
 		report.count(table+".residual", residual)
-		addResidual(report, table, residual, total, expected)
+		// models 残留属 T15 口径，delete-tenants 未完成时仍保持 FAIL（N-H2）。
+		addResidual(report, table, residual, total, expected && table != "models")
 	}
 	return nil
 }
