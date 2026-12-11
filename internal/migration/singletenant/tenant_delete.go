@@ -376,8 +376,8 @@ func confirmTenantDeleteManifest(env *Env, plan *tenantDeletePlan) error {
 
 func tenantDeletePlanCounts(plan *tenantDeletePlan) map[string]int64 {
 	counts := map[string]int64{
-		"targets":         int64(len(plan.AllIDs)),
-		orphanFoundKey:    plan.OrphanUsers,
+		"targets":           int64(len(plan.AllIDs)),
+		orphanFoundKey:      plan.OrphanUsers,
 		"snapshot_recorded": 1,
 	}
 	for _, id := range plan.AllIDs {

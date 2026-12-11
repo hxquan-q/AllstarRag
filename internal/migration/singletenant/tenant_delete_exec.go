@@ -411,7 +411,8 @@ func parseStepMetadataJSON(raw string) map[string]int64 {
 
 // captureProtectedCounts 记录 10000/10024 在删除前的逐表行数，供 verify 对账。
 // 调用时机在重复成员清理与跨租户共享清理之后、逐空间删除之前。
-func captureProtectedCounts(env *Env, counts map[string]int64) error {	tables, err := tenantScopedTables(env)
+func captureProtectedCounts(env *Env, counts map[string]int64) error {
+	tables, err := tenantScopedTables(env)
 	if err != nil {
 		return err
 	}

@@ -283,7 +283,7 @@ func (m *storageFileMover) sourceService(path string) (interfaces.FileService, s
 
 func (m *storageFileMover) ensureSourceHost(backend types.StorageBackend) error {
 	if storageHost(backend) != m.TargetHost() {
-		return fmt.Errorf("源存储与目标存储主机不一致，拒绝从非目标存储复制；"+
+		return fmt.Errorf("源存储与目标存储主机不一致，拒绝从非目标存储复制；" +
 			"请先用 dry-run 核对业务空间存储后端")
 	}
 	return nil
