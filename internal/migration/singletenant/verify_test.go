@@ -29,11 +29,12 @@ func TestVerifyDynamicTablesExcludeAuditLogs(t *testing.T) {
 	require.Contains(t, out, "[PASS] 残留 docs：0（总行数 0）")
 	require.NotContains(t, out, "残留 audit_logs")
 
-	// 往动态枚举到的 tenant_id 表写一条非保留空间行，verify 必须失败。
+	// 往动态枚举到的 tenant_id 表写一条非保留空间行：delete-tenants 未开始时
+	// 属预期残留，降 WARN（N-H2），不再 FAIL。
 	require.NoError(t, env.DB.Exec("INSERT INTO docs (id, tenant_id) VALUES ('d1', 10001)").Error)
 	out, err = runVerifyForTest(t, env)
-	require.Error(t, err)
-	require.Contains(t, out, "[FAIL] 残留 docs：1（总行数 1）")
+	require.NoError(t, err)
+	require.Contains(t, out, "[WARN] 残留 docs：delete-tenants 未完成，预期残留：1（总行数 1）")
 }
 
 // AC-4/F2：真实 SQLite 迁移链也必须能完成动态枚举。
@@ -64,15 +65,14 @@ func TestVerifyMessagesParentReverse(t *testing.T) {
 
 	require.NoError(t, env.DB.Exec("DELETE FROM sessions WHERE id = 's1'").Error)
 	out, err = runVerifyForTest(t, env)
-	require.Error(t, err)
-	require.Contains(t, out, "[FAIL] 残留 messages：1（父表 sessions 反查）")
+	require.NoError(t, err)
+	require.Contains(t, out, "[WARN] 残留 messages：delete-tenants 未完成，预期残留：1")
 
-	// 迁移前 dry-run：预期残留降级 WARN，不再失败。
+	// 迁移前 dry-run：预期残留保持 WARN，不失败。
 	env.PreMigration = true
 	out, err = runVerifyForTest(t, env)
 	require.NoError(t, err)
 	require.Contains(t, out, "[WARN] 残留 messages")
-	require.Contains(t, out, "迁移前预期")
 }
 
 // AC-4/F1：embeddings 无 tenant_id，按父表 knowledges 反向 NOT EXISTS 判残留。
@@ -92,8 +92,8 @@ func TestVerifyEmbeddingsParentReverse(t *testing.T) {
 
 	require.NoError(t, env.DB.Exec("DELETE FROM knowledges WHERE id = 'k1'").Error)
 	out, err = runVerifyForTest(t, env)
-	require.Error(t, err)
-	require.Contains(t, out, "[FAIL] 残留 embeddings：1（父表 knowledges 反查）")
+	require.NoError(t, err)
+	require.Contains(t, out, "[WARN] 残留 embeddings：delete-tenants 未完成，预期残留：1")
 }
 
 // AC-4/F9：Qdrant 残留过滤用 must_not 排除保留空间 KB；空清单返回 nil。

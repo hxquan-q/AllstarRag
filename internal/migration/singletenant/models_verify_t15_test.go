@@ -37,7 +37,9 @@ func TestT15VerifySourceResidual(t *testing.T) {
 	out, err := runVerify15(t, env)
 	require.Error(t, err)
 	require.Contains(t, out, "[FAIL] 模型源空间残留：可迁移残留 1")
-	require.Contains(t, out, "[FAIL] 残留 models：1")
+	// N-H2：delete-tenants 未完成时，models 的通用残留行与其余非保护空间残留
+	// 同口径降 WARN；T15 自己的「模型源空间残留」仍单独 FAIL。
+	require.Contains(t, out, "[WARN] 残留 models：delete-tenants 未完成，预期残留：1")
 }
 
 // T15 verify：目标实际数与 metadata 对账失败必须 FAIL。
