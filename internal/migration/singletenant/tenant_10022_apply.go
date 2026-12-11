@@ -187,14 +187,9 @@ func updateChunks(
 			return err
 		}
 	}
-	// 触发器已把 chunk_images 一并改租户；这里兜底覆盖没有触发器的表结构。
-	// 只覆盖未软删 knowledge 名下的行：软删 knowledge 的图片留在 10022 随 T18。
-	return tx.Table("chunk_images").
-		Where("tenant_id = ? AND knowledge_base_id IN ?", env.SourceSpaceTenantID, plan.IDs).
-		Where("knowledge_id IN (?)", tx.Table("knowledges").Select("id").
-			Where("tenant_id = ? AND knowledge_base_id IN ? AND deleted_at IS NULL",
-				env.SourceSpaceTenantID, plan.IDs)).
-		UpdateColumn("tenant_id", env.TargetTenantID).Error
+	// chunk_images 已按主键 (chunk_id,image_index) 逐行迁移；不再做按 KB 的兜底
+	// UPDATE（提交后父行已改归属，兜底会静默更新 0 行，M-6）。
+	return nil
 }
 
 func updateTextTables(

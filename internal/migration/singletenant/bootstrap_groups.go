@@ -146,13 +146,13 @@ func resolveBootstrapScope(env *Env) ([]string, []string, string, error) {
 	if err != nil {
 		return nil, nil, "", err
 	}
+	if !env.DryRun && (!hasBaseline || !hasMetadata) {
+		return nil, nil, "", fmt.Errorf(
+			"bootstrap-groups 未找到已完成的 migrate-10022 metadata（baseline/metadata 缺失），" +
+				"无法区分迁移前 KB/agent；请先执行 migrate-10022，或显式传 " +
+				"--bind-all-agents（会绑定全部 10024 KB/agent）")
+	}
 	if !hasBaseline {
-		if !env.DryRun {
-			return nil, nil, "", fmt.Errorf(
-				"bootstrap-groups 未找到已完成的 migrate-10022 metadata（baseline 缺失），" +
-					"无法区分迁移前 KB/agent；请先执行 migrate-10022，或显式传 " +
-					"--bind-all-agents（会绑定全部 10024 KB/agent）")
-		}
 		return allKBs, nil,
 			"[warn] 无 migrate-10022 metadata：dry-run 不绑定 agent；" +
 				"apply 需先迁移或显式 --bind-all-agents", nil

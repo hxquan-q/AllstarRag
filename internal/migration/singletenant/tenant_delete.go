@@ -100,6 +100,16 @@ func RunDeleteTenants(ctx context.Context, env *Env) (StepResult, error) {
 		"delete-tenants 完成；该步骤不可逆，回滚只能靠快照恢复")}, nil
 }
 
+// preflightDeleteTenantsManifest 在 markRunning 之前核对删除清单指纹，
+// 输错 --confirm-tenants 不会把 completed 改成 failed（N-M1）。
+func preflightDeleteTenantsManifest(env *Env) error {
+	plan, err := buildTenantDeletePlan(env)
+	if err != nil {
+		return err
+	}
+	return confirmTenantDeleteManifest(env, plan)
+}
+
 // buildTenantDeletePlan 读取除 10000/10024 外的空间，合并已存在的子步骤记录，
 // 生成删除清单与指纹。合并子步骤是为了失败/重跑时已删空间仍能按原清单继续。
 func buildTenantDeletePlan(env *Env) (*tenantDeletePlan, error) {
@@ -249,13 +259,22 @@ func dryRunApplyGateNotes(
 	}{
 		{"存储 provider", func() error { return gateSupportedProviders(plan) }},
 		{"路径前缀", func() error { return gatePrefixReferences(ctx, env, plan) }},
+		{"孤儿 home", func() error { return gateOrphanHomeTargets(env, plan) }},
 		{"内置 mcp/models", func() error { return gateBuiltinPlatformRows(env, plan) }},
 		{"KB 独立存储", func() error { return gateTargetKBStorageOverrides(env, plan) }},
 		{"共享附件资源", func() error { return gateSharedAttachmentResources(env, plan) }},
 		{"引用租户一致", func() error { return gateReferenceConsistency(env, plan) }},
 		{"active 成员唯一", func() error { return gateActiveMembership(env) }},
 	}
-	var notes []string
+	if env.ConfirmStorage != "" {
+		checks = append(checks, struct {
+			name string
+			run  func() error
+		}{"存储确认", func() error { return gateConfirmStorage(env, plan) }})
+	}
+	notes := []string{
+		"[dry-run gate] 仅按当前数据形态预判；迁移前的误报以 T17 完成后的单步 dry-run 为准",
+	}
 	var failures int64
 	for _, check := range checks {
 		if err := check.run(); err != nil {
@@ -305,15 +324,11 @@ func countSharedResourcesForTargets(env *Env, targets []uint64) (int64, error) {
 	var n int64
 	err := env.DB.Raw(`SELECT COUNT(*) FROM resources r
         WHERE r.tenant_id IN ? AND r.deleted_at IS NULL
-          AND EXISTS (SELECT 1 FROM resource_bindings b
-              WHERE b.resource_id = r.id AND b.owner_type IN ?)
           AND EXISTS (SELECT 1 FROM resource_bindings k
               JOIN knowledges kn ON kn.id = k.owner_id
               WHERE k.resource_id = r.id AND k.owner_type = ?
                 AND kn.tenant_id = ? AND kn.deleted_at IS NULL)`,
-		targets, []string{
-			types.ResourceOwnerMessage, types.ResourceOwnerTemporaryDocument,
-		}, types.ResourceOwnerKnowledge, ProtectedTenantIDMain).Scan(&n).Error
+		targets, types.ResourceOwnerKnowledge, ProtectedTenantIDMain).Scan(&n).Error
 	if err != nil {
 		return 0, fmt.Errorf("统计共享附件资源失败：%w", err)
 	}

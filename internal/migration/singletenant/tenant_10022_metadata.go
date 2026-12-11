@@ -48,13 +48,16 @@ func persistStepMetadata(env *Env, step string, metadata map[string]int64) error
 	return env.markCompleted(step, string(raw))
 }
 
-// prepareT16Metadata 读取或采集 baseline / plan 身份：
+// prepareT16Metadata 读取或采集 baseline / plan 计划计数：
 //   - baseline 必须在首次 apply、任何归属改写之前采集并落库；重跑只读已存值。
+//   - plan 子步骤在首次 apply、事务之前写入**完整计划计数 + 身份**
+//     （source_*/target_before_*/embeddings_* /kb_id_*/agent_id_*）。重跑整组复用，
+//     不再逐键「0 保留旧值」——否则 source 与 target_before 会重复计数（N-H1）。
 //   - 迁移已开始却没有 baseline 时拒绝静默重建（此时 10024 已含迁入 KB）。
 //   - dry-run 只在内存里传阅 baseline，不写步骤表。
 func prepareT16Metadata(
 	env *Env, plan *tenant10022Plan,
-) (baseline, identity map[string]int64, notes []string, err error) {
+) (baseline, planMeta map[string]int64, notes []string, err error) {
 	if env.DryRun && len(env.T16Baseline) > 0 {
 		baseline = env.T16Baseline
 	} else {
@@ -63,33 +66,49 @@ func prepareT16Metadata(
 			return nil, nil, nil, err
 		}
 	}
-	identity = t16PlanIdentity(plan)
+	planMeta = tenant10022PlanCounts(env, plan)
+	mergeCounts(planMeta, t16PlanIdentity(plan))
 	previous, hasPrevious, err := loadStepMetadata(env, t16PlanStep)
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	if hasPrevious {
-		mergeCounts(previous, identity)
-		identity = previous
-	} else if rec, recErr := env.loadStep("migrate-10022"); recErr == nil && rec != nil {
-		// 兼容旧版本已写入的完成 metadata（没有 plan 子步骤时）。
-		legacy := map[string]int64{}
-		if json.Unmarshal([]byte(rec.Metadata), &legacy) == nil {
-			mergeIdentityCounts(legacy, identity)
-			mergeCounts(legacy, identity)
-			identity = legacy
+	switch {
+	case hasPrevious:
+		// 首次 apply 前已写入完整计划：重跑整组复用，避免重复计数/丢失计数。
+		planMeta = previous
+		notes = append(notes, "[plan] 复用首次 apply 前的计划计数（不重取）")
+	case legacyIdentityAvailable(env):
+		// 兼容旧版本只有 migrate-10022 完成 metadata、没有 plan 子步骤的环境。
+		if legacy, ok, _ := completedStepCounts(env, "migrate-10022"); ok {
+			merged := map[string]int64{}
+			mergeCounts(merged, legacy)
+			mergeIdentityCounts(merged, planMeta)
+			mergeCounts(merged, planMeta)
+			planMeta = merged
 		}
 	}
 	if !env.DryRun {
-		if err := persistStepMetadata(env, t16PlanStep, identity); err != nil {
+		if err := persistStepMetadata(env, t16PlanStep, planMeta); err != nil {
 			return nil, nil, nil, err
 		}
 	}
 	notes = append(notes, fmt.Sprintf("[baseline] 10024 迁移前 KB %d、agent %d（只绑这些 + 本次迁入 KB）",
 		countPrefix(baseline, "baseline_kb_"), countPrefix(baseline, "baseline_agent_")))
-	notes = append(notes, fmt.Sprintf("[plan] 本次迁移 KB %d、agent %d",
-		countPrefix(identity, "kb_id_"), countPrefix(identity, "agent_id_")))
-	return baseline, identity, notes, nil
+	notes = append(notes, fmt.Sprintf("[plan] 计划迁移 KB %d、agent %d；source_resources=%d",
+		countPrefix(planMeta, "kb_id_"), countPrefix(planMeta, "agent_id_"), planMeta["source_resources"]))
+	return baseline, planMeta, notes, nil
+}
+
+func legacyIdentityAvailable(env *Env) bool {
+	rec, err := env.loadStep("migrate-10022")
+	if err != nil || rec == nil || strings.TrimSpace(rec.Metadata) == "" {
+		return false
+	}
+	meta := map[string]int64{}
+	if json.Unmarshal([]byte(rec.Metadata), &meta) != nil {
+		return false
+	}
+	return countPrefix(meta, "kb_id_") > 0 || countPrefix(meta, "agent_id_") > 0
 }
 
 func ensureT16Baseline(env *Env) (map[string]int64, error) {

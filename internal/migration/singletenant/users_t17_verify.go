@@ -184,21 +184,26 @@ func checkT17Accounts(env *Env, report *preflightReport, meta map[string]int64) 
 }
 
 // t17OldActiveQuery 统计「应已并走、却仍保留 active 旧成员关系」的账号：
-// 只排除按规则跳过的账号（10024 行软删或非 active，与 merge-users 的 skip 口径
-// 一致）；10024 两边都 active、或只有旧空间 active 无 10024 行的，必须计入。
+// 只排除「10024 没有任何 active 行、但有软删/非 active 行」的跳过账号；
+// 10024 同时有 active 和软删行的账号 merge 不会跳过，必须计入（M-2）。
 const t17OldActiveQuery = `SELECT COUNT(*) FROM tenant_members tm
     JOIN users u ON u.id = tm.user_id
     WHERE tm.status = 'active' AND tm.deleted_at IS NULL
       AND tm.tenant_id NOT IN ?
       AND u.deleted_at IS NULL AND u.is_active = ?
-      AND NOT EXISTS (
-          SELECT 1 FROM tenant_members s
-          WHERE s.user_id = tm.user_id AND s.tenant_id = ?
-            AND (s.deleted_at IS NOT NULL OR s.status <> 'active'))`
+      AND NOT (
+          NOT EXISTS (
+              SELECT 1 FROM tenant_members a
+              WHERE a.user_id = tm.user_id AND a.tenant_id = ?
+                AND a.status = 'active' AND a.deleted_at IS NULL)
+          AND EXISTS (
+              SELECT 1 FROM tenant_members s
+              WHERE s.user_id = tm.user_id AND s.tenant_id = ?
+                AND (s.deleted_at IS NOT NULL OR s.status <> 'active')))`
 
 func checkT17OldActiveResidual(env *Env, report *preflightReport) error {
 	n, err := countT17Rows(env.DB, t17OldActiveQuery,
-		ProtectedTenantIDs, true, ProtectedTenantIDMain)
+		ProtectedTenantIDs, true, ProtectedTenantIDMain, ProtectedTenantIDMain)
 	if err != nil {
 		return err
 	}
@@ -219,15 +224,20 @@ const t17MultiSpaceQuery = `SELECT COUNT(*) FROM (
     WHERE tm.status = 'active' AND tm.deleted_at IS NULL
       AND u.deleted_at IS NULL AND u.is_active = ?
       AND NOT (COALESCE(u.is_system_admin, FALSE) OR COALESCE(u.can_access_all_tenants, FALSE))
-      AND NOT EXISTS (
-          SELECT 1 FROM tenant_members s
-          WHERE s.user_id = tm.user_id AND s.tenant_id = ?
-            AND (s.deleted_at IS NOT NULL OR s.status <> 'active'))
+      AND NOT (
+          NOT EXISTS (
+              SELECT 1 FROM tenant_members a
+              WHERE a.user_id = tm.user_id AND a.tenant_id = ?
+                AND a.status = 'active' AND a.deleted_at IS NULL)
+          AND EXISTS (
+              SELECT 1 FROM tenant_members s
+              WHERE s.user_id = tm.user_id AND s.tenant_id = ?
+                AND (s.deleted_at IS NOT NULL OR s.status <> 'active')))
     GROUP BY tm.user_id HAVING COUNT(*) > 1) t17_multi`
 
 func checkT17SingleSpace(env *Env, report *preflightReport) error {
 	n, err := countT17Rows(env.DB, t17MultiSpaceQuery,
-		true, ProtectedTenantIDMain)
+		true, ProtectedTenantIDMain, ProtectedTenantIDMain)
 	if err != nil {
 		return err
 	}
@@ -340,17 +350,22 @@ func checkT17From10022(env *Env, report *preflightReport) error {
 	n, err := countT17Rows(env.DB, `SELECT COUNT(*) FROM (
         SELECT DISTINCT tm.user_id FROM tenant_members tm
         WHERE tm.tenant_id = ? AND tm.status = 'active'
-          AND NOT EXISTS (
-              SELECT 1 FROM tenant_members s
-              WHERE s.user_id = tm.user_id AND s.tenant_id = ?
-                AND (s.deleted_at IS NOT NULL OR s.status <> 'active'))) origin
+          AND NOT (
+              NOT EXISTS (
+                  SELECT 1 FROM tenant_members a
+                  WHERE a.user_id = tm.user_id AND a.tenant_id = ?
+                    AND a.status = 'active' AND a.deleted_at IS NULL)
+              AND EXISTS (
+                  SELECT 1 FROM tenant_members s
+                  WHERE s.user_id = tm.user_id AND s.tenant_id = ?
+                    AND (s.deleted_at IS NOT NULL OR s.status <> 'active')))) origin
         WHERE NOT EXISTS (
             SELECT 1 FROM tenant_members m
             WHERE m.user_id = origin.user_id AND m.tenant_id = ?
               AND m.status = 'active' AND m.deleted_at IS NULL
               AND m.role IN (?, ?))`,
 		env.SourceSpaceTenantID, ProtectedTenantIDMain, ProtectedTenantIDMain,
-		t17RoleOwner, t17RoleAdmin)
+		ProtectedTenantIDMain, t17RoleOwner, t17RoleAdmin)
 	if err != nil {
 		return err
 	}

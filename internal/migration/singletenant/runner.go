@@ -30,6 +30,9 @@ type Step struct {
 	Deletes bool
 	// Implemented 为 false 表示只有注册位，业务实现由后续票补上。
 	Implemented bool
+	// Preflight 是 markRunning 之前执行的只读确认（如删除清单指纹）；
+	// 失败时不改变步骤状态，避免输错确认值把 completed 改成 failed。
+	Preflight func(*Env) error
 	// Run 执行步骤。dry-run 下必须只读；未实现时可为 nil。
 	Run func(ctx context.Context, env *Env) (StepResult, error)
 }
@@ -143,33 +146,6 @@ func encodeStepMetadata(counts map[string]int64) string {
 	return string(raw)
 }
 
-// mergeStepMetadata 合并本次计数与已有步骤 metadata。
-// 重跑时源已空、计划为空，若直接用空计划覆盖，会丢掉首次迁移写下的
-// kb_id_*/agent_id_* 等身份字段，让 bootstrap/verify 变成空洞 PASS（H3）。
-// 规则：新值为 0 且旧值非 0 时保留旧值；其余以本次为准。
-func mergeStepMetadata(rec *StepRecord, counts map[string]int64) string {
-	merged := map[string]int64{}
-	if rec != nil && rec.Metadata != "" {
-		_ = json.Unmarshal([]byte(rec.Metadata), &merged)
-	}
-	for key, value := range counts {
-		if value == 0 {
-			if previous, ok := merged[key]; ok && previous != 0 {
-				continue
-			}
-		}
-		merged[key] = value
-	}
-	if len(merged) == 0 {
-		return "{}"
-	}
-	raw, err := json.Marshal(merged)
-	if err != nil {
-		return "{}"
-	}
-	return string(raw)
-}
-
 func (r *Registry) runNotImplemented(env *Env, step *Step) error {
 	if env.DryRun {
 		env.Logf("[todo] %s：%s（尚未实现，dry-run 只登记计划）", step.Name, step.Title)
@@ -206,6 +182,11 @@ func (r *Registry) runPersistent(ctx context.Context, env *Env, step *Step, opts
 	if opts.Resume && rec != nil && rec.Status == StepStatusRunning {
 		env.Logf("[resume] %s：显式接管 running 步骤", step.Name)
 	}
+	if step.Preflight != nil {
+		if err := step.Preflight(env); err != nil {
+			return fmt.Errorf("步骤 %s 前置确认失败（未改变步骤状态）：%w", step.Name, err)
+		}
+	}
 	if err := env.markRunning(step.Name); err != nil {
 		return err
 	}
@@ -220,11 +201,6 @@ func (r *Registry) runPersistent(ctx context.Context, env *Env, step *Step, opts
 	}
 	printResult(env, result)
 	metadata := encodeStepMetadata(result.Counts)
-	if step.Name == "migrate-10022" {
-		// 只有 T16 需要「源已空时保留上次身份」；其它步骤（如 T15 幂等重跑）
-		// 的计数必须如实覆盖为本次值。
-		metadata = mergeStepMetadata(rec, result.Counts)
-	}
 	if err := env.markCompleted(step.Name, metadata); err != nil {
 		return err
 	}

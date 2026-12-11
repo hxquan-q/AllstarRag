@@ -9,14 +9,27 @@ import (
 
 // checkT18Deletion 校验 delete-tenants 的结果：空间只剩 10000/10024、
 // 无 tenant_id 子表残留、孤儿账号等于显式接受数量、对象前缀残留为 0、
-// 10000/10024 行数不变。步骤未完成时只 WARN，兼容 T14–T17 的 verify。
+// 10000/10024 行数不变。从未开始时只 WARN；已开始但未完成必须 FAIL（N-M1）。
 func checkT18Deletion(ctx context.Context, env *Env, report *preflightReport) error {
+	exists, completed, err := deleteTenantsState(env)
+	if err != nil {
+		return err
+	}
+	if !exists {
+		report.add("T18 空间删除", checkWarn, "delete-tenants 尚未开始，跳过删除结果校验（残留预期 WARN）")
+		return nil
+	}
+	if !completed {
+		report.add("T18 空间删除", checkFail,
+			"delete-tenants 已开始但未完成（failed/running）；先重跑到 completed 再 verify")
+		return nil
+	}
 	meta, done, err := completedStepCounts(env, deleteStepName)
 	if err != nil {
 		return err
 	}
 	if !done {
-		report.add("T18 空间删除", checkWarn, "delete-tenants 未完成，跳过删除结果校验")
+		report.add("T18 空间删除", checkFail, "delete-tenants 状态异常：非 completed")
 		return nil
 	}
 	targets := targetIDsFromMeta(meta)

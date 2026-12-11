@@ -80,7 +80,7 @@ func RunMigrate10022(ctx context.Context, env *Env) (StepResult, error) {
 	if err != nil {
 		return StepResult{}, err
 	}
-	baseline, identity, metaNotes, err := prepareT16Metadata(env, plan)
+	baseline, planMeta, metaNotes, err := prepareT16Metadata(env, plan)
 	if err != nil {
 		return StepResult{}, err
 	}
@@ -93,11 +93,9 @@ func RunMigrate10022(ctx context.Context, env *Env) (StepResult, error) {
 	plan.Notes = append(plan.Notes, storeDescriptionNotes(mover)...)
 	if env.DryRun {
 		env.T16Baseline = baseline
-		counts := tenant10022PlanCounts(env, plan)
-		mergeCounts(counts, identity)
+		counts := map[string]int64{}
+		mergeCounts(counts, planMeta)
 		mergeCounts(counts, baseline)
-		counts["planned_objects"] = int64(len(dedupeMoves(plan.Moves)))
-		counts["planned_agents"] = int64(len(plan.MigratedAgents))
 		return StepResult{Counts: counts, Notes: plan.Notes}, nil
 	}
 	if err := confirmStorageTarget(env, mover); err != nil {
@@ -110,7 +108,8 @@ func RunMigrate10022(ctx context.Context, env *Env) (StepResult, error) {
 	if err != nil {
 		return StepResult{}, err
 	}
-	mergeCounts(result.Counts, identity)
+	// 计划计数以首次 apply 前写入的 plan 子步骤为准，覆盖重跑时的空计划计数（N-H1）。
+	mergeCounts(result.Counts, planMeta)
 	mergeCounts(result.Counts, baseline)
 	return result, nil
 }

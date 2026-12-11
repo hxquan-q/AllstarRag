@@ -125,9 +125,20 @@ func kbStorageOverrideIssues(env *Env, plan *tenantDeletePlan) ([]string, error)
 		return nil, nil
 	}
 	defaultProvider := map[uint64]string{}
+	backends, backendErr := loadStorageBackends(env.DB)
 	for _, target := range plan.Targets {
-		if len(target.Stores) > 0 {
-			defaultProvider[target.ID] = strings.ToLower(target.Stores[0].Provider)
+		if backendErr == nil {
+			if backend, resolveErr := selectTargetBackend(env.DB, backends, target.ID); resolveErr == nil {
+				defaultProvider[target.ID] = strings.ToLower(strings.TrimSpace(backend.Provider))
+				continue
+			}
+		}
+		// 解析失败时退回计划里的空间自有后端（不含 10024 后端）。
+		for _, store := range target.Stores {
+			if store.Provider != "" {
+				defaultProvider[target.ID] = strings.ToLower(store.Provider)
+				break
+			}
 		}
 	}
 	var query string
@@ -283,23 +294,20 @@ func gateSharedAttachmentResources(env *Env, plan *tenantDeletePlan) error {
 	}
 	var n int64
 	// 只拦「knowledge binding 已指向 10024 的 knowledge、但 resource 仍留在
-	// 待删空间」的资源：10001/个人空间自己的对话保存资源是合法删除对象（H-3）。
+	// 待删空间」的资源（不论是否还挂 message binding）：10001/个人空间自己的
+	// 对话资源是合法删除对象（H-3/M-4）。
 	err := env.DB.Raw(`SELECT COUNT(*) FROM resources r
         WHERE r.tenant_id IN ? AND r.deleted_at IS NULL
-          AND EXISTS (SELECT 1 FROM resource_bindings b
-              WHERE b.resource_id = r.id AND b.owner_type IN ?)
           AND EXISTS (SELECT 1 FROM resource_bindings k
               JOIN knowledges kn ON kn.id = k.owner_id
               WHERE k.resource_id = r.id AND k.owner_type = ?
                 AND kn.tenant_id = ? AND kn.deleted_at IS NULL)`,
-		plan.AllIDs, []string{
-			types.ResourceOwnerMessage, types.ResourceOwnerTemporaryDocument,
-		}, types.ResourceOwnerKnowledge, ProtectedTenantIDMain).Scan(&n).Error
+		plan.AllIDs, types.ResourceOwnerKnowledge, ProtectedTenantIDMain).Scan(&n).Error
 	if err != nil {
 		return fmt.Errorf("检查共享附件资源失败：%w", err)
 	}
 	if n > 0 {
-		return fmt.Errorf("待删空间仍有 %d 个共享附件资源（knowledge 已迁 10024 但 resource 未迁）；"+
+		return fmt.Errorf("待删空间仍有 %d 个资源被已迁入 10024 的 knowledge 引用；"+
 			"先重跑 migrate-10022 把这些资源随 KB 迁移，再删空间", n)
 	}
 	return nil

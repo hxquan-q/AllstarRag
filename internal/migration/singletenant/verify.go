@@ -25,10 +25,17 @@ func RunVerify(ctx context.Context, env *Env) (StepResult, error) {
 		status = checkFail
 	}
 	report.add("受保护空间存在", status, fmt.Sprintf("找到 %d/%d", found, len(ProtectedTenantIDs)))
-	if err := checkResidualTables(env, report); err != nil {
+	_, deleteCompleted, err := deleteTenantsState(env)
+	if err != nil {
 		return StepResult{}, err
 	}
-	if err := checkParentScopedResidual(env, report); err != nil {
+	// delete-tenants 尚未完成时，非保护空间/子表残留是预期状态，降为 WARN；
+	// T15–T17 检查仍保持 FAIL。已开始但未完成由 checkT18Deletion 判 FAIL（N-M1）。
+	residualIsExpected := !deleteCompleted
+	if err := checkResidualTables(env, report, residualIsExpected); err != nil {
+		return StepResult{}, err
+	}
+	if err := checkParentScopedResidual(env, report, residualIsExpected); err != nil {
 		return StepResult{}, err
 	}
 	if err := checkModelMigration(env, report); err != nil {
@@ -58,8 +65,24 @@ func RunVerify(ctx context.Context, env *Env) (StepResult, error) {
 	return StepResult{Counts: report.counts, Notes: []string{"verify 通过：残留为 0"}}, nil
 }
 
+// deleteTenantsState 返回 delete-tenants 步骤是否存在/已完成。
+// 从未开始 = 不存在；failed/running = 存在但未完成（N-M1）。
+func deleteTenantsState(env *Env) (exists, completed bool, err error) {
+	if !env.StepsTableExists() {
+		return false, false, nil
+	}
+	rec, err := env.loadStep(deleteStepName)
+	if err != nil {
+		return false, false, err
+	}
+	if rec == nil {
+		return false, false, nil
+	}
+	return true, rec.Status == StepStatusCompleted, nil
+}
+
 // checkResidualTables 从数据库目录动态枚举带 tenant_id 的表，排除 audit_logs。
-func checkResidualTables(env *Env, report *preflightReport) error {
+func checkResidualTables(env *Env, report *preflightReport, expected bool) error {
 	tenantTotal, err := countTable(env.DB, "tenants")
 	if err != nil {
 		return err
@@ -69,7 +92,7 @@ func checkResidualTables(env *Env, report *preflightReport) error {
 	if err != nil {
 		return err
 	}
-	addResidual(report, "tenants", residualTenants, tenantTotal)
+	addResidual(report, "tenants", residualTenants, tenantTotal, expected)
 
 	tables, err := tenantScopedTables(env)
 	if err != nil {
@@ -92,7 +115,7 @@ func checkResidualTables(env *Env, report *preflightReport) error {
 		}
 		report.count(table+".total", total)
 		report.count(table+".residual", residual)
-		addResidual(report, table, residual, total)
+		addResidual(report, table, residual, total, expected)
 	}
 	return nil
 }
@@ -163,12 +186,18 @@ func sqliteTenantTables(db *gorm.DB) ([]string, error) {
 	return out, nil
 }
 
-func addResidual(report *preflightReport, table string, residual, total int64) {
+func addResidual(report *preflightReport, table string, residual, total int64, expected bool) {
 	status := checkPass
+	detail := fmt.Sprintf("%d（总行数 %d）", residual, total)
 	if residual > 0 {
-		status = checkFail
+		if expected {
+			status = checkWarn
+			detail = "delete-tenants 未完成，预期残留：" + detail
+		} else {
+			status = checkFail
+		}
 	}
-	report.add("残留 "+table, status, fmt.Sprintf("%d（总行数 %d）", residual, total))
+	report.add("残留 "+table, status, detail)
 }
 
 func residualByColumn(db *gorm.DB, table, column string) (int64, error) {
@@ -182,14 +211,14 @@ func residualByColumn(db *gorm.DB, table, column string) (int64, error) {
 
 // checkParentScopedResidual 用父表反向判断：messages 的父是 sessions，
 // embeddings 的父是 knowledges。父行被删后子行仍会被算作残留（F1）。
-func checkParentScopedResidual(env *Env, report *preflightReport) error {
-	if err := checkMessagesResidual(env, report); err != nil {
+func checkParentScopedResidual(env *Env, report *preflightReport, expected bool) error {
+	if err := checkMessagesResidual(env, report, expected); err != nil {
 		return err
 	}
-	return checkEmbeddingsResidual(env.DB, report)
+	return checkEmbeddingsResidual(env.DB, report, expected)
 }
 
-func checkMessagesResidual(env *Env, report *preflightReport) error {
+func checkMessagesResidual(env *Env, report *preflightReport, expected bool) error {
 	if !env.DB.Migrator().HasTable("messages") {
 		status := checkFail
 		if env.PreMigration {
@@ -207,14 +236,20 @@ func checkMessagesResidual(env *Env, report *preflightReport) error {
 	}
 	report.count("messages.residual", n)
 	status := checkPass
+	detail := fmt.Sprintf("%d（父表 sessions 反查）", n)
 	if n > 0 {
-		status = checkFail
+		if expected {
+			status = checkWarn
+			detail = "delete-tenants 未完成，预期残留：" + detail
+		} else {
+			status = checkFail
+		}
 	}
-	report.add("残留 messages", status, fmt.Sprintf("%d（父表 sessions 反查）", n))
+	report.add("残留 messages", status, detail)
 	return nil
 }
 
-func checkEmbeddingsResidual(db *gorm.DB, report *preflightReport) error {
+func checkEmbeddingsResidual(db *gorm.DB, report *preflightReport, expected bool) error {
 	if !db.Migrator().HasTable("embeddings") {
 		report.add("残留 embeddings", checkWarn, "embeddings 表不存在（skip_embedding）")
 		return nil
@@ -228,10 +263,16 @@ func checkEmbeddingsResidual(db *gorm.DB, report *preflightReport) error {
 	}
 	report.count("embeddings.residual", n)
 	status := checkPass
+	detail := fmt.Sprintf("%d（父表 knowledges 反查）", n)
 	if n > 0 {
-		status = checkFail
+		if expected {
+			status = checkWarn
+			detail = "delete-tenants 未完成，预期残留：" + detail
+		} else {
+			status = checkFail
+		}
 	}
-	report.add("残留 embeddings", status, fmt.Sprintf("%d（父表 knowledges 反查）", n))
+	report.add("残留 embeddings", status, detail)
 	return nil
 }
 

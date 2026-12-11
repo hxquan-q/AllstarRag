@@ -52,10 +52,8 @@ func applyTenantDeletions(
 			env.Logf("[skip] %s：已完成，跳过空间 %d", subStep, target.ID)
 			// 重跑时把已完成空间的计数并回整体 metadata，避免 verify 丢掉
 			// object_residual / 保护空间计数而变成空洞 PASS（M2）。
-			if meta := parseStepMetadataJSON(rec.Metadata); meta != nil {
-				for key, value := range meta {
-					deleted[key] += value
-				}
+			for key, value := range parseStepMetadataJSON(rec.Metadata) {
+				deleted[key] += value
 			}
 			continue
 		}

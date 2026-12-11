@@ -78,7 +78,7 @@ func verifyPlanResidual(env *Env, plan *tenant10022Plan) error {
 		case "resource_bindings":
 			residual, err = countResidualBindings(env, plan)
 		default:
-			residual, _, err = countKBScopedRows(env, table, env.SourceSpaceTenantID, plan.IDs)
+			residual, err = countKBScopedSourceResidual(env, table, plan.IDs)
 		}
 		if err != nil {
 			return err

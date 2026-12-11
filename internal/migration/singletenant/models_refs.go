@@ -106,17 +106,17 @@ func countDanglingModelRefs(env *Env, ref modelReference, modelsHasDeletedAt boo
 	if hasDeletedAt {
 		conditions = append(conditions, ref.table+".deleted_at IS NULL")
 	}
-	predicate, args := allowedModelPredicate(env)
+	// 悬空检查只要求「模型存在」：各租户自己的行引用自己空间/10000 非内置模型
+	// 在运行时合法；Q2 的租户口径只用于已限定 10024 的租户一致检查（H-C）。
 	subquery := "SELECT 1 FROM models AS m WHERE m.id = " + expression
 	if modelsHasDeletedAt {
 		subquery += " AND m.deleted_at IS NULL"
 	}
-	subquery += " AND " + predicate
 	statement := fmt.Sprintf(
 		"SELECT COUNT(*) FROM %s WHERE %s AND NOT EXISTS (%s)",
 		ref.table, strings.Join(conditions, " AND "), subquery)
 	var n int64
-	if err := env.DB.Raw(statement, args...).Scan(&n).Error; err != nil {
+	if err := env.DB.Raw(statement).Scan(&n).Error; err != nil {
 		return 0, fmt.Errorf("检查 %s 模型引用失败：%w", ref.countKey(), err)
 	}
 	return n, nil

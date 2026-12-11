@@ -55,6 +55,7 @@ func DefaultRegistry() *Registry {
 			Title:       "删除除 10000/10024 外的全部空间（T18，快照+硬保护）",
 			Deletes:     true,
 			Implemented: true,
+			Preflight:   preflightDeleteTenantsManifest,
 			Run:         RunDeleteTenants,
 		},
 		{
