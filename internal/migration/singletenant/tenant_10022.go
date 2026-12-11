@@ -179,11 +179,12 @@ func buildTablePlan(env *Env, table string, ids []string) (tablePlan, error) {
 	if table == "agent_shares" {
 		return item, nil
 	}
-	if table == "resources" {
+	switch table {
+	case "resources":
 		item.TargetBefore, err = countActiveResourcesForTenant(env, env.TargetTenantID)
-	} else if table == "resource_bindings" || table == "custom_agents" {
+	case "resource_bindings", "custom_agents":
 		item.TargetBefore, _, err = countTableForTenant(env, table, env.TargetTenantID)
-	} else {
+	default:
 		item.TargetBefore, _, err = countKBScopedTarget(env, table, env.TargetTenantID, ids)
 	}
 	return item, err
