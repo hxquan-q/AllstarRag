@@ -210,24 +210,27 @@ func checkDir(report *preflightReport, label, path string, allowEmpty, declaredE
 // 严格模式（删除门禁）要求时间可解析；PG 环境还要求 dbname/system_identifier
 // 与当前连接一致，避免拿错库的快照当回滚点。
 func checkSnapshotIdentity(report *preflightReport, env *Env, manifest *SnapshotManifest) {
+	// 严格身份核对只对生产目标（PG）生效；SQLite 是 Lite/测试环境，没有
+	// pg_control_system，无法核对库身份，按 WARN 处理。
+	strictIdentity := env.StrictSnapshot && env.Dialect == DialectPostgres
 	created := strings.TrimSpace(manifest.CreatedAt)
 	switch {
 	case created == "":
 		status := checkWarn
-		if env.StrictSnapshot {
+		if strictIdentity {
 			status = checkFail
 		}
 		report.add("快照时间", status, "清单未提供 created_at（拍摄时间）")
 	case parsedTimeError(created) != nil:
 		status := checkWarn
-		if env.StrictSnapshot {
+		if strictIdentity {
 			status = checkFail
 		}
 		report.add("快照时间", status, "created_at 不是 RFC3339 时间："+created)
 	default:
 		report.add("快照时间", checkPass, created)
 	}
-	if !env.StrictSnapshot || env.Dialect != DialectPostgres || env.DB == nil {
+	if !strictIdentity || env.DB == nil {
 		return
 	}
 	var dbName string
