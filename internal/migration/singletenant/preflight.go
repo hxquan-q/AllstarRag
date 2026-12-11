@@ -208,11 +208,24 @@ func collectTenantChecks(env *Env, report *preflightReport) error {
 		}
 		report.add(fmt.Sprintf("受保护空间 %d", id), status, detail)
 	}
+	deleteStarted, deleteErr := deleteStepsStarted(env)
+	if deleteErr != nil {
+		return deleteErr
+	}
 	for _, id := range env.sourceTenantIDs() {
 		status := checkPass
 		detail := "存在"
 		if !present[id] {
-			status, detail = checkFail, "缺失（迁移源空间）"
+			switch {
+			case env.PreflightForDelete:
+				status = checkWarn
+				detail = "已删除（delete-tenants apply 重跑允许）"
+			case deleteStarted:
+				status = checkWarn
+				detail = "已删除（delete-tenants 已部分完成，重跑允许）"
+			default:
+				status, detail = checkFail, "缺失（迁移源空间）"
+			}
 		}
 		report.add(fmt.Sprintf("源空间 %d", id), status, detail)
 	}
@@ -392,6 +405,22 @@ func preflightVerdict(report *preflightReport) string {
 
 func (e *Env) sourceTenantIDs() []uint64 {
 	return []uint64{e.SourceModelTenantID, e.SourceSpaceTenantID}
+}
+
+// deleteStepsStarted 判断 delete-tenants 是否已开始/部分完成：源空间 10001/
+// 10022 在这种重跑里已被删除，preflight 不应再判 FAIL（H-1）。
+func deleteStepsStarted(env *Env) (bool, error) {
+	if !env.StepsTableExists() {
+		return false, nil
+	}
+	var n int64
+	err := env.DB.Table(StepsTable).
+		Where("step LIKE ? AND status = ?", deleteSubStepPrefix+"%", StepStatusCompleted).
+		Count(&n).Error
+	if err != nil {
+		return false, fmt.Errorf("读取删除子步骤失败：%w", err)
+	}
+	return n > 0, nil
 }
 
 func listTenantIDs(db *gorm.DB) ([]uint64, error) {

@@ -74,6 +74,9 @@ type Env struct {
 	// T16Baseline 是整链 dry-run 传阅的 10024 迁移前 KB/agent 清单：
 	// migrate-10022 dry-run 只读采集，bootstrap-groups dry-run 复用，不写库。
 	T16Baseline map[string]int64
+	// PreflightForDelete 表示本次 preflight 是 delete-tenants apply 前的自动预检：
+	// 源空间 10001/10022 已被部分删除时按预期降级，不阻塞重跑（H-1）。
+	PreflightForDelete bool
 }
 
 // Logf 输出一行命令日志，不打印密码等敏感字段。

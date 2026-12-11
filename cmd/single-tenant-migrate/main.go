@@ -191,6 +191,9 @@ func newEnv(opts *options, command string) *singletenant.Env {
 		LhgUser:               opts.lhgUser,
 		ConfirmTenants:        opts.confirmTenants,
 		AcceptOrphanUsers:     opts.acceptOrphanUsers,
+		// 整链 dry-run 提前用严格快照口径（生产 PG），避免到停写窗口才暴露
+		// SHA256 布局/库身份问题；SQLite 仍自动退回诊断口径。
+		StrictSnapshot: command == "dry-run",
 	}
 }
 
@@ -226,6 +229,7 @@ func runWithDB(registry *singletenant.Registry, command string, opts *options, e
 	if opts.preflightFirst {
 		probe := *env
 		probe.DryRun = true
+		probe.PreflightForDelete = command == "delete-tenants"
 		if _, err := singletenant.RunPreflight(context.Background(), &probe); err != nil {
 			return fmt.Errorf("apply 前 preflight 未通过：%w", err)
 		}

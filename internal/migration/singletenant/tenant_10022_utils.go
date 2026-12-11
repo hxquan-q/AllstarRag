@@ -13,27 +13,27 @@ func resourceLocationHash(path string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func countEmbeddings(env *Env, query string, args ...any) (int64, error) {
-	exists, err := tableExists(env, "embeddings")
-	if err != nil || !exists {
-		return 0, err
-	}
-	var n int64
-	db := env.DB.Table("embeddings")
-	if query != "" {
-		db = db.Where(query, args...)
-	}
-	if err := db.Count(&n).Error; err != nil {
-		return 0, fmt.Errorf("统计 embeddings 失败：%w", err)
-	}
-	return n, nil
-}
-
+// embeddingCountForKBs 只统计活动 knowledge 的 embeddings：软删 knowledge 名下
+// 的向量随 T18 删除，不能进入 T16 基线/对账（M-2）。
 func embeddingCountForKBs(env *Env, ids []string) (int64, error) {
 	if len(ids) == 0 {
 		return 0, nil
 	}
-	return countEmbeddings(env, "knowledge_base_id IN ?", ids)
+	exists, err := tableExists(env, "embeddings")
+	if err != nil {
+		return 0, err
+	}
+	if !exists {
+		return 0, nil
+	}
+	var n int64
+	err = env.DB.Table("embeddings AS e").
+		Joins("JOIN knowledges AS k ON k.id = e.knowledge_id AND k.deleted_at IS NULL").
+		Where("e.knowledge_base_id IN ?", ids).Count(&n).Error
+	if err != nil {
+		return 0, fmt.Errorf("统计 embeddings 失败：%w", err)
+	}
+	return n, nil
 }
 
 // tableReady 报告表存在且所需列齐全；用于 schema 较老的环境跳过可选路径表。

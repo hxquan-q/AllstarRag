@@ -54,6 +54,7 @@ type tenantDeletePlan struct {
 	DuplicateMemberRows int64
 	BuiltinRows         map[string]int64
 	SharedResources     int64
+	KBStorageOverrides  int64
 	CrossTenant         map[string]int64
 	Notes               []string
 }
@@ -74,7 +75,11 @@ func RunDeleteTenants(ctx context.Context, env *Env) (StepResult, error) {
 	}
 	printTenantDeletePlan(env, plan)
 	if env.DryRun {
-		return StepResult{Counts: tenantDeletePlanCounts(plan), Notes: plan.Notes}, nil
+		gateNotes, gateFailures := dryRunApplyGateNotes(ctx, env, plan)
+		plan.Notes = append(plan.Notes, gateNotes...)
+		counts := tenantDeletePlanCounts(plan)
+		counts["dry_run_gate_failures"] = gateFailures
+		return StepResult{Counts: counts, Notes: plan.Notes}, nil
 	}
 	if err := confirmTenantDeleteManifest(env, plan); err != nil {
 		return StepResult{}, err
@@ -217,10 +222,51 @@ func buildTenantDeletePlan(env *Env) (*tenantDeletePlan, error) {
 	}
 	if plan.SharedResources > 0 {
 		plan.Notes = append(plan.Notes, fmt.Sprintf(
-			"[gate] 待删空间仍有 %d 个共享附件资源（message+knowledge binding）未迁走；"+
+			"[gate] 待删空间仍有 %d 个共享附件资源（knowledge 已迁 10024、resource 未迁）；"+
 				"apply 会 FAIL，先重跑 migrate-10022", plan.SharedResources))
 	}
+	overrides, err := kbStorageOverrideIssues(env, plan)
+	if err != nil {
+		return nil, err
+	}
+	plan.KBStorageOverrides = int64(len(overrides))
+	if plan.KBStorageOverrides > 0 {
+		plan.Notes = append(plan.Notes, fmt.Sprintf(
+			"[gate] 待删空间有 %d 个 KB 使用独立存储/向量实例；apply 会 FAIL", plan.KBStorageOverrides))
+	}
 	return plan, nil
+}
+
+// dryRunApplyGateNotes 在 dry-run 用只读方式预跑 apply 时的数据门禁，
+// 把「apply 将 FAIL」提前暴露（M-4）。确认类门禁（--confirm-tenants/
+// --confirm-storage）与前置步骤顺序不在 dry-run 判失败。
+func dryRunApplyGateNotes(
+	ctx context.Context, env *Env, plan *tenantDeletePlan,
+) ([]string, int64) {
+	checks := []struct {
+		name string
+		run  func() error
+	}{
+		{"存储 provider", func() error { return gateSupportedProviders(plan) }},
+		{"路径前缀", func() error { return gatePrefixReferences(ctx, env, plan) }},
+		{"内置 mcp/models", func() error { return gateBuiltinPlatformRows(env, plan) }},
+		{"KB 独立存储", func() error { return gateTargetKBStorageOverrides(env, plan) }},
+		{"共享附件资源", func() error { return gateSharedAttachmentResources(env, plan) }},
+		{"引用租户一致", func() error { return gateReferenceConsistency(env, plan) }},
+		{"active 成员唯一", func() error { return gateActiveMembership(env) }},
+	}
+	var notes []string
+	var failures int64
+	for _, check := range checks {
+		if err := check.run(); err != nil {
+			failures++
+			notes = append(notes, "[dry-run gate] "+check.name+"：apply 将 FAIL - "+err.Error())
+		}
+	}
+	if failures == 0 {
+		notes = append(notes, "[dry-run gate] apply 数据门禁只读预跑通过")
+	}
+	return notes, failures
 }
 
 func countBuiltinRowsForTargets(env *Env, targets []uint64) (map[string]int64, error) {
@@ -262,10 +308,12 @@ func countSharedResourcesForTargets(env *Env, targets []uint64) (int64, error) {
           AND EXISTS (SELECT 1 FROM resource_bindings b
               WHERE b.resource_id = r.id AND b.owner_type IN ?)
           AND EXISTS (SELECT 1 FROM resource_bindings k
-              WHERE k.resource_id = r.id AND k.owner_type = ?)`,
+              JOIN knowledges kn ON kn.id = k.owner_id
+              WHERE k.resource_id = r.id AND k.owner_type = ?
+                AND kn.tenant_id = ? AND kn.deleted_at IS NULL)`,
 		targets, []string{
 			types.ResourceOwnerMessage, types.ResourceOwnerTemporaryDocument,
-		}, types.ResourceOwnerKnowledge).Scan(&n).Error
+		}, types.ResourceOwnerKnowledge, ProtectedTenantIDMain).Scan(&n).Error
 	if err != nil {
 		return 0, fmt.Errorf("统计共享附件资源失败：%w", err)
 	}
@@ -390,6 +438,7 @@ func tenantDeletePlanCounts(plan *tenantDeletePlan) map[string]int64 {
 		counts["builtin_"+table] = value
 	}
 	counts["shared_attachment_resources"] = plan.SharedResources
+	counts["kb_storage_overrides"] = plan.KBStorageOverrides
 	return counts
 }
 

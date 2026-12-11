@@ -1,7 +1,9 @@
 package singletenant
 
 import (
+	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/Tencent/WeKnora/internal/types"
 )
@@ -69,34 +71,16 @@ func gateBuiltinPlatformRows(env *Env, plan *tenantDeletePlan) error {
 
 // gateTargetKBStorageOverrides 拒绝「KB 级独立存储/向量实例」未清理就删空间：
 // 这些对象不在目标空间默认后端里，按前缀删除覆盖不到（M10）。
+// KB 默认值（cos_config 全空 JSON、storage_provider_config 只写 provider 且与
+// 空间默认后端一致）不算独立存储，不能误拦（H-2）。
 func gateTargetKBStorageOverrides(env *Env, plan *tenantDeletePlan) error {
-	ready, err := tableReady(env, "knowledge_bases", "id", "tenant_id")
+	issues, err := kbStorageOverrideIssues(env, plan)
 	if err != nil {
 		return err
 	}
-	if !ready {
-		return fmt.Errorf("knowledge_bases 缺少 id/tenant_id，无法检查 KB 级存储配置")
-	}
-	for _, column := range []string{"cos_config", "storage_provider_config"} {
-		hasColumn, err := tableHasColumn(env, "knowledge_bases", column)
-		if err != nil {
-			return err
-		}
-		if !hasColumn {
-			continue
-		}
-		var n int64
-		query := fmt.Sprintf(`SELECT COUNT(*) FROM knowledge_bases
-            WHERE tenant_id IN ? AND deleted_at IS NULL
-              AND %s IS NOT NULL AND CAST(%s AS TEXT) NOT IN ('', '{}', 'null', '[]')`,
-			quoteIdentifier(env, column), quoteIdentifier(env, column))
-		if err := env.DB.Raw(query, plan.AllIDs).Scan(&n).Error; err != nil {
-			return fmt.Errorf("检查 KB.%s 失败：%w", column, err)
-		}
-		if n > 0 {
-			return fmt.Errorf("待删空间有 %d 个 KB 配置了 KB 级 %s；"+
-				"先用对应存储工具清理并置空后再删空间", n, column)
-		}
+	if len(issues) > 0 {
+		return fmt.Errorf("待删空间有 %d 个 KB 使用独立存储/向量实例（%s）；"+
+			"先用对应存储工具清理并置空后再删空间", len(issues), strings.Join(issues, ", "))
 	}
 	if !tableReadyNoErr(env, "vector_stores", "id", "tenant_id") {
 		return fmt.Errorf("缺少 vector_stores 表/列，无法核对 KB 独立 vector_store_id")
@@ -118,6 +102,95 @@ func gateTargetKBStorageOverrides(env *Env, plan *tenantDeletePlan) error {
 	return nil
 }
 
+// kbStorageOverrideIssues 只把「真正指向独立存储」的 KB 算作问题：
+//   - cos_config（旧列）需要 bucket_name/endpoint/secret_id 任一非空；
+//   - storage_provider_config 需要 provider 非空且不同于该空间默认后端。
+func kbStorageOverrideIssues(env *Env, plan *tenantDeletePlan) ([]string, error) {
+	ready, err := tableReady(env, "knowledge_bases", "id", "tenant_id")
+	if err != nil {
+		return nil, err
+	}
+	if !ready {
+		return nil, fmt.Errorf("knowledge_bases 缺少 id/tenant_id，无法检查 KB 级存储配置")
+	}
+	hasCOS, err := tableHasColumn(env, "knowledge_bases", "cos_config")
+	if err != nil {
+		return nil, err
+	}
+	hasProvider, err := tableHasColumn(env, "knowledge_bases", "storage_provider_config")
+	if err != nil {
+		return nil, err
+	}
+	if !hasCOS && !hasProvider {
+		return nil, nil
+	}
+	defaultProvider := map[uint64]string{}
+	for _, target := range plan.Targets {
+		if len(target.Stores) > 0 {
+			defaultProvider[target.ID] = strings.ToLower(target.Stores[0].Provider)
+		}
+	}
+	query := `SELECT id, tenant_id, '' AS cos_config, '' AS provider_config FROM knowledge_bases
+        WHERE tenant_id IN ? AND deleted_at IS NULL ORDER BY id`
+	if hasCOS && hasProvider {
+		query = `SELECT id, tenant_id, CAST(cos_config AS TEXT) AS cos_config,
+            CAST(storage_provider_config AS TEXT) AS provider_config
+            FROM knowledge_bases WHERE tenant_id IN ? AND deleted_at IS NULL ORDER BY id`
+	} else if hasCOS {
+		query = `SELECT id, tenant_id, CAST(cos_config AS TEXT) AS cos_config,
+            '' AS provider_config FROM knowledge_bases
+            WHERE tenant_id IN ? AND deleted_at IS NULL ORDER BY id`
+	} else {
+		query = `SELECT id, tenant_id, '' AS cos_config,
+            CAST(storage_provider_config AS TEXT) AS provider_config
+            FROM knowledge_bases WHERE tenant_id IN ? AND deleted_at IS NULL ORDER BY id`
+	}
+	var rows []struct {
+		ID       string `gorm:"column:id"`
+		TenantID uint64 `gorm:"column:tenant_id"`
+		COS      string `gorm:"column:cos_config"`
+		Provider string `gorm:"column:provider_config"`
+	}
+	if err := env.DB.Raw(query, plan.AllIDs).Scan(&rows).Error; err != nil {
+		return nil, fmt.Errorf("读取待删空间 KB 存储配置失败：%w", err)
+	}
+	var issues []string
+	for _, row := range rows {
+		var legacy types.StorageConfig
+		if strings.TrimSpace(row.COS) != "" && row.COS != "null" {
+			if err := json.Unmarshal([]byte(row.COS), &legacy); err != nil {
+				return nil, fmt.Errorf("解析 KB %s cos_config 失败：%w", row.ID, err)
+			}
+		}
+		if legacy.BucketName != "" || legacy.Endpoint != "" || legacy.SecretID != "" {
+			issues = append(issues, row.ID+"(cos_config)")
+			continue
+		}
+		var provider types.StorageProviderConfig
+		if strings.TrimSpace(row.Provider) != "" && row.Provider != "null" {
+			if err := json.Unmarshal([]byte(row.Provider), &provider); err != nil {
+				return nil, fmt.Errorf("解析 KB %s storage_provider_config 失败：%w", row.ID, err)
+			}
+		}
+		selected := strings.ToLower(strings.TrimSpace(provider.Provider))
+		if selected == "" {
+			continue
+		}
+		// 只写 provider 且与空间默认后端一致 = 默认值，放行；未知默认后端时
+		// 只放行 local（没有独立对象桶）。
+		if defaultProvider[row.TenantID] == "" {
+			if selected != "local" {
+				issues = append(issues, row.ID+"(provider="+selected+")")
+			}
+			continue
+		}
+		if selected != defaultProvider[row.TenantID] {
+			issues = append(issues, row.ID+"(provider="+selected+")")
+		}
+	}
+	return issues, nil
+}
+
 func tableReadyNoErr(env *Env, table string, columns ...string) bool {
 	ready, err := tableReady(env, table, columns...)
 	return err == nil && ready
@@ -131,20 +204,24 @@ func gateSharedAttachmentResources(env *Env, plan *tenantDeletePlan) error {
 		return fmt.Errorf("缺少 resources/resource_bindings 表/列，无法核对共享附件资源")
 	}
 	var n int64
+	// 只拦「knowledge binding 已指向 10024 的 knowledge、但 resource 仍留在
+	// 待删空间」的资源：10001/个人空间自己的对话保存资源是合法删除对象（H-3）。
 	err := env.DB.Raw(`SELECT COUNT(*) FROM resources r
         WHERE r.tenant_id IN ? AND r.deleted_at IS NULL
           AND EXISTS (SELECT 1 FROM resource_bindings b
               WHERE b.resource_id = r.id AND b.owner_type IN ?)
           AND EXISTS (SELECT 1 FROM resource_bindings k
-              WHERE k.resource_id = r.id AND k.owner_type = ?)`,
+              JOIN knowledges kn ON kn.id = k.owner_id
+              WHERE k.resource_id = r.id AND k.owner_type = ?
+                AND kn.tenant_id = ? AND kn.deleted_at IS NULL)`,
 		plan.AllIDs, []string{
 			types.ResourceOwnerMessage, types.ResourceOwnerTemporaryDocument,
-		}, types.ResourceOwnerKnowledge).Scan(&n).Error
+		}, types.ResourceOwnerKnowledge, ProtectedTenantIDMain).Scan(&n).Error
 	if err != nil {
 		return fmt.Errorf("检查共享附件资源失败：%w", err)
 	}
 	if n > 0 {
-		return fmt.Errorf("待删空间仍有 %d 个资源同时挂 message 与 knowledge binding；"+
+		return fmt.Errorf("待删空间仍有 %d 个共享附件资源（knowledge 已迁 10024 但 resource 未迁）；"+
 			"先重跑 migrate-10022 把这些资源随 KB 迁移，再删空间", n)
 	}
 	return nil

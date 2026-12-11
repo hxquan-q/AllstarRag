@@ -57,7 +57,10 @@ func readSHA256Entries(path string) ([]sha256Entry, error) {
 	scanner := bufio.NewScanner(file)
 	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 	var entries []sha256Entry
-	for scanner.Scan() && len(entries) < sha256EntryLimit {
+	for scanner.Scan() {
+		if len(entries) >= sha256EntryLimit {
+			return nil, fmt.Errorf("SHA256 清单超过 %d 行上限；拒绝静默截断", sha256EntryLimit)
+		}
 		line := strings.TrimSpace(scanner.Text())
 		if line == "" {
 			continue
