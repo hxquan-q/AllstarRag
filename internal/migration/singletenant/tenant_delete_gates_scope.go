@@ -182,7 +182,8 @@ func cosConfigIsOverride(row struct {
 	TenantID uint64 `gorm:"column:tenant_id"`
 	COS      string `gorm:"column:cos_config"`
 	Provider string `gorm:"column:provider_config"`
-}, spaceProvider string) (bool, error) {
+}, spaceProvider string,
+) (bool, error) {
 	values, err := jsonObjectValues(row.COS)
 	if err != nil {
 		return false, fmt.Errorf("解析 KB %s cos_config 失败：%w", row.ID, err)
@@ -216,7 +217,8 @@ func providerConfigIsOverride(row struct {
 	TenantID uint64 `gorm:"column:tenant_id"`
 	COS      string `gorm:"column:cos_config"`
 	Provider string `gorm:"column:provider_config"`
-}, spaceProvider string) (bool, error) {
+}, spaceProvider string,
+) (bool, error) {
 	values, err := jsonObjectValues(row.Provider)
 	if err != nil {
 		return false, fmt.Errorf("解析 KB %s storage_provider_config 失败：%w", row.ID, err)
