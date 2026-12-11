@@ -127,13 +127,13 @@ func kbStorageOverrideIssues(env *Env, plan *tenantDeletePlan) ([]string, error)
 	defaultProvider := map[uint64]string{}
 	backends, backendErr := loadStorageBackends(env.DB)
 	for _, target := range plan.Targets {
-		if backendErr == nil {
+		if backendErr == nil && len(backends) > 0 {
 			if backend, resolveErr := selectTargetBackend(env.DB, backends, target.ID); resolveErr == nil {
 				defaultProvider[target.ID] = strings.ToLower(strings.TrimSpace(backend.Provider))
 				continue
 			}
 		}
-		// 解析失败时退回计划里的空间自有后端（不含 10024 后端）。
+		// 没有 DB 级后端（env-only 或测试）时退回计划里的空间自有后端。
 		for _, store := range target.Stores {
 			if store.Provider != "" {
 				defaultProvider[target.ID] = strings.ToLower(store.Provider)

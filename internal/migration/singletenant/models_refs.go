@@ -108,15 +108,26 @@ func countDanglingModelRefs(env *Env, ref modelReference, modelsHasDeletedAt boo
 	}
 	// 悬空检查只要求「模型存在」：各租户自己的行引用自己空间/10000 非内置模型
 	// 在运行时合法；Q2 的租户口径只用于已限定 10024 的租户一致检查（H-C）。
-	subquery := "SELECT 1 FROM models AS m WHERE m.id = " + expression
+	missing := "SELECT 1 FROM models AS m WHERE m.id = " + expression
 	if modelsHasDeletedAt {
-		subquery += " AND m.deleted_at IS NULL"
+		missing += " AND m.deleted_at IS NULL"
 	}
+	predicate, predicateArgs := allowedModelPredicate(env)
+	notAllowed := "SELECT 1 FROM models AS m WHERE m.id = " + expression
+	if modelsHasDeletedAt {
+		notAllowed += " AND m.deleted_at IS NULL"
+	}
+	notAllowed += " AND " + predicate
+	// 悬空 = 模型不存在；或引用行属于 10024 且模型不在 10024/10000 内置范围。
+	// Q2 只对已归一到 10024 的行生效，不误伤 10000/待删空间自己的引用（H-C）。
 	statement := fmt.Sprintf(
-		"SELECT COUNT(*) FROM %s WHERE %s AND NOT EXISTS (%s)",
-		ref.table, strings.Join(conditions, " AND "), subquery)
+		"SELECT COUNT(*) FROM %s WHERE %s AND (NOT EXISTS (%s) OR (%s.%s = ? AND NOT EXISTS (%s)))",
+		ref.table, strings.Join(conditions, " AND "), missing,
+		ref.table, ref.tenantColumnName(), notAllowed)
+	args := []any{env.TargetTenantID}
+	args = append(args, predicateArgs...)
 	var n int64
-	if err := env.DB.Raw(statement).Scan(&n).Error; err != nil {
+	if err := env.DB.Raw(statement, args...).Scan(&n).Error; err != nil {
 		return 0, fmt.Errorf("检查 %s 模型引用失败：%w", ref.countKey(), err)
 	}
 	return n, nil
