@@ -47,7 +47,8 @@ type storageFileMover struct {
 // newStorageFileMover 读取源/目标空间的存储后端配置。
 // connect=false 时只解析描述，不构造文件服务——上游 MinIO 构造会在桶不存在
 // 时创建桶，dry-run 与 --confirm-storage 核对之前都不能触发（M1）。
-func newStorageFileMover(env *Env, connect bool) (*storageFileMover, error) {
+func newStorageFileMover(env *Env, connectFlag ...bool) (*storageFileMover, error) {
+	connect := len(connectFlag) > 0 && connectFlag[0]
 	if env.DB == nil {
 		return nil, fmt.Errorf("文件搬运需要数据库连接")
 	}
