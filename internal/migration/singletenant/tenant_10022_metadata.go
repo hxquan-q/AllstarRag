@@ -78,7 +78,6 @@ func prepareT16Metadata(
 	case pending:
 		// 源空间仍有待迁行 = 事务尚未提交：本次计划才是实际要迁的数据，
 		// 覆盖 plan 子步骤（首次 confirm/复制失败后源数据可能已变化）。
-		planMeta = current
 		if hasPrevious {
 			notes = append(notes, "[plan] 源仍有待迁行，按本次计划更新 plan 计数")
 		}
