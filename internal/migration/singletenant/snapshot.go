@@ -52,7 +52,9 @@ func RunSnapshotCheck(_ context.Context, env *Env) (StepResult, error) {
 		checkRegularFile(report, "globals", globalsPath)
 	}
 	filesDir := resolvePath(manifestDir, manifest.FilesDir)
-	checkDir(report, "文件目录", filesDir, !env.StrictSnapshot, manifest.FilesEmpty)
+	// 空文件目录必须显式声明的严格口径同样只对生产 PG 目标生效。
+	allowEmptyFiles := !env.StrictSnapshot || env.Dialect != DialectPostgres
+	checkDir(report, "文件目录", filesDir, allowEmptyFiles, manifest.FilesEmpty)
 	shaPath := resolvePath(manifestDir, manifest.SHA256Manifest)
 	entries := checkSHA256(report, shaPath, dumpPath, globalsPath)
 	if env.StrictSnapshot {
