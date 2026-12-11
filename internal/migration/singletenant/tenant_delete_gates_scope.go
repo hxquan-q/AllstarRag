@@ -130,17 +130,17 @@ func kbStorageOverrideIssues(env *Env, plan *tenantDeletePlan) ([]string, error)
 			defaultProvider[target.ID] = strings.ToLower(target.Stores[0].Provider)
 		}
 	}
-	query := `SELECT id, tenant_id, '' AS cos_config, '' AS provider_config FROM knowledge_bases
-        WHERE tenant_id IN ? AND deleted_at IS NULL ORDER BY id`
-	if hasCOS && hasProvider {
+	var query string
+	switch {
+	case hasCOS && hasProvider:
 		query = `SELECT id, tenant_id, CAST(cos_config AS TEXT) AS cos_config,
             CAST(storage_provider_config AS TEXT) AS provider_config
             FROM knowledge_bases WHERE tenant_id IN ? AND deleted_at IS NULL ORDER BY id`
-	} else if hasCOS {
+	case hasCOS:
 		query = `SELECT id, tenant_id, CAST(cos_config AS TEXT) AS cos_config,
             '' AS provider_config FROM knowledge_bases
             WHERE tenant_id IN ? AND deleted_at IS NULL ORDER BY id`
-	} else {
+	default:
 		query = `SELECT id, tenant_id, '' AS cos_config,
             CAST(storage_provider_config AS TEXT) AS provider_config
             FROM knowledge_bases WHERE tenant_id IN ? AND deleted_at IS NULL ORDER BY id`
