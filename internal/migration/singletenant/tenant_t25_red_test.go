@@ -65,8 +65,8 @@ func TestT25T16Migrate10022EmployeesDryRunReportsRowsNoWrite(t *testing.T) {
 	require.Equal(t, uint64(10022), readT25Employee(t, env, "open-hr-b").TenantID)
 }
 
-// 2. apply 把 10022 员工改到 10024，并保留 user_id/blocked/disabled_by_sync/status；
-//    保护空间（10000/10024）员工不动。
+//  2. apply 把 10022 员工改到 10024，并保留 user_id/blocked/disabled_by_sync/status；
+//     保护空间（10000/10024）员工不动。
 func TestT25T16Migrate10022EmployeesApplyPreservesLocalFields(t *testing.T) {
 	env, baseDir := newT16Env(t)
 	seedT16Fixture(t, env, baseDir)
