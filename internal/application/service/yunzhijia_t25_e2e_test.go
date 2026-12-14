@@ -137,6 +137,25 @@ func (r *t25E2EEmployeeRepo) Unblock(_ context.Context, openID string) error {
 	return nil
 }
 
+// t25E2ETenantService 在 T03 空间替身上补批量查询；缺失的空间不出现在 map 中，
+// 与真实仓储语义一致，让 validateTargetTenants 走正常错误分支而不是 panic。
+type t25E2ETenantService struct {
+	*yzjT03TenantService
+}
+
+func (s *t25E2ETenantService) GetTenantsByIDs(
+	_ context.Context, ids []uint64,
+) (map[uint64]*types.Tenant, error) {
+	out := make(map[uint64]*types.Tenant, len(ids))
+	for _, id := range ids {
+		if tenant, ok := s.tenants[id]; ok {
+			cp := *tenant
+			out[id] = &cp
+		}
+	}
+	return out, nil
+}
+
 // T25 E2E：同步不得重复建号；员工保持 10024 与 user_id；随后登录成功且角色不降级。
 func TestT25E2ESyncThenLoginKeepsEmployeeAccountAndRole(t *testing.T) {
 	ctx := context.Background()
@@ -170,7 +189,7 @@ func TestT25E2ESyncThenLoginKeepsEmployeeAccountAndRole(t *testing.T) {
 	require.NoError(t, err)
 
 	// 关键前置：10022 空间已不存在。
-	tenants := newYZJT03TenantService(t25E2ETenant)
+	tenants := &t25E2ETenantService{yzjT03TenantService: newYZJT03TenantService(t25E2ETenant)}
 	tokens := &stubAuthTokenRepo{tokens: map[string]*types.AuthToken{}}
 	remover := &yzjT03Remover{repo: users}
 
