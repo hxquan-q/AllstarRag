@@ -235,3 +235,48 @@ func TestOwnershipContextCancelsWhenRenewalLosesOwnership(t *testing.T) {
 
 	require.ErrorIs(t, err, redislock.ErrLockOwnershipLost)
 }
+
+func TestWithTryRenewableLockDoesNotWaitForBusyKey(t *testing.T) {
+	client, _ := newTokenLockTestClient(t)
+	ctx := context.Background()
+	key := "lock:try-busy"
+	require.NoError(t, client.Set(ctx, key, "owner-a", time.Minute).Err())
+
+	called := false
+	acquired, err := redislock.WithTryRenewableLock(
+		ctx,
+		client,
+		key,
+		time.Minute,
+		20*time.Second,
+		func(context.Context) error {
+			called = true
+			return nil
+		},
+	)
+
+	require.NoError(t, err)
+	require.False(t, acquired)
+	require.False(t, called)
+	require.Equal(t, "owner-a", client.Get(ctx, key).Val())
+}
+
+func TestWithTryRenewableLockRunsCallbackAndReleases(t *testing.T) {
+	client, _ := newTokenLockTestClient(t)
+	ctx := context.Background()
+	key := "lock:try-acquired"
+	want := errors.New("callback failed")
+
+	acquired, err := redislock.WithTryRenewableLock(
+		ctx,
+		client,
+		key,
+		time.Minute,
+		20*time.Second,
+		func(context.Context) error { return want },
+	)
+
+	require.True(t, acquired)
+	require.ErrorIs(t, err, want)
+	require.ErrorIs(t, client.Get(ctx, key).Err(), redis.Nil)
+}

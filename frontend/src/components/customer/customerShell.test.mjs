@@ -16,6 +16,7 @@ const inputField = readFileSync(new URL('../Input-field.vue', import.meta.url), 
 const chatView = readFileSync(new URL('../../views/chat/index.vue', import.meta.url), 'utf8')
 const menuVue = readFileSync(new URL('../menu.vue', import.meta.url), 'utf8')
 const loginVue = readFileSync(new URL('../../views/auth/Login.vue', import.meta.url), 'utf8')
+const suggestedQuestionsCss = readFileSync(new URL('../css/suggested-questions.less', import.meta.url), 'utf8')
 
 test('customer welcome renders agent title, visible line cards and samples', () => {
   // AC-21：标题改为「选择你的 agent」字标（中文环境用图片，其他语言保留本地化文字）。
@@ -259,4 +260,13 @@ test('customer shell dark theme swaps to page background with white grid, light 
     // F21/F22 守卫口径：这两份壳文件不出现 :global(（要跨作用域的规则进全局 CSS）。
     assert.doesNotMatch(source, /:global\(/, `${name} 不得使用 :global(`)
   }
+})
+
+
+test('customer mobile suggested questions become full-width readable cards with touch-sized refresh', () => {
+  assert.match(suggestedQuestionsCss, /@media \(max-width: 1023px\)/)
+  assert.match(suggestedQuestionsCss, /html\[data-customer="true"\] \.customer-shell \.suggested-questions-grid \{\s*flex-direction: column;/)
+  assert.match(suggestedQuestionsCss, /html\[data-customer="true"\] \.customer-shell \.suggested-question-card \{\s*width: 100%;\s*min-height: 44px;/)
+  assert.match(suggestedQuestionsCss, /html\[data-customer="true"\] \.customer-shell \.suggested-question-text \{[\s\S]*white-space: normal;[\s\S]*overflow-wrap: anywhere;/)
+  assert.match(suggestedQuestionsCss, /html\[data-customer="true"\] \.customer-shell \.suggested-questions-refresh \{\s*width: 44px;\s*height: 44px;/)
 })

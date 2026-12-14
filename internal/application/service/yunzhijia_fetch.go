@@ -34,6 +34,9 @@ func (s *YunzhijiaSyncService) fetchAll(ctx context.Context) (*yzjFetched, error
 	if err := s.cfg.Validate(); err != nil {
 		return nil, err
 	}
+	if err := s.validateTargetTenants(ctx); err != nil {
+		return nil, err
+	}
 	active, err := s.fetchStatus(ctx, yunzhijia.StatusActive)
 	if err != nil {
 		return nil, err
@@ -46,6 +49,26 @@ func (s *YunzhijiaSyncService) fetchAll(ctx context.Context) (*yzjFetched, error
 		return nil, err
 	}
 	return &yzjFetched{active: active, inactive: inactive}, nil
+}
+
+func (s *YunzhijiaSyncService) validateTargetTenants(ctx context.Context) error {
+	if s.tenantService == nil {
+		return nil
+	}
+	ids := []uint64{s.cfg.TenantDefault}
+	if s.cfg.TenantHR != s.cfg.TenantDefault {
+		ids = append(ids, s.cfg.TenantHR)
+	}
+	tenants, err := s.tenantService.GetTenantsByIDs(ctx, ids)
+	if err != nil {
+		return fmt.Errorf("yunzhijia: 查询目标空间失败: %w", err)
+	}
+	for _, id := range ids {
+		if tenants[id] == nil {
+			return fmt.Errorf("yunzhijia: 目标空间 %d 不存在，拒绝整轮同步", id)
+		}
+	}
+	return nil
 }
 
 // fetchStatus 按 cfg.PageSize（显式传参）逐页拉取，直到列表为空或累计

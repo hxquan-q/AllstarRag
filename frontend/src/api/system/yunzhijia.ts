@@ -67,7 +67,7 @@ export interface YunzhijiaPreviewResult {
   new_group_count: number
   /** 已有本地账号且部门发生变化的人数（只读计算，不落库）。 */
   transferred_count: number
-  anomalies: YunzhijiaSyncAnomaly[]
+  anomalies?: YunzhijiaSyncAnomaly[] | null
 }
 
 /** 手动同步接口直接返回运行记录（不含 duration_ms，展示以随后刷新为准）。 */

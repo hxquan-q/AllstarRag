@@ -8,6 +8,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/logger"
 	ssoyunzhijia "github.com/Tencent/WeKnora/internal/sso/yunzhijia"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
+	"github.com/redis/go-redis/v9"
 )
 
 // provideUserService 构造 UserService，并接线云之家员工目录反向钩子。
@@ -56,8 +57,10 @@ func provideYunzhijiaLifecycle(
 	).WithPermissionGroups(groups)
 }
 
-// provideYunzhijiaSyncService 构造同步服务并注入单租户外壳开关与权限组
-// 只读统计仓储（T10/T11）。外壳只影响员工目标租户映射；权限组写入不随它停写。
+// provideYunzhijiaSyncService 构造同步服务并注入单租户外壳开关、权限组
+// 只读统计仓储（T10/T11），以及跨域依赖：目标空间校验防止配置指向不存在的
+// 空间时员工创建系统性失败却被记为成功；Redis 锁防止多实例下 startup/cron/
+// manual 并发变更同一批账号。外壳只影响员工目标租户映射；权限组写入不随它停写。
 func provideYunzhijiaSyncService(
 	cfg *config.YunzhijiaSSOConfig,
 	client ssoyunzhijia.Client,
@@ -66,10 +69,17 @@ func provideYunzhijiaSyncService(
 	lifecycle interfaces.YunzhijiaAccountLifecycle,
 	singleTenant interfaces.SingleTenantService,
 	groups interfaces.PermissionGroupAdminRepository,
+	tenantService interfaces.TenantService,
+	redisClient *redis.Client,
 ) *service.YunzhijiaSyncService {
-	return service.NewYunzhijiaSyncService(
+	svc := service.NewYunzhijiaSyncService(
 		cfg, client, employeeRepo, runRepo, lifecycle,
 	).WithSingleTenantService(singleTenant).WithPermissionGroups(groups)
+	svc.WithTenantService(tenantService)
+	if redisClient != nil {
+		svc.WithRedisClient(redisClient)
+	}
+	return svc
 }
 
 // provideYunzhijiaAccountLifecycle 把具体生命周期服务暴露为同步服务需要的

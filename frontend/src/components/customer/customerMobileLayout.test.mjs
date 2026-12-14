@@ -909,3 +909,27 @@ test('T10c: mobile composer is pinned sticky, absolute pinning and 180px reserve
   assert.ok(wrap, 'dialogue-wrap min-height: 0 collapse rule not found')
   assert.equal(wrap.parentPrelude, '@media (max-width: 1023px)', 'wrap collapse must stay in the mobile media query')
 })
+
+
+test('mobile focused new-chat composer docks to the bottom before keyboard panning', () => {
+  const focusRules = ruleBlocks(mobileCss, '.dialogue-answers').filter((block) =>
+    block.prelude.includes('.create-chat-composer:focus-within'),
+  )
+  assert.equal(focusRules.length, 3, 'expected first/last/composer focus docking rules')
+  for (const block of focusRules) {
+    assert.equal(block.parentPrelude, '@media (max-width: 1023px)', 'focus docking must stay in the mobile media query')
+    assert.match(block.prelude, /^html\[data-customer="true"\] \.dialogue-wrap\.customer-shell /)
+  }
+  assert.ok(
+    focusRules.some((block) => block.prelude.includes('> :first-child') && /margin-top:\s*0;/.test(block.body)),
+    'first-child top auto margin must be removed while the composer is focused',
+  )
+  assert.ok(
+    focusRules.some((block) => block.prelude.includes('> :last-child') && /margin-bottom:\s*0;/.test(block.body)),
+    'last-child bottom auto margin must be removed while the composer is focused',
+  )
+  assert.ok(
+    focusRules.some((block) => block.prelude.trim().endsWith('.create-chat-composer') && /margin-top:\s*auto;/.test(block.body)),
+    'focused composer must consume remaining space with margin-top auto',
+  )
+})
