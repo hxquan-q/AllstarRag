@@ -19,7 +19,7 @@
    迁移数、每 type 默认≤1、无悬空模型引用、10024 资源只引用 10024/10000 模型；
    T16 另查 10022 资源残留=0、KB ID/逐表计数一致、仍引用 10022 路径前缀的值=0、
    agent 依赖无悬空、全员组存在且未绑定权限组的 KB=0；T17 查 10024 唯一 active
-   owner=lhg、原 owner 为 admin、旧空间 active 成员=0、一人一空间、系统管理员角色、
+   owner=主管理员、原 owner 为 admin、旧空间 active 成员=0、一人一空间、系统管理员角色、
    home/last_active 与审计（步骤未执行时降为 WARN）；T18 查空间只剩 10000/10024、
    无 tenant_id 子表残留、孤儿账号=显式接受数量、对象/Qdrant 前缀残留=0、
    10000/10024 行数与删除前一致（步骤未执行时降为 WARN）。
@@ -233,28 +233,28 @@
 
 ## 4.6 transfer-owner（T17）规则
 
-- **lhg 识别**：`--lhg-user` 必填（apply）。UUID 形式按 `users.id` 精确匹配，否则按
+- **主管理员识别**：`--lhg-user` 必填（apply）。UUID 形式按 `users.id` 精确匹配，否则按
   `users.email` 大小写不敏感精确匹配；0 个或多于 1 个匹配即失败。dry-run 只打印
   脱敏标识（邮箱 `l***@domain`、ID 前 8 位），不打印完整邮箱/手机号。
 - **交接来源以执行时实际 owner 为准**：读取 10024 `role='owner' AND deleted_at IS NULL`
   的行（部分唯一索引口径）。
-  - 无 owner：lhg 成为唯一 owner；若 lhg 无成员行，先移除其他空间 active 成员行，
+  - 无 owner：主管理员成为唯一 owner；若主管理员无成员行，先移除其他空间 active 成员行，
     再加入并提升为 owner；无降级。
-  - active owner 已是 lhg：no-op；仅清理 lhg 其他空间 active 行（逐行写
+  - active owner 已是主管理员：no-op；仅清理主管理员其他空间 active 行（逐行写
     `rbac.member_removed`，tenant_id 用原空间）。
-  - owner 是其他人：**同一事务内先降原 owner 为 admin，再提升/加入 lhg 为 owner**，
+  - owner 是其他人：**同一事务内先降原 owner 为 admin，再提升/加入主管理员为 owner**，
     避免撞 `idx_tenant_members_tenant_owner_unique`；原 owner 降级后仍可登录。
-  - lhg 在 10024 的成员行是 suspended/invited → **FAIL 交人工**，不自动改成 active。
-    lhg 只有已软删成员行时按**行 id** 恢复为 owner（避免多条软删行撞唯一索引）；
+  -主管理员在 10024 的成员行是 suspended/invited → **FAIL 交人工**，不自动改成 active。
+   主管理员只有已软删成员行时按**行 id** 恢复为 owner（避免多条软删行撞唯一索引）；
     多条软删行则 FAIL 交人工。
 - **D56/H-B1**：撤销系统管理员不自动回收 owner；本步骤按实际 owner 行显式交接，
   系统管理员自己的 owner 行按本规则降为 admin。
-- **home/会话/审计**：lhg 与原 owner 的 home 指针同步到 10024，吊销旧 token；写
+- **home/会话/审计**：主管理员与原 owner 的 home 指针同步到 10024，吊销旧 token；写
   `rbac.owner_transferred`（details 含脱敏 from/to）以及必要的 member_added /
   member_role_changed / member_removed，actor=`system`。
-- **幂等**：active owner 已是 lhg 且无旧空间 active 行时重跑 0 变更。
-- **Q1 例外说明**：lhg 在 10024 只有已软删成员行时，按行 id 恢复为 owner 是**指定
-  主管理员**的显式例外；普通软删成员（非 lhg）仍跳过、不复活。两者不要混为一谈。
+- **幂等**：active owner 已是主管理员且无旧空间 active 行时重跑 0 变更。
+- **Q1 例外说明**：主管理员在 10024 只有已软删成员行时，按行 id 恢复为 owner 是**指定
+ 主管理员**的显式例外；普通软删成员（非主管理员）仍跳过、不复活。两者不要混为一谈。
 - **verify**：只有 `transfer-owner` / `merge-users` 步骤 completed 后才严格校验；
   未执行时输出 WARN，兼容 T14–T16 的 verify 场景。transfer 已完成后 **verify 必须
   带 `--lhg-user`**，否则 FAIL；10022 来的成员按 user_id 逐人核对必须是 10024
@@ -340,11 +340,11 @@
 # 账号并入与 owner 交接（T17）
 ./single-tenant-migrate merge-users --apply \
   --confirm-db '<host:port/dbname@完整 system_identifier>'
-./single-tenant-migrate transfer-owner --apply --lhg-user 'lhg@example.com' \
+./single-tenant-migrate transfer-owner --apply --lhg-user 'owner@example.com' \
   --confirm-db '<host:port/dbname@完整 system_identifier>'
 
-# 交接后 verify 可带同一 lhg 标识核对 owner 身份
-./single-tenant-migrate verify --lhg-user 'lhg@example.com'
+# 交接后 verify 可带同一主管理员标识核对 owner 身份
+./single-tenant-migrate verify --lhg-user 'owner@example.com'
 
 # 删除其余空间（先 dry-run 拿到 <count:sha12> 与孤儿账号数）
 ./single-tenant-migrate delete-tenants --snapshot /backups/.../8084-2026-12-10

@@ -369,8 +369,8 @@ func printT17MergePlan(env *Env, plan *t17MergePlan) {
 	}
 }
 
-// RunTransferOwner 把 10024 的 owner 交接给 --lhg-user 指定的账号；
-// 原 owner 在同一事务内先降 admin，再提升/加入 lhg，避免撞 owner 唯一索引。
+// RunTransferOwner 把 10024 的 owner 交接给主管理员（--lhg-user）指定的账号；
+// 原 owner 在同一事务内先降 admin，再提升/加入主管理员，避免撞 owner 唯一索引。
 func RunTransferOwner(_ context.Context, env *Env) (StepResult, error) {
 	if env.DB == nil {
 		return StepResult{}, fmt.Errorf("transfer-owner 需要数据库连接")
@@ -394,7 +394,7 @@ func RunTransferOwner(_ context.Context, env *Env) (StepResult, error) {
 	if err != nil {
 		return StepResult{}, err
 	}
-	env.Logf("[plan] lhg 账号：%s", maskUserIdentifier(lhgID))
+	env.Logf("[plan] 主管理员账号：%s", maskUserIdentifier(lhgID))
 	if env.DryRun {
 		return planT17Transfer(env, lhgID)
 	}
@@ -402,7 +402,7 @@ func RunTransferOwner(_ context.Context, env *Env) (StepResult, error) {
 	if err != nil {
 		return StepResult{}, err
 	}
-	return StepResult{Counts: extra, Notes: []string{"owner 已交接给 lhg"}}, nil
+	return StepResult{Counts: extra, Notes: []string{"owner 已交接给主管理员"}}, nil
 }
 
 // resolveUserReference 解析 --lhg-user：UUID 按 users.id，否则按 email

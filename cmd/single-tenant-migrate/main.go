@@ -25,7 +25,7 @@ const usage = `用法：single-tenant-migrate <命令> [参数]
   migrate-10022     10022 资源/KB/agent/物理文件重归属（T16）
   bootstrap-groups  全员组与 KB/agent 绑定（T16）
   merge-users       外部账号与 10022 成员并入 10024（T17）
-  transfer-owner    owner 交接给 --lhg-user，原 owner 降 admin（T17）
+  transfer-owner    owner 交接给主管理员（--lhg-user），原 owner 降 admin（T17）
   delete-tenants    删除 10000/10024 之外的空间（T18，快照+硬保护）
 
 参数：
@@ -146,7 +146,7 @@ func parseOptions(command string, args []string) (*options, error) {
 	fs.BoolVar(&opts.bindAllAgents, "bind-all-agents", false,
 		"bootstrap-groups 显式绑定全部 10024 自定义 agent（含迁入），默认关闭")
 	fs.StringVar(&opts.lhgUser, "lhg-user", "",
-		"transfer-owner 必填：lhg 的用户 ID（UUID）或邮箱")
+		"transfer-owner 必填：主管理员的用户 ID（UUID）或邮箱")
 	fs.StringVar(&opts.confirmTenants, "confirm-tenants", "",
 		"delete-tenants --apply 必填：dry-run 打印的删除清单指纹 <count:sha12>")
 	fs.Int64Var(&opts.acceptOrphanUsers, "accept-orphan-users", 0,

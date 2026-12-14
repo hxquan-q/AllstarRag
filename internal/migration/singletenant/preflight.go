@@ -295,7 +295,7 @@ func collectConflictChecks(env *Env, report *preflightReport) error {
 	ownerStatus, ownerDetail := checkPass, fmt.Sprintf("目标 owner %d 个", targetOwners)
 	if targetOwners == 0 {
 		ownerStatus = checkWarn
-		ownerDetail = "目标空间当前没有 owner；transfer-owner 需先落 lhg"
+		ownerDetail = "目标空间当前没有 owner；transfer-owner 需先落主管理员"
 	} else if targetOwners > 1 {
 		ownerStatus = checkFail
 		ownerDetail = fmt.Sprintf("目标空间有 %d 个 owner，违反每空间唯一 owner", targetOwners)

@@ -11,8 +11,8 @@ import (
 // t17OwnerState 是 10024 owner 交接前的成员状态。
 type t17OwnerState struct {
 	owners        []t17Membership // role=owner 且未软删（含非 active）
-	lhgRow        *t17Membership  // lhg 在 10024 的未软删行（任意角色）
-	lhgRestorable []t17Membership // lhg 的已软删 10024 行
+	lhgRow        *t17Membership  // 主管理员在 10024 的未软删行（任意角色）
+	lhgRestorable []t17Membership // 主管理员的已软删 10024 行
 }
 
 func loadT17OwnerState(tx *gorm.DB, lhgID string) (*t17OwnerState, error) {
@@ -39,7 +39,7 @@ func loadT17OwnerState(tx *gorm.DB, lhgID string) (*t17OwnerState, error) {
 		Select("id, user_id, tenant_id, role, status, deleted_at").
 		Where("tenant_id = ? AND user_id = ? AND deleted_at IS NOT NULL",
 			ProtectedTenantIDMain, lhgID).Scan(&state.lhgRestorable).Error; err != nil {
-		return nil, fmt.Errorf("读取 lhg 已软删成员行失败：%w", err)
+		return nil, fmt.Errorf("读取主管理员已软删成员行失败：%w", err)
 	}
 	return state, nil
 }
@@ -85,26 +85,26 @@ func planT17Transfer(env *Env, lhgID string) (StepResult, error) {
 	demoted := state.demotedCount(lhgID)
 	active := state.activeOwners()
 	if len(active) == 0 {
-		env.Logf("[plan] 10024 当前无 active owner；lhg 将成为唯一 owner")
+		env.Logf("[plan] 10024 当前无 active owner；主管理员将成为唯一 owner")
 	} else if active[0].UserID == lhgID {
-		env.Logf("[plan] 10024 当前 active owner 已是 lhg；不重复写入")
+		env.Logf("[plan] 10024 当前 active owner 已是主管理员；不重复写入")
 	} else {
 		env.Logf("[plan] 10024 当前 active owner %s → admin（先降级）",
 			maskUserIdentifier(active[0].UserID))
 	}
 	if demoted > 0 {
-		env.Logf("[plan] 将降级 %d 个非 lhg 的 owner 行为 admin", demoted)
+		env.Logf("[plan] 将降级 %d 个非主管理员的 owner 行为 admin", demoted)
 	}
 	switch {
 	case state.lhgRow != nil:
-		env.Logf("[plan] lhg 当前角色 %s/%s；将提升为 owner",
+		env.Logf("[plan] 主管理员当前角色 %s/%s；将提升为 owner",
 			state.lhgRow.Role, state.lhgRow.Status)
 	case len(state.lhgRestorable) == 1:
-		env.Logf("[plan] lhg 有 1 条已软删的 10024 成员行；将按行 id 恢复为 owner")
+		env.Logf("[plan] 主管理员有 1 条已软删的 10024 成员行；将按行 id 恢复为 owner")
 	default:
-		env.Logf("[plan] lhg 无 10024 成员行；将加入并提升为 owner")
+		env.Logf("[plan] 主管理员无 10024 成员行；将加入并提升为 owner")
 	}
-	env.Logf("[plan] 将移除 lhg 在其他空间的 active 成员行 %d 条", len(oldRows))
+	env.Logf("[plan] 将移除主管理员在其他空间的 active 成员行 %d 条", len(oldRows))
 	counts := map[string]int64{
 		"owner_transferred":   boolToInt64(!state.alreadyLhg(lhgID)),
 		"demoted_owner":       demoted,
@@ -119,11 +119,11 @@ func validateT17OwnerState(state *t17OwnerState) error {
 			len(state.owners))
 	}
 	if state.lhgRow != nil && state.lhgRow.Status != "active" {
-		return fmt.Errorf("lhg 在 10024 的成员状态为 %s（非 active）；"+
+		return fmt.Errorf("主管理员在 10024 的成员状态为 %s（非 active）；"+
 			"按移出/挂起不自动复活口径需人工处理", state.lhgRow.Status)
 	}
 	if state.lhgRow == nil && len(state.lhgRestorable) > 1 {
-		return fmt.Errorf("lhg 在 10024 有 %d 条已软删成员行，无法确定恢复哪一条；先人工修复",
+		return fmt.Errorf("主管理员在 10024 有 %d 条已软删成员行，无法确定恢复哪一条；先人工修复",
 			len(state.lhgRestorable))
 	}
 	return nil
@@ -187,7 +187,7 @@ func applyT17Transfer(env *Env, lhgID string) (map[string]int64, error) {
 			return err
 		}
 		if removed != int64(len(oldRows)) {
-			return fmt.Errorf("移除 lhg 旧空间成员行影响 %d 行（预期 %d），已回滚",
+			return fmt.Errorf("移除主管理员旧空间成员行影响 %d 行（预期 %d），已回滚",
 				removed, len(oldRows))
 		}
 		metrics.removedOld = removed
@@ -300,7 +300,7 @@ func promoteT17Lhg(tx *gorm.DB, state *t17OwnerState, lhgID string,
 		"joined_at": now, "created_at": now, "updated_at": now, "deleted_at": nil,
 	}
 	if err := tx.Table("tenant_members").Create(row).Error; err != nil {
-		return fmt.Errorf("加入 lhg 为 owner 失败：%w", err)
+		return fmt.Errorf("加入主管理员为 owner 失败：%w", err)
 	}
 	metrics.created = true
 	metrics.transferred = true

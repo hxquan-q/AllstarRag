@@ -117,7 +117,7 @@ func checkT17LhgIdentity(env *Env, report *preflightReport) error {
 		return fmt.Errorf("读取 10024 active owner 失败：%w", err)
 	}
 	status := checkPass
-	detail := "active owner 为 lhg（" + maskUserIdentifier(lhgID) + "）"
+	detail := "active owner 为主管理员（" + maskUserIdentifier(lhgID) + "）"
 	if len(owners) != 1 || owners[0] != lhgID {
 		status = checkFail
 		detail = "active owner 不是 --lhg-user 指定账号"

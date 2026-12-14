@@ -46,7 +46,7 @@ func DefaultRegistry() *Registry {
 		},
 		{
 			Name:        "transfer-owner",
-			Title:       "把 10024 owner 交接给 lhg，原 owner 降 admin（T17）",
+			Title:       "把 10024 owner 交接给主管理员，原 owner 降 admin（T17）",
 			Implemented: true,
 			Run:         RunTransferOwner,
 		},
