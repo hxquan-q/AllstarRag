@@ -67,7 +67,7 @@ func applyTenant10022Tx(
 	if err := updateBulkTenantTables(tx, env, plan); err != nil {
 		return err
 	}
-	if err := updateYunzhijiaEmployees(tx, env); err != nil {
+	if err := updateYunzhijiaEmployees(tx, env, plan); err != nil {
 		return err
 	}
 	if err := updateAgentDependencies(tx, env, plan); err != nil {
@@ -308,13 +308,14 @@ func updateBulkTenantTables(tx *gorm.DB, env *Env, plan *tenant10022Plan) error 
 // updateYunzhijiaEmployees 把源空间的云之家员工重归属到目标空间。
 // user_id/blocked/disabled_by_sync/status 不在更新列内；open_id 全局唯一，
 // 直接 UPDATE，不做跨空间去重。
-func updateYunzhijiaEmployees(tx *gorm.DB, env *Env) error {
+func updateYunzhijiaEmployees(tx *gorm.DB, env *Env, plan *tenant10022Plan) error {
 	result := tx.Table("yunzhijia_employees").
 		Where("tenant_id = ?", env.SourceSpaceTenantID).
 		UpdateColumn("tenant_id", env.TargetTenantID)
 	if result.Error != nil {
 		return fmt.Errorf("迁移 yunzhijia_employees 归属失败：%w", result.Error)
 	}
+	plan.YzjEmployeesMigrated = result.RowsAffected
 	return nil
 }
 

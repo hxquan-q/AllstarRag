@@ -315,7 +315,7 @@ func checkT16YunzhijiaEmployees(env *Env, report *preflightReport) error {
 		return err
 	}
 	if !exists {
-		report.add("T16 云之家员工残留", checkWarn, "yunzhijia_employees 表不存在，跳过")
+		report.add("T16 云之家员工残留", checkFail, "yunzhijia_employees 表不存在，无法确认员工归属")
 		return nil
 	}
 	var n int64

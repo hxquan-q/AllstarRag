@@ -40,7 +40,9 @@ type tenant10022Plan struct {
 	ShareCount      int64
 	// YzjEmployees 是源空间待重归属的云之家员工行数（T25）。
 	YzjEmployees int64
-	Notes        []string
+	// YzjEmployeesMigrated 是 apply 事务内实际重归属的行数（T25）。
+	YzjEmployeesMigrated int64
+	Notes                []string
 }
 
 type tablePlan struct {
@@ -415,8 +417,9 @@ func tenant10022PlanCounts(_ *Env, plan *tenant10022Plan) map[string]int64 {
 		"embeddings_kb":    plan.EmbeddingsKB,
 		"shared_resources": plan.SharedRes,
 	}
-	// T25：10022 重归属前先报告待迁移的云之家员工行数。
+	// T25：10022 重归属前先报告待迁移的云之家员工行数，apply 后报告实际迁移数。
 	counts["source_yunzhijia_employees"] = plan.YzjEmployees
+	counts["yunzhijia_employees_migrated"] = plan.YzjEmployeesMigrated
 	for table, item := range plan.Tables {
 		counts["source_"+table] = item.Source
 		counts["target_before_"+table] = item.TargetBefore

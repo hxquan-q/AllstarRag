@@ -115,7 +115,7 @@ func gateResidualYunzhijiaEmployees(env *Env, plan *tenantDeletePlan) error {
 		return err
 	}
 	if !exists {
-		return nil
+		return fmt.Errorf("yunzhijia_employees 表不存在，无法确认员工归属")
 	}
 	var n int64
 	if err := env.DB.Table("yunzhijia_employees").
@@ -124,7 +124,8 @@ func gateResidualYunzhijiaEmployees(env *Env, plan *tenantDeletePlan) error {
 	}
 	if n > 0 {
 		return fmt.Errorf("待删空间的 yunzhijia_employees 仍有 %d 行；"+
-			"先跑 migrate-10022（T16）把员工重归属到 10024，再执行 delete-tenants", n)
+			"先跑 migrate-10022（T16）把员工重归属到 10024；"+
+			"其他空间的员工行需人工处理，再执行 delete-tenants", n)
 	}
 	return nil
 }
