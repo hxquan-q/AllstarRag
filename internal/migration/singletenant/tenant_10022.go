@@ -39,8 +39,8 @@ type tenant10022Plan struct {
 	SkillMoves      []skillRow
 	ShareCount      int64
 	// YzjEmployees 是源空间待重归属的云之家员工行数（T25）。
-	YzjEmployees    int64
-	Notes           []string
+	YzjEmployees int64
+	Notes        []string
 }
 
 type tablePlan struct {
