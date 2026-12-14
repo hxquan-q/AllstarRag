@@ -298,10 +298,40 @@ func checkT16Migration(ctx context.Context, env *Env, report *preflightReport) e
 	if err := checkT16Residual(env, report, hasMetadata, kbIDs); err != nil {
 		return err
 	}
+	if err := checkT16YunzhijiaEmployees(env, report); err != nil {
+		return err
+	}
 	if err := checkAgentDangling(env, report); err != nil {
 		return err
 	}
 	return checkT16PathsAndVectors(ctx, env, report, metadata, hasMetadata, kbIDs)
+}
+
+// checkT16YunzhijiaEmployees 校验 T16 重归属后不存在归属非保护空间的
+// 云之家员工行（10022 及其他待删空间）。保护空间只认 10000/10024。
+func checkT16YunzhijiaEmployees(env *Env, report *preflightReport) error {
+	exists, err := tableExists(env, "yunzhijia_employees")
+	if err != nil {
+		return err
+	}
+	if !exists {
+		report.add("T16 云之家员工残留", checkWarn, "yunzhijia_employees 表不存在，跳过")
+		return nil
+	}
+	var n int64
+	if err := env.DB.Table("yunzhijia_employees").
+		Where("tenant_id NOT IN ?", ProtectedTenantIDs).Count(&n).Error; err != nil {
+		return fmt.Errorf("统计云之家员工残留失败：%w", err)
+	}
+	report.count("t16_yunzhijia_employees_residual", n)
+	status := checkPass
+	detail := fmt.Sprintf("非保护空间的云之家员工 %d 行", n)
+	if n > 0 {
+		status = checkFail
+		detail = fmt.Sprintf("云之家员工有 %d 行归属非保护空间；先跑 migrate-10022 重归属到 10024", n)
+	}
+	report.add("T16 云之家员工残留", status, detail)
+	return nil
 }
 
 func checkT16Residual(env *Env, report *preflightReport, hasMetadata bool, kbIDs []string) error {

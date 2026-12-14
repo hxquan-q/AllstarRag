@@ -38,6 +38,8 @@ type tenant10022Plan struct {
 	MCPMoves        []string
 	SkillMoves      []skillRow
 	ShareCount      int64
+	// YzjEmployees 是源空间待重归属的云之家员工行数（T25）。
+	YzjEmployees    int64
 	Notes           []string
 }
 
@@ -139,6 +141,11 @@ func buildTenant10022Plan(env *Env) (*tenant10022Plan, error) {
 		}
 		plan.Tables[table] = item
 	}
+	employees, err := countSourceYunzhijiaEmployees(env)
+	if err != nil {
+		return nil, err
+	}
+	plan.YzjEmployees = employees
 	if err := collectPathRows(env, plan); err != nil {
 		return nil, err
 	}
@@ -408,6 +415,8 @@ func tenant10022PlanCounts(_ *Env, plan *tenant10022Plan) map[string]int64 {
 		"embeddings_kb":    plan.EmbeddingsKB,
 		"shared_resources": plan.SharedRes,
 	}
+	// T25：10022 重归属前先报告待迁移的云之家员工行数。
+	counts["source_yunzhijia_employees"] = plan.YzjEmployees
 	for table, item := range plan.Tables {
 		counts["source_"+table] = item.Source
 		counts["target_before_"+table] = item.TargetBefore

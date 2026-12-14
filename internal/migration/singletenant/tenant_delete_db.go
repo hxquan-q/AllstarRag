@@ -22,7 +22,7 @@ var deleteOrderedTenantTables = []string{
 	"tenant_sandbox_configs", "tenant_skill_catalog", "tenant_skill_snapshots",
 	"tenant_skills", "tenant_user_env_vars",
 	"task_pending_ops", "task_dead_letters",
-	"yunzhijia_employees", "yunzhijia_sync_runs",
+	"yunzhijia_employees",
 	"knowledge_bases",
 	"models", "vector_stores", "storage_backends", "embed_channels", "web_search_providers",
 	"tenant_members", "tenant_invitations", "tenant_api_keys",

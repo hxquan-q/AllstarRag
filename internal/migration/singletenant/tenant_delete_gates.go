@@ -21,6 +21,9 @@ func runTenantDeleteGates(ctx context.Context, env *Env, plan *tenantDeletePlan)
 	if err := requireDeleteSchema(env); err != nil {
 		return err
 	}
+	if err := gateResidualYunzhijiaEmployees(env, plan); err != nil {
+		return err
+	}
 	for _, target := range plan.Targets {
 		if err := AssertNotProtected(target.ID); err != nil {
 			return err
@@ -99,6 +102,29 @@ func requireDeleteSchema(env *Env) error {
 			return fmt.Errorf("delete-tenants 缺少表/列 %s.%s；preflight 要求 schema 已到预期版本",
 				item[0], item[1])
 		}
+	}
+	return nil
+}
+
+// gateResidualYunzhijiaEmployees 拒绝在待删空间仍有云之家员工行时删除：
+// 这些行的 user_id 关联一旦随空间删掉，下一轮同步会重复建号、人力登录断链。
+// 必须先跑 T16（migrate-10022）把员工重归属到 10024。
+func gateResidualYunzhijiaEmployees(env *Env, plan *tenantDeletePlan) error {
+	exists, err := tableExists(env, "yunzhijia_employees")
+	if err != nil {
+		return err
+	}
+	if !exists {
+		return nil
+	}
+	var n int64
+	if err := env.DB.Table("yunzhijia_employees").
+		Where("tenant_id IN ?", plan.AllIDs).Count(&n).Error; err != nil {
+		return fmt.Errorf("统计待删空间云之家员工失败：%w", err)
+	}
+	if n > 0 {
+		return fmt.Errorf("待删空间的 yunzhijia_employees 仍有 %d 行；"+
+			"先跑 migrate-10022（T16）把员工重归属到 10024，再执行 delete-tenants", n)
 	}
 	return nil
 }

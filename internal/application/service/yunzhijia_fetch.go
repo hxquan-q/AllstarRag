@@ -55,10 +55,7 @@ func (s *YunzhijiaSyncService) validateTargetTenants(ctx context.Context) error 
 	if s.tenantService == nil {
 		return nil
 	}
-	ids := []uint64{s.cfg.TenantDefault}
-	if s.cfg.TenantHR != s.cfg.TenantDefault {
-		ids = append(ids, s.cfg.TenantHR)
-	}
+	ids := s.targetTenantIDs()
 	tenants, err := s.tenantService.GetTenantsByIDs(ctx, ids)
 	if err != nil {
 		return fmt.Errorf("yunzhijia: 查询目标空间失败: %w", err)
@@ -69,6 +66,23 @@ func (s *YunzhijiaSyncService) validateTargetTenants(ctx context.Context) error 
 		}
 	}
 	return nil
+}
+
+// targetTenantIDs 返回需要校验存在的同步目标空间。
+// 单租户外壳开启且配置了默认空间时只校验该默认空间，不再要求 TenantHR
+// 存在（10022 会被 T18 删除）；外壳关闭/未接线时保持旧的
+// TenantDefault + TenantHR 口径。
+func (s *YunzhijiaSyncService) targetTenantIDs() []uint64 {
+	if s.singleTenant != nil && s.singleTenant.IsEnabled() {
+		if defaultID := s.singleTenant.DefaultTenantID(); defaultID > 0 {
+			return []uint64{defaultID}
+		}
+	}
+	ids := []uint64{s.cfg.TenantDefault}
+	if s.cfg.TenantHR != s.cfg.TenantDefault {
+		ids = append(ids, s.cfg.TenantHR)
+	}
+	return ids
 }
 
 // fetchStatus 按 cfg.PageSize（显式传参）逐页拉取，直到列表为空或累计

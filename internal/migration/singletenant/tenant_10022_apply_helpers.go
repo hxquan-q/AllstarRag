@@ -87,7 +87,7 @@ func verifyPlanResidual(env *Env, plan *tenant10022Plan) error {
 			return fmt.Errorf("迁移后 %s 仍有 %d 行归属 %d，已停止", table, residual, env.SourceSpaceTenantID)
 		}
 	}
-	return nil
+	return verifySourceYunzhijiaEmployeesResidual(env)
 }
 
 func countNonBuiltinAgents(env *Env, tenantID uint64) (int64, error) {
@@ -132,10 +132,34 @@ func countResidualBindings(env *Env, plan *tenant10022Plan) (int64, error) {
 	return n, nil
 }
 
+// countSourceYunzhijiaEmployees 统计仍归属源空间的云之家员工行。
+// 该表在 migrate-10022 前置检查中已确认存在。
+func countSourceYunzhijiaEmployees(env *Env) (int64, error) {
+	var n int64
+	if err := env.DB.Table("yunzhijia_employees").
+		Where("tenant_id = ?", env.SourceSpaceTenantID).Count(&n).Error; err != nil {
+		return 0, fmt.Errorf("统计源空间云之家员工失败：%w", err)
+	}
+	return n, nil
+}
+
+// verifySourceYunzhijiaEmployeesResidual 确认重归属后源空间不再有员工行。
+func verifySourceYunzhijiaEmployeesResidual(env *Env) error {
+	n, err := countSourceYunzhijiaEmployees(env)
+	if err != nil {
+		return err
+	}
+	if n != 0 {
+		return fmt.Errorf("迁移后 yunzhijia_employees 仍有 %d 行归属 %d，已停止",
+			n, env.SourceSpaceTenantID)
+	}
+	return nil
+}
+
 func missingTenant10022Tables(env *Env) ([]string, error) {
 	required := []string{
 		"knowledge_bases", "knowledges", "chunks", "resources",
-		"resource_bindings", "custom_agents",
+		"resource_bindings", "custom_agents", "yunzhijia_employees",
 	}
 	var missing []string
 	for _, table := range required {
