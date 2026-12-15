@@ -109,6 +109,12 @@ func TestT18ProviderGate(t *testing.T) {
 		"INSERT INTO storage_backends (id, tenant_id, name, provider, config, source, status) "+
 			"VALUES ('sb-s3', 10022, 's3', 's3', ?, 'user', 'active')",
 		`{"endpoint":"s3.example.test","bucket_name":"b"}`).Error)
+	// T26：未被任何 KB/资源引用的空云后端不阻塞；本用例要验证「实际使用」的
+	// 不支持 provider 仍在门禁阶段拒绝，因此让 kb22 显式引用 sb-s3。
+	require.NoError(t, env.DB.Exec(
+		"UPDATE knowledge_bases SET storage_backend_id = 'sb-s3', "+
+			"storage_provider_config = ? WHERE id = 'kb22'",
+		`{"provider":"s3"}`).Error)
 	t18SetConfirm(t, env, 2)
 
 	_, err := RunDeleteTenants(context.Background(), env)
