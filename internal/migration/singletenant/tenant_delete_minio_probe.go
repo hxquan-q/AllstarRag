@@ -3,6 +3,7 @@ package singletenant
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -38,9 +39,23 @@ func newMinioProbeClient(store objectStoreConfig) (*minio.Client, error) {
 	return client, nil
 }
 
+// minioProbeOutcome 是单 store 只读探测结果；Reason 为空表示 PASS，
+// 否则为结果行里的 reason（认证 / bucket不存在 / 连接）。
+type minioProbeOutcome struct {
+	Reason string
+	Err    error
+}
+
 // probeMinioStoreReadOnly 对单个 store 做一次只读 ListObjects（maxKeys=1，
 // 前缀 <tenant>/）；认证失败、bucket 不存在、连接失败都返回带空间/bucket/来源的错误。
 func probeMinioStoreReadOnly(ctx context.Context, tenantID uint64, store objectStoreConfig) error {
+	return probeMinioStoreOutcome(ctx, tenantID, store).Err
+}
+
+// probeMinioStoreOutcome 执行只读探测并区分失败类别，供逐 store 结果行输出 reason。
+func probeMinioStoreOutcome(
+	ctx context.Context, tenantID uint64, store objectStoreConfig,
+) minioProbeOutcome {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -48,8 +63,11 @@ func probeMinioStoreReadOnly(ctx context.Context, tenantID uint64, store objectS
 	defer cancel()
 	client, err := newMinioProbeClient(store)
 	if err != nil {
-		return fmt.Errorf("空间 %d bucket %s 凭据来源 %s：%w",
-			tenantID, store.Bucket, store.credentialSource(), err)
+		return minioProbeOutcome{
+			Reason: "连接",
+			Err: fmt.Errorf("空间 %d bucket %s 凭据来源 %s：%w",
+				tenantID, store.Bucket, store.credentialSource(), err),
+		}
 	}
 	objects := client.ListObjects(probeCtx, store.Bucket, minio.ListObjectsOptions{
 		Prefix:    minioPrefixForTenant(tenantID),
@@ -58,18 +76,25 @@ func probeMinioStoreReadOnly(ctx context.Context, tenantID uint64, store objectS
 	})
 	object, ok := <-objects
 	if ok && object.Err != nil {
-		return fmt.Errorf("空间 %d bucket %s 凭据来源 %s：%s",
-			tenantID, store.Bucket, store.credentialSource(),
-			describeMinioProbeError(object.Err))
+		reason, detail := classifyMinioProbeError(object.Err)
+		return minioProbeOutcome{
+			Reason: reason,
+			Err: fmt.Errorf("空间 %d bucket %s 凭据来源 %s：%s",
+				tenantID, store.Bucket, store.credentialSource(), detail),
+		}
 	}
 	if !ok && probeCtx.Err() != nil {
-		return fmt.Errorf("空间 %d bucket %s 凭据来源 %s：连接或列举失败（%v）",
-			tenantID, store.Bucket, store.credentialSource(), probeCtx.Err())
+		return minioProbeOutcome{
+			Reason: "连接",
+			Err: fmt.Errorf("空间 %d bucket %s 凭据来源 %s：连接或列举失败（%v）",
+				tenantID, store.Bucket, store.credentialSource(), probeCtx.Err()),
+		}
 	}
-	return nil
+	return minioProbeOutcome{}
 }
 
-func describeMinioProbeError(err error) string {
+// classifyMinioProbeError 把探测错误归类为结果行 reason 与可读说明。
+func classifyMinioProbeError(err error) (string, string) {
 	response := minio.ToErrorResponse(err)
 	switch response.Code {
 	case "InvalidAccessKeyId", "SignatureDoesNotMatch", "AccessDenied",
@@ -78,61 +103,122 @@ func describeMinioProbeError(err error) string {
 		if detail == "" {
 			detail = err.Error()
 		}
-		return fmt.Sprintf("认证/凭据失败（%s：%s）", response.Code, detail)
+		return "认证", fmt.Sprintf("认证/凭据失败（%s：%s）", response.Code, detail)
 	case "NoSuchBucket":
-		return "bucket 不存在（NoSuchBucket）：请核对 MINIO_ENDPOINT 与 bucket 配置后重跑"
+		return "bucket不存在", "bucket 不存在（NoSuchBucket）：请核对 MINIO_ENDPOINT 与 bucket 配置后重跑"
 	}
 	if isMinioNoSuchBucket(err) {
-		return "bucket 不存在（NoSuchBucket）：请核对 MINIO_ENDPOINT 与 bucket 配置后重跑"
+		return "bucket不存在", "bucket 不存在（NoSuchBucket）：请核对 MINIO_ENDPOINT 与 bucket 配置后重跑"
 	}
-	return fmt.Sprintf("连接或列举失败（%v）", err)
+	return "连接", fmt.Sprintf("连接或列举失败（%v）", err)
+}
+
+// logStorageAuthResult 输出逐 store 探测结果行（R7-2 固定格式）。
+func logStorageAuthResult(
+	env *Env, tenantID uint64, store objectStoreConfig, result, reason string,
+) {
+	if env == nil {
+		return
+	}
+	line := fmt.Sprintf("[storage-auth] space=%d bucket=%s source=%s result=%s",
+		tenantID, store.Bucket, store.credentialSource(), result)
+	if reason != "" {
+		line += " reason=" + reason
+	}
+	env.Logf("%s", line)
 }
 
 // probePlanMinioStores 按 T18 当前计划对每个将删 MinIO store 做只读探测；
-// objects-done 的空间不再删对象，跳过探测（M3 重跑）。
-func probePlanMinioStores(ctx context.Context, plan *tenantDeletePlan) error {
+// objects-done 的空间不再删对象，输出 SKIP 行且不发请求（M3 重跑）。
+// 每个 store 都探测/输出后汇总错误，避免首个失败掩盖其余 store 的结果行。
+func probePlanMinioStores(ctx context.Context, env *Env, plan *tenantDeletePlan) error {
 	if plan == nil {
 		return nil
 	}
+	var failures []string
 	for _, target := range plan.Targets {
-		if target.ObjectsDone {
-			continue
-		}
 		for _, store := range target.Stores {
 			if store.Provider != "minio" {
 				continue
 			}
-			if err := probeMinioStoreReadOnly(ctx, target.ID, store); err != nil {
-				return err
+			if target.ObjectsDone {
+				logStorageAuthResult(env, target.ID, store, "SKIP", objectsDoneMarkerStatus)
+				continue
 			}
+			outcome := probeMinioStoreOutcome(ctx, target.ID, store)
+			if outcome.Err != nil {
+				logStorageAuthResult(env, target.ID, store, "FAIL", outcome.Reason)
+				failures = append(failures, outcome.Err.Error())
+				continue
+			}
+			logStorageAuthResult(env, target.ID, store, "PASS", "")
 		}
+	}
+	if len(failures) > 0 {
+		return fmt.Errorf("%s", strings.Join(failures, "；"))
 	}
 	return nil
 }
 
 // gateLocalBasesWritableAndMinioProbe 在 Preflight 阶段复核本地写权限，
 // 并用当时的计划再探测一次 MinIO store 认证/桶（防止入口之后新出现的 store 漏检）。
-func gateLocalBasesWritableAndMinioProbe(plan *tenantDeletePlan) error {
+func gateLocalBasesWritableAndMinioProbe(env *Env, plan *tenantDeletePlan) error {
 	if err := gateLocalBasesWritable(plan); err != nil {
 		return err
 	}
-	return probePlanMinioStores(context.Background(), plan)
+	return probePlanMinioStores(context.Background(), env, plan)
+}
+
+// loadDeleteTargetIDsReadOnly 以只读方式取待删空间 ID 与既有删除子步骤 ID，
+// 与 buildTenantDeletePlan 的 AllIDs 口径一致，供入口探测计算删除清单指纹。
+func loadDeleteTargetIDsReadOnly(env *Env) ([]uint64, error) {
+	rows, err := loadDeleteTenantRows(env)
+	if err != nil {
+		return nil, err
+	}
+	seen := make(map[uint64]bool, len(rows))
+	ids := make([]uint64, 0, len(rows))
+	for _, row := range rows {
+		if seen[row.ID] {
+			continue
+		}
+		seen[row.ID] = true
+		ids = append(ids, row.ID)
+	}
+	subIDs, err := loadDeleteSubStepIDs(env)
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range subIDs {
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		ids = append(ids, id)
+	}
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	return ids, nil
 }
 
 // probeDeleteMinioStoresReadOnly 在 Registry.Run 开头、任何 DB 写/步骤表之前，
 // 轻量解析待删空间将用到的 MinIO store（DB 配置 + B1 纳入的 env 默认 store）
 // 并逐个只读探测；不构建完整计划，也不跑任何数据门禁。
+// 同指纹/同清单已有 objects-done 标记的空间输出 SKIP 且不发 ListObjects（R7-1/R7-2）。
 func probeDeleteMinioStoresReadOnly(ctx context.Context, env *Env) error {
 	if env.DB == nil {
 		return fmt.Errorf("delete-tenants 需要数据库连接")
 	}
-	var tenantIDs []uint64
-	if err := env.DB.Table("tenants").
-		Where("id NOT IN ?", ProtectedTenantIDs).Order("id").
-		Pluck("id", &tenantIDs).Error; err != nil {
-		return fmt.Errorf("读取待删空间失败：%w", err)
+	ids, err := loadDeleteTargetIDsReadOnly(env)
+	if err != nil {
+		return err
 	}
-	for _, id := range tenantIDs {
+	digest := deleteTargetsDigest(ids)
+	var failures []string
+	for _, id := range ids {
+		done, err := hasObjectsDoneMarker(env, id, digest)
+		if err != nil {
+			return err
+		}
 		stores, _, _, err := resolveTargetObjectStores(env, id)
 		if err != nil {
 			return err
@@ -141,10 +227,21 @@ func probeDeleteMinioStoresReadOnly(ctx context.Context, env *Env) error {
 			if store.Provider != "minio" {
 				continue
 			}
-			if err := probeMinioStoreReadOnly(ctx, id, store); err != nil {
-				return err
+			if done {
+				logStorageAuthResult(env, id, store, "SKIP", objectsDoneMarkerStatus)
+				continue
 			}
+			outcome := probeMinioStoreOutcome(ctx, id, store)
+			if outcome.Err != nil {
+				logStorageAuthResult(env, id, store, "FAIL", outcome.Reason)
+				failures = append(failures, outcome.Err.Error())
+				continue
+			}
+			logStorageAuthResult(env, id, store, "PASS", "")
 		}
+	}
+	if len(failures) > 0 {
+		return fmt.Errorf("%s", strings.Join(failures, "；"))
 	}
 	return nil
 }
