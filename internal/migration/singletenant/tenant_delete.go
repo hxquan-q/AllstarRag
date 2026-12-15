@@ -115,7 +115,7 @@ func preflightDeleteTenantsManifest(env *Env) error {
 	if err := confirmTenantDeleteManifest(env, plan); err != nil {
 		return err
 	}
-	return gateLocalBasesWritableAndMinioProbe(env, plan)
+	return gateLocalBasesWritableAndMinioProbe(plan)
 }
 
 // buildTenantDeletePlan 读取除 10000/10024 外的空间，合并已存在的子步骤记录，

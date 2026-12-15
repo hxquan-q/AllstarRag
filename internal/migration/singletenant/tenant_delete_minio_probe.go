@@ -56,17 +56,15 @@ func probeMinioStoreReadOnly(ctx context.Context, tenantID uint64, store objectS
 		Recursive: true,
 		MaxKeys:   1,
 	})
-	for object := range objects {
-		if object.Err != nil {
-			return fmt.Errorf("空间 %d bucket %s 凭据来源 %s：%s",
-				tenantID, store.Bucket, store.credentialSource(),
-				describeMinioProbeError(object.Err))
-		}
-		return nil
+	object, ok := <-objects
+	if ok && object.Err != nil {
+		return fmt.Errorf("空间 %d bucket %s 凭据来源 %s：%s",
+			tenantID, store.Bucket, store.credentialSource(),
+			describeMinioProbeError(object.Err))
 	}
-	if err := probeCtx.Err(); err != nil {
+	if !ok && probeCtx.Err() != nil {
 		return fmt.Errorf("空间 %d bucket %s 凭据来源 %s：连接或列举失败（%v）",
-			tenantID, store.Bucket, store.credentialSource(), err)
+			tenantID, store.Bucket, store.credentialSource(), probeCtx.Err())
 	}
 	return nil
 }
@@ -114,7 +112,7 @@ func probePlanMinioStores(ctx context.Context, plan *tenantDeletePlan) error {
 
 // gateLocalBasesWritableAndMinioProbe 在 Preflight 阶段复核本地写权限，
 // 并用当时的计划再探测一次 MinIO store 认证/桶（防止入口之后新出现的 store 漏检）。
-func gateLocalBasesWritableAndMinioProbe(env *Env, plan *tenantDeletePlan) error {
+func gateLocalBasesWritableAndMinioProbe(plan *tenantDeletePlan) error {
 	if err := gateLocalBasesWritable(plan); err != nil {
 		return err
 	}
