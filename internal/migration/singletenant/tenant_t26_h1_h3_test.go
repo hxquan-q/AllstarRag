@@ -206,7 +206,8 @@ func TestT26H3MinioRecordValidation(t *testing.T) {
 }
 
 // M7：dry-run 逐空间列 local 目录/文件数、minio bucket/前缀/记录数、unrecognized、
-// path_prefix 实际值与整段目录删除范围；不连 MinIO（对象存在性未核对）。
+// path_prefix 实际值与整段目录删除范围；按 §14 新口径 dry-run 仅做一次
+// maxKeys=1 ListObjects 只读探测（prefix=<tenant>/，零写入）。
 func TestT26M7DryRunPerSpaceObjectBreakdown(t *testing.T) {
 	te := newT26TestEnv(t, 10001)
 	t26SeedMixedFixture(t, te)
@@ -220,11 +221,12 @@ func TestT26M7DryRunPerSpaceObjectBreakdown(t *testing.T) {
 		"dry-run 必须逐空间列出 local 目录/文件数与整段目录删除范围；实际输出：\n%s", out)
 	require.True(t, t26HasLineWithAll(out,
 		"space=10001", "minio_bucket=weknora", "minio_prefix=10001/",
-		"minio_records=3", "minio_path_prefix=(空)", "unrecognized=0",
-		"对象存在性未核对"),
-		"dry-run 必须逐空间列出 minio bucket/前缀/记录数/unrecognized 并标注未连 MinIO；实际输出：\n%s", out)
-	require.Empty(t, te.s3.listPrefixesSeen(),
-		"dry-run 不得连接/列举 MinIO；对象存在性应标注未核对")
+		"minio_records=3", "minio_path_prefix=(空)", "unrecognized=0"),
+		"dry-run 必须逐空间列出 minio bucket/前缀/记录数/unrecognized；实际输出：\n%s", out)
+	// §14：dry-run 只读连接 MinIO；仅 maxKeys=1/prefix=<tenant>/ 的 ListObjects，
+	// 不得出现 delete/put 等写操作。
+	t26r6AssertProbeRequests(t, te.s3.requestsSeen(), "10001/",
+		map[string]string{t26MinioBucket: "minioadmin"})
 }
 
 // M2：storage://<backend-id>/... 先解包 id 再按内层 scheme 分派；未知 scheme/旧绝对路径

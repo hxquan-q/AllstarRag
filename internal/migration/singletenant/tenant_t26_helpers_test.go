@@ -179,6 +179,19 @@ func t26FindSubStepStatus(t *testing.T, env *Env, step string) string {
 	return rec.Status
 }
 
+// t26S3Request 记录 fake S3 收到的请求（供 MinIO 只读认证/桶探测断言）。
+type t26S3Request struct {
+	Method        string
+	Bucket        string
+	Key           string
+	Prefix        string
+	MaxKeys       string
+	ListType      string
+	IsLocation    bool
+	Authorization string
+	AccessKey     string
+}
+
 // t26FakeS3 是最小 S3 兼容 fake：ListObjectsV2（按 prefix 过滤）与批量删除。
 type t26FakeS3 struct {
 	server  *httptest.Server
@@ -190,6 +203,8 @@ type t26FakeS3 struct {
 	listPrefixes []string
 	deletedKeys  []string
 	failPrefix   string
+	requests     []t26S3Request
+	allowedKeys  map[string]bool
 }
 
 func newT26FakeS3(t *testing.T, bucket string) *t26FakeS3 {
@@ -206,6 +221,36 @@ func newT26FakeS3(t *testing.T, bucket string) *t26FakeS3 {
 
 func (f *t26FakeS3) host() string {
 	return strings.TrimPrefix(f.server.URL, "http://")
+}
+
+// requireAccessKeys 启用凭据校验：Authorization 中的 AccessKey 必须命中给定集合，
+// 否则返回 403 InvalidAccessKeyId（模拟坏凭据）。未调用时保持旧行为不校验。
+func (f *t26FakeS3) requireAccessKeys(keys ...string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.allowedKeys = map[string]bool{}
+	for _, key := range keys {
+		f.allowedKeys[key] = true
+	}
+}
+
+func (f *t26FakeS3) requestsSeen() []t26S3Request {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]t26S3Request(nil), f.requests...)
+}
+
+func t26S3Credential(auth string) string {
+	const marker = "Credential="
+	index := strings.Index(auth, marker)
+	if index < 0 {
+		return ""
+	}
+	rest := auth[index+len(marker):]
+	if end := strings.IndexAny(rest, "/, "); end >= 0 {
+		rest = rest[:end]
+	}
+	return rest
 }
 
 // addBucket 让 fake S3 多服务一个 bucket（供 B1 跨 bucket 删除用例）。
@@ -281,14 +326,35 @@ func (f *t26FakeS3) serve(w http.ResponseWriter, r *http.Request) {
 	if index := strings.Index(trimmed, "/"); index >= 0 {
 		bucket, key = trimmed[:index], trimmed[index+1:]
 	}
+	query := r.URL.Query()
+	authHeader := r.Header.Get("Authorization")
+	req := t26S3Request{
+		Method:        r.Method,
+		Bucket:        bucket,
+		Key:           key,
+		Prefix:        query.Get("prefix"),
+		MaxKeys:       query.Get("max-keys"),
+		ListType:      query.Get("list-type"),
+		Authorization: authHeader,
+		AccessKey:     t26S3Credential(authHeader),
+	}
+	if _, ok := query["location"]; ok {
+		req.IsLocation = true
+	}
 	f.mu.Lock()
+	f.requests = append(f.requests, req)
 	allowed := f.buckets[bucket]
+	allowedKeys := f.allowedKeys
 	f.mu.Unlock()
+	if len(allowedKeys) > 0 && !allowedKeys[req.AccessKey] {
+		t26S3Error(w, http.StatusForbidden, "InvalidAccessKeyId",
+			"The Access Key Id you provided does not exist in our records.")
+		return
+	}
 	if !allowed {
 		t26S3Error(w, http.StatusNotFound, "NoSuchBucket", "NoSuchBucket")
 		return
 	}
-	query := r.URL.Query()
 	if r.Method == http.MethodGet {
 		if _, ok := query["location"]; ok {
 			w.Header().Set("Content-Type", "application/xml")
