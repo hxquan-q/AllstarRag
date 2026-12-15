@@ -32,6 +32,9 @@ func runTenantDeleteGates(ctx context.Context, env *Env, plan *tenantDeletePlan)
 	if err := gateSupportedProviders(plan); err != nil {
 		return err
 	}
+	if err := gateTargetObjectPaths(plan); err != nil {
+		return err
+	}
 	if err := gateConfirmStorage(env, plan); err != nil {
 		return err
 	}
@@ -143,8 +146,8 @@ func gateSupportedProviders(plan *tenantDeletePlan) error {
 	return nil
 }
 
-// gateConfirmStorage 要求所有待删空间的存储主机与 --confirm-storage 一致，
-// 且与 10024/环境后端一致，避免从/删错误的 MinIO/S3。
+// gateConfirmStorage 要求实际使用的远端存储主机与 --confirm-storage 一致，
+// 且所有使用的远端 store 主机一致；local 可与同一远端主机共存，纯 local 要求 local。
 func gateConfirmStorage(env *Env, plan *tenantDeletePlan) error {
 	if len(plan.Targets) == 0 {
 		// 已全部删除后的重跑：没有空间要删，无需核对存储（H-1 重跑路径）。
@@ -155,7 +158,9 @@ func gateConfirmStorage(env *Env, plan *tenantDeletePlan) error {
 		return fmt.Errorf("delete-tenants --apply 必须带 --confirm-storage=<目标存储 endpoint 主机>；" +
 			"请先用 dry-run 核对源/目标存储")
 	}
-	host := ""
+	remoteHost := ""
+	sawLocal := false
+	sawStore := false
 	for _, target := range plan.Targets {
 		if len(target.Stores) == 0 {
 			return fmt.Errorf("空间 %d 没有可解析的存储后端，拒绝删除对象前缀", target.ID)
@@ -165,19 +170,30 @@ func gateConfirmStorage(env *Env, plan *tenantDeletePlan) error {
 			if current == "" {
 				return fmt.Errorf("空间 %d 的存储后端缺少 endpoint，拒绝删除对象前缀", target.ID)
 			}
-			if host == "" {
-				host = current
+			sawStore = true
+			if store.Provider == "local" {
+				sawLocal = true
 				continue
 			}
-			if current != host {
+			if remoteHost == "" {
+				remoteHost = current
+				continue
+			}
+			if current != remoteHost {
 				return fmt.Errorf("待删空间存储主机不一致，请先用 dry-run 核对源/目标存储")
 			}
 		}
 	}
-	if host == "" {
+	if !sawStore {
 		return fmt.Errorf("没有待删空间，无需删除；请确认清单")
 	}
-	if host != expected {
+	if remoteHost != "" {
+		if remoteHost != expected {
+			return fmt.Errorf("存储确认不一致，请先用 dry-run 核对源/目标存储")
+		}
+		return nil
+	}
+	if !sawLocal || expected != "local" {
 		return fmt.Errorf("存储确认不一致，请先用 dry-run 核对源/目标存储")
 	}
 	return nil

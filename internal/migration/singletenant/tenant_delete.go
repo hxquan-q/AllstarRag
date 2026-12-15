@@ -56,6 +56,7 @@ type tenantDeletePlan struct {
 	SharedResources     int64
 	KBStorageOverrides  int64
 	CrossTenant         map[string]int64
+	ObjectPaths         tenantObjectPathStats
 	Notes               []string
 }
 
@@ -244,6 +245,10 @@ func buildTenantDeletePlan(env *Env) (*tenantDeletePlan, error) {
 		plan.Notes = append(plan.Notes, fmt.Sprintf(
 			"[gate] 待删空间有 %d 个 KB 使用独立存储/向量实例；apply 会 FAIL", plan.KBStorageOverrides))
 	}
+	if err := analyzeTenantObjectPaths(env, plan); err != nil {
+		return nil, err
+	}
+	plan.Notes = append(plan.Notes, plan.ObjectPaths.notes()...)
 	return plan, nil
 }
 
@@ -258,6 +263,7 @@ func dryRunApplyGateNotes(
 		run  func() error
 	}{
 		{"存储 provider", func() error { return gateSupportedProviders(plan) }},
+		{"本地对象路径", func() error { return gateTargetObjectPaths(plan) }},
 		{"路径前缀", func() error { return gatePrefixReferences(ctx, env, plan) }},
 		{"孤儿 home", func() error { return gateOrphanHomeTargets(env, plan) }},
 		{"内置 mcp/models", func() error { return gateBuiltinPlatformRows(env, plan) }},
@@ -454,6 +460,7 @@ func tenantDeletePlanCounts(plan *tenantDeletePlan) map[string]int64 {
 	}
 	counts["shared_attachment_resources"] = plan.SharedResources
 	counts["kb_storage_overrides"] = plan.KBStorageOverrides
+	addObjectPathCounts(counts, plan.ObjectPaths)
 	return counts
 }
 

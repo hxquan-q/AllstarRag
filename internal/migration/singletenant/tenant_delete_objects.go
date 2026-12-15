@@ -6,7 +6,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 
@@ -51,60 +50,6 @@ func (c objectStoreConfig) describe() string {
 
 func (c objectStoreConfig) dedupeKey() string {
 	return strings.Join([]string{c.Provider, c.Endpoint, c.Bucket, c.PathPrefix, c.LocalBase}, "|")
-}
-
-// resolveTargetObjectStores 解析清理一个目标空间要用的存储配置：
-// 目标空间自有后端、10024 默认后端；某个空间完全没有 DB 后端时才用环境回落。
-func resolveTargetObjectStores(
-	env *Env, tenantID uint64,
-) ([]objectStoreConfig, []string, error) {
-	var backends []types.StorageBackend
-	if exists, err := tableExists(env, "storage_backends"); err != nil {
-		return nil, nil, err
-	} else if exists {
-		loaded, err := loadStorageBackends(env.DB)
-		if err != nil {
-			return nil, nil, err
-		}
-		backends = loaded
-	}
-	var selected []types.StorageBackend
-	targetHasBackend := false
-	for _, backend := range backends {
-		if backend.TenantID == tenantID && backend.Status == types.StorageBackendStatusActive {
-			selected = append(selected, backend)
-			targetHasBackend = true
-		}
-	}
-	if !targetHasBackend {
-		if backend := types.StorageBackendFromEnvironment(tenantID); backend != nil {
-			selected = append(selected, *backend)
-		}
-	}
-	if backend, err := selectTargetBackend(env.DB, backends, ProtectedTenantIDMain); err == nil {
-		selected = append(selected, backend)
-	} else if fallback := types.StorageBackendFromEnvironment(ProtectedTenantIDMain); fallback != nil {
-		selected = append(selected, *fallback)
-	}
-	seen := map[string]bool{}
-	var out []objectStoreConfig
-	var notes []string
-	for _, backend := range selected {
-		config := objectStoreConfigFromBackend(backend)
-		if config.Provider == "" || seen[config.dedupeKey()] {
-			continue
-		}
-		seen[config.dedupeKey()] = true
-		out = append(out, config)
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].dedupeKey() < out[j].dedupeKey() })
-	for _, config := range out {
-		if config.Provider != "local" && config.Provider != "minio" {
-			notes = append(notes, fmt.Sprintf(
-				"[warn] 存储 %s 不支持按前缀列举删除；delete-tenants 会拒绝删除该空间", config.Provider))
-		}
-	}
-	return out, notes, nil
 }
 
 func objectStoreConfigFromBackend(backend types.StorageBackend) objectStoreConfig {
@@ -217,7 +162,7 @@ func countTenantObjectsOnStores(
 			if err != nil {
 				return total, err
 			}
-			prefix := strconv.FormatUint(tenantID, 10) + "/"
+			prefix := minioPrefixForTenant(store, tenantID)
 			n, err := countMinioTenantPrefix(context.Background(), client, store.Bucket, prefix, tenantID)
 			if err != nil {
 				return total, err
@@ -299,6 +244,17 @@ func countLocalFiles(root string) (int64, error) {
 	return count, err
 }
 
+// minioPrefixForTenant 生成带后端 path_prefix 与尾斜杠的租户前缀：
+// 生产为 weknora/10001/，避免误删 weknora/10001（无尾斜杠）或兄弟前缀。
+func minioPrefixForTenant(store objectStoreConfig, tenantID uint64) string {
+	prefix := strings.Trim(strings.TrimSpace(store.PathPrefix), "/")
+	tenant := strconv.FormatUint(tenantID, 10)
+	if prefix == "" {
+		return tenant + "/"
+	}
+	return prefix + "/" + tenant + "/"
+}
+
 func purgeMinioPrefix(
 	ctx context.Context, store objectStoreConfig, tenantID uint64,
 ) (int64, int64, error) {
@@ -306,7 +262,7 @@ func purgeMinioPrefix(
 	if err != nil {
 		return 0, 0, err
 	}
-	prefix := strconv.FormatUint(tenantID, 10) + "/"
+	prefix := minioPrefixForTenant(store, tenantID)
 	deleted, err := removeMinioTenantPrefix(ctx, client, store.Bucket, prefix, tenantID)
 	if err != nil {
 		return deleted, 0, err
