@@ -82,6 +82,9 @@ func (r *Registry) Run(ctx context.Context, env *Env, opts RunOptions) error {
 			if probeErr := probeLocalBasesWritable(bases); probeErr != nil {
 				return probeErr
 			}
+			if probeErr := probeDeleteMinioStoresReadOnly(ctx, env); probeErr != nil {
+				return probeErr
+			}
 		}
 		if err := env.ensureStepsTable(); err != nil {
 			return err

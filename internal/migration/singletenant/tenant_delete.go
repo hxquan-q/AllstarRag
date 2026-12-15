@@ -115,7 +115,7 @@ func preflightDeleteTenantsManifest(env *Env) error {
 	if err := confirmTenantDeleteManifest(env, plan); err != nil {
 		return err
 	}
-	return gateLocalBasesWritable(plan)
+	return gateLocalBasesWritableAndMinioProbe(env, plan)
 }
 
 // buildTenantDeletePlan 读取除 10000/10024 外的空间，合并已存在的子步骤记录，
@@ -297,6 +297,7 @@ func dryRunApplyGateNotes(
 		{"共享附件资源", func() error { return gateSharedAttachmentResources(env, plan) }},
 		{"引用租户一致", func() error { return gateReferenceConsistency(env, plan) }},
 		{"active 成员唯一", func() error { return gateActiveMembership(env) }},
+		{"MinIO 只读认证/桶", func() error { return probePlanMinioStores(ctx, plan) }},
 	}
 	if env.ConfirmStorage != "" {
 		checks = append(checks, struct {
