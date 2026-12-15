@@ -602,8 +602,13 @@ func TestT26L1NoSuchBucketIsErrorNotCleaned(t *testing.T) {
 
 	env.ConfirmStorage = te.minioHost
 	result, out := t26DryRun(t, te)
-	require.Zero(t, result.Counts["dry_run_gate_failures"],
-		"dry-run 门禁（含 bucket 匹配）应通过，NoSuchBucket 是运行期 MinIO 错误；实际输出：\n%s", out)
+	require.Positive(t, result.Counts["dry_run_gate_failures"],
+		"§14：dry-run 只读探测遇到 NoSuchBucket 必须计入 dry_run_gate_failures；实际输出：\n%s", out)
+	require.True(t, t26r6HasGateLineWith(out,
+		[]string{"10001"}, []string{"missing-bucket"}, []string{"backend:sb-10001-minio"},
+		[]string{"NoSuchBucket", "桶", "不存在"}),
+		"dry-run [dry-run gate] 行必须点名空间 10001、bucket missing-bucket、"+
+			"来源 backend:sb-10001-minio 与 NoSuchBucket/桶不存在；实际输出：\n%s", out)
 
 	env.DryRun = false
 	t26PrepareApply(t, te, 0)

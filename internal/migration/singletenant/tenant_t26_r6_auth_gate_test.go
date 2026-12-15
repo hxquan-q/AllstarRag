@@ -357,3 +357,71 @@ func TestT26R6MinioAuthProbeApplyRejectsZeroWrite(t *testing.T) {
 			"全链入口探测失败不得改动本地文件")
 	})
 }
+
+// T18 Preflight 阶段新出现的 store：入口轻量探测通过后，计划/store 集合变化，
+// T18 Preflight 用当时计划重探发现坏凭据 → 拒绝，零 DB 写/无 steps 表/无 marker/无删除。
+func TestT26R6MinioAuthProbePreflightRejectsLateStore(t *testing.T) {
+	te := newT26TestEnv(t, 10001)
+	env := te.env
+	t26r6ClearEnvMinio(t)
+	te.s3.requireAccessKeys("good-key")
+	t26SeedProtectedBasics(t, te)
+	kbID := t26SeedTargetKB(t, te, 10001, "local")
+	t26UpdateBackendConfig(t, env, "sb-10001-minio",
+		t26r6MinioConfig(t, te.minioHost, t26MinioBucket, "good-key", "good-secret"))
+	t26WriteFile(t, te.localBase, "10001x/keep.txt", "local-sib")
+	te.s3.putInBucket(t26MinioBucket, "10001/kb/doc.txt", "doc")
+	insertKnowledgePath(t, env, "kGood", 10001, kbID,
+		"minio://"+t26MinioBucket+"/10001/kb/doc.txt", false)
+
+	// 1) 入口轻量只读探测通过（此时只有认证通过的 store），且零写入/无 steps 表。
+	require.NoError(t, probeDeleteMinioStoresReadOnly(context.Background(), env),
+		"入口轻量 MinIO 探测应通过（当前只有认证通过的 store）")
+	require.False(t, env.StepsTableExists(), "入口轻量探测不得创建步骤表")
+	t26r6AssertProbeRequests(t, te.s3.requestsSeen(), "10001/",
+		map[string]string{t26MinioBucket: "good-key"})
+
+	// 2) 入口探测之后新增一个坏凭据 MinIO store（模拟并发/后续出现的新 store）。
+	require.NoError(t, env.DB.Exec(
+		"INSERT INTO storage_backends "+
+			"(id, tenant_id, name, provider, config, source, status, legacy_alias) "+
+			"VALUES (?, ?, ?, ?, ?, 'user', 'active', 0)",
+		"sb-late-bad", 10001, "name-sb-late-bad", "minio",
+		[]byte(t26r6MinioConfig(t, te.minioHost, "images", "bad-key", "bad-secret"))).Error)
+	te.s3.addBucket("images")
+	plan, err := buildTenantDeletePlan(env)
+	require.NoError(t, err)
+	env.ConfirmTenants = plan.Digest
+
+	countsBefore := t26r4EntryCounts(t, env)
+	keysBefore := te.s3.keys()
+	localSibling := filepath.Join(te.localBase, "10001x", "keep.txt")
+	contentBefore, readErr := os.ReadFile(localSibling)
+	require.NoError(t, readErr)
+
+	// 3) T18 Preflight 按当时计划重探 store，发现坏凭据 → 拒绝。
+	preflightErr := preflightDeleteTenantsManifest(env)
+	require.Error(t, preflightErr,
+		"T18 Preflight 必须按当时计划重探 MinIO store，发现新出现商店的坏凭据应拒绝")
+	require.True(t, t26ContainsAny(preflightErr.Error(),
+		"10001", "images", "backend:sb-late-bad"),
+		"Preflight 错误必须点名空间 10001、bucket images、来源 backend:sb-late-bad；实际：%v", preflightErr)
+	require.True(t, t26ContainsAny(preflightErr.Error(),
+		"InvalidAccessKeyId", "Access Key", "access key", "认证", "凭据", "403"),
+		"Preflight 错误必须体现认证/凭据失败；实际：%v", preflightErr)
+	t26r6AssertReadOnlyRequests(t, te.s3.requestsSeen())
+
+	require.False(t, env.StepsTableExists(), "T18 Preflight 拒绝不得创建步骤表")
+	require.False(t, env.DB.Migrator().HasTable(StepsTable), "T18 Preflight 拒绝不得创建步骤表")
+	require.Equal(t, countsBefore, t26r4EntryCounts(t, env),
+		"T18 Preflight 拒绝不得有任何 DB 写/删除或审计行")
+	require.Equal(t, keysBefore, te.s3.keys(), "T18 Preflight 拒绝不得改动/删除对象")
+	contentAfter, readErr := os.ReadFile(localSibling)
+	require.NoError(t, readErr)
+	require.Equal(t, string(contentBefore), string(contentAfter),
+		"T18 Preflight 拒绝不得改动本地文件")
+	markerRec, loadErr := loadMarkerStep(env,
+		objectsDoneMarkerStep(10001, env.ConfirmTenants), objectsDoneMarkerStatus)
+	require.NoError(t, loadErr)
+	require.Nil(t, markerRec, "T18 Preflight 拒绝不得写 objects-done 标记")
+}
