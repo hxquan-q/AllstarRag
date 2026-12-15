@@ -35,6 +35,9 @@ func runTenantDeleteGates(ctx context.Context, env *Env, plan *tenantDeletePlan)
 	if err := gateTargetObjectPaths(plan); err != nil {
 		return err
 	}
+	if err := gateActiveMissingAllowed(env, plan); err != nil {
+		return err
+	}
 	if err := gateConfirmStorage(env, plan); err != nil {
 		return err
 	}

@@ -28,6 +28,7 @@ type tenantObjectPathStats struct {
 	SampleChecked           int64
 	InvalidPaths            int64
 	PathPrefixes            []string
+	ActiveMissingTenants    map[uint64]int64
 
 	prefixSeen map[string]bool
 }
@@ -46,7 +47,10 @@ type localBaseRef struct {
 
 // analyzeTenantObjectPaths 扫描全部待删空间记录与本地目录，填充 plan.ObjectPaths。
 func analyzeTenantObjectPaths(env *Env, plan *tenantDeletePlan) error {
-	stats := tenantObjectPathStats{prefixSeen: map[string]bool{}}
+	stats := tenantObjectPathStats{
+		prefixSeen:           map[string]bool{},
+		ActiveMissingTenants: map[uint64]int64{},
+	}
 	for _, target := range plan.Targets {
 		refs, issues := checkLocalBases(target.Stores)
 		stats.LocalBaseIssues += int64(issues)
@@ -278,18 +282,21 @@ func analyzeLocalObjectPath(
 	}
 	stats.SampleChecked++
 	if anyValid {
-		recordLocalMissing(deleted, stats)
+		recordLocalMissing(tenantID, deleted, stats)
 		return
 	}
 	stats.InvalidPaths++
 }
 
-func recordLocalMissing(deleted bool, stats *tenantObjectPathStats) {
+func recordLocalMissing(tenantID uint64, deleted bool, stats *tenantObjectPathStats) {
 	if deleted {
 		stats.LocalSoftDeletedMissing++
 		return
 	}
 	stats.LocalActiveMissing++
+	if stats.ActiveMissingTenants != nil {
+		stats.ActiveMissingTenants[tenantID]++
+	}
 }
 
 // normalizeLocalRelative 把 local:// 后的相对路径规范化，并要求落在租户整段目录下。
@@ -351,8 +358,8 @@ func pathWithinDir(root, candidate string) bool {
 }
 
 // gateTargetObjectPaths 是 apply 的对象路径门禁：本地根不可用、非法路径
-// 都 fail-closed 拒绝删除。active 记录缺失由 dry-run gate 单独判定
-// （部分失败重跑时文件可能已被上一轮清掉，需允许收敛）。
+// 都 fail-closed 拒绝删除。active 记录缺失由 gateActiveMissingAllowed
+// 按「空间 + 删除清单指纹」已开始标记单独判定。
 func gateTargetObjectPaths(plan *tenantDeletePlan) error {
 	stats := plan.ObjectPaths
 	if stats.LocalBaseIssues > 0 {
@@ -362,16 +369,6 @@ func gateTargetObjectPaths(plan *tenantDeletePlan) error {
 	if stats.InvalidPaths > 0 {
 		return fmt.Errorf("存在非法本地存储路径 %d 条（路径越界/绝对路径/符号链接逃逸）",
 			stats.InvalidPaths)
-	}
-	return nil
-}
-
-// gateDryRunActiveMissing 是 dry-run 的 fail-closed 判定：active 记录对应
-// 文件缺失时 apply 将 FAIL，不提供仅提示或显式覆盖。
-func gateDryRunActiveMissing(plan *tenantDeletePlan) error {
-	missing := plan.ObjectPaths.LocalActiveMissing
-	if missing > 0 {
-		return fmt.Errorf("active 记录缺失 %d 条（对应文件不存在，fail-closed）", missing)
 	}
 	return nil
 }

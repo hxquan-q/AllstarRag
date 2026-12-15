@@ -60,7 +60,7 @@ func applyTenantDeletions(
 		if err := env.markRunning(subStep); err != nil {
 			return nil, err
 		}
-		spaceCounts, err := deleteOneTenant(ctx, env, target)
+		spaceCounts, err := deleteOneTenant(ctx, env, target, plan.Digest)
 		if err != nil {
 			_ = env.markFailed(subStep, err)
 			return nil, fmt.Errorf("空间 %d 删除失败，已停止：%w", target.ID, err)
@@ -126,8 +126,10 @@ func writeOrphanAudits(env *Env, orphans []orphanUser) error {
 }
 
 // deleteOneTenant 对一个空间执行停写、向量/对象清理、DB 删除、审计，
-// 最后由调用方删除 tenants 行。
-func deleteOneTenant(ctx context.Context, env *Env, target tenantDeleteTarget) (map[string]int64, error) {
+// 最后由调用方删除 tenants 行。对象删除开始前先落「空间 + 指纹」标记。
+func deleteOneTenant(
+	ctx context.Context, env *Env, target tenantDeleteTarget, digest string,
+) (map[string]int64, error) {
 	counts := map[string]int64{}
 	if err := stopWritesForTenant(env, target.ID, counts); err != nil {
 		return nil, err
@@ -138,6 +140,9 @@ func deleteOneTenant(ctx context.Context, env *Env, target tenantDeleteTarget) (
 	}
 	for key, value := range vectorCounts {
 		counts[key] += value
+	}
+	if err := writeObjectDeleteMarker(env, target.ID, digest); err != nil {
+		return nil, err
 	}
 	objectCounts, err := purgeTargetObjects(ctx, target)
 	if err != nil {

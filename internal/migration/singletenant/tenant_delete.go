@@ -249,6 +249,7 @@ func buildTenantDeletePlan(env *Env) (*tenantDeletePlan, error) {
 		return nil, err
 	}
 	plan.Notes = append(plan.Notes, plan.ObjectPaths.notes()...)
+	plan.Notes = append(plan.Notes, storageHostConsistencyNotes(plan)...)
 	return plan, nil
 }
 
@@ -264,7 +265,7 @@ func dryRunApplyGateNotes(
 	}{
 		{"存储 provider", func() error { return gateSupportedProviders(plan) }},
 		{"本地对象路径", func() error { return gateTargetObjectPaths(plan) }},
-		{"active 记录缺失", func() error { return gateDryRunActiveMissing(plan) }},
+		{"active 记录缺失", func() error { return gateActiveMissingAllowed(env, plan) }},
 		{"路径前缀", func() error { return gatePrefixReferences(ctx, env, plan) }},
 		{"孤儿 home", func() error { return gateOrphanHomeTargets(env, plan) }},
 		{"内置 mcp/models", func() error { return gateBuiltinPlatformRows(env, plan) }},
