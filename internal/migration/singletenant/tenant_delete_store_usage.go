@@ -253,7 +253,6 @@ func recordBackendReference(
 	}
 }
 
-
 func providerFromConfig(raw string) string {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
