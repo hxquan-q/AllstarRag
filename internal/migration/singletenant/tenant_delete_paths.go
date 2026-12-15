@@ -82,12 +82,12 @@ func checkLocalBases(stores []objectStoreConfig) ([]localBaseRef, int) {
 			issues++
 			continue
 		}
-		real, err := filepath.EvalSymlinks(store.LocalBase)
+		resolved, err := filepath.EvalSymlinks(store.LocalBase)
 		if err != nil {
 			issues++
 			continue
 		}
-		refs = append(refs, localBaseRef{path: store.LocalBase, real: real})
+		refs = append(refs, localBaseRef{path: store.LocalBase, real: resolved})
 	}
 	return refs, issues
 }
@@ -336,11 +336,11 @@ func evaluateLocalObjectPath(base localBaseRef, rel, tenantSeg string) (bool, bo
 		}
 		return false, true
 	}
-	real, err := filepath.EvalSymlinks(full)
+	resolved, err := filepath.EvalSymlinks(full)
 	if err != nil {
 		return true, true
 	}
-	if !pathWithinDir(tenantRootReal, real) {
+	if !pathWithinDir(tenantRootReal, resolved) {
 		return true, true
 	}
 	return true, false
