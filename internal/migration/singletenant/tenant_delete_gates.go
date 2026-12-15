@@ -35,6 +35,9 @@ func runTenantDeleteGates(ctx context.Context, env *Env, plan *tenantDeletePlan)
 	if err := gateTargetObjectPaths(plan); err != nil {
 		return err
 	}
+	if err := gateMarkerLocalFileCount(env, plan); err != nil {
+		return err
+	}
 	if err := gateActiveMissingAllowed(env, plan); err != nil {
 		return err
 	}
@@ -139,6 +142,9 @@ func gateResidualYunzhijiaEmployees(env *Env, plan *tenantDeletePlan) error {
 // gateSupportedProviders 在门禁阶段拒绝非 local/minio 的存储，避免 DB 删完才报错。
 func gateSupportedProviders(plan *tenantDeletePlan) error {
 	for _, target := range plan.Targets {
+		if target.ObjectsDone {
+			continue
+		}
 		for _, store := range target.Stores {
 			if store.Provider != "local" && store.Provider != "minio" {
 				return fmt.Errorf("空间 %d 的存储 provider %s 不支持按前缀删除；"+
@@ -151,9 +157,17 @@ func gateSupportedProviders(plan *tenantDeletePlan) error {
 
 // gateConfirmStorage 要求实际使用的远端存储主机与 --confirm-storage 一致，
 // 且所有使用的远端 store 主机一致；local 可与同一远端主机共存，纯 local 要求 local。
+// 对象阶段已完成（objects-done 标记）的空间跳过对象门禁（M3）。
 func gateConfirmStorage(env *Env, plan *tenantDeletePlan) error {
-	if len(plan.Targets) == 0 {
-		// 已全部删除后的重跑：没有空间要删，无需核对存储（H-1 重跑路径）。
+	activeTargets := make([]tenantDeleteTarget, 0, len(plan.Targets))
+	for _, target := range plan.Targets {
+		if target.ObjectsDone {
+			continue
+		}
+		activeTargets = append(activeTargets, target)
+	}
+	if len(activeTargets) == 0 {
+		// 已全部删除后的重跑 / 对象阶段已完成：没有空间要检查对象存储（H-1/M3）。
 		return nil
 	}
 	expected := strings.TrimSpace(env.ConfirmStorage)
@@ -164,7 +178,7 @@ func gateConfirmStorage(env *Env, plan *tenantDeletePlan) error {
 	remoteHost := ""
 	sawLocal := false
 	sawStore := false
-	for _, target := range plan.Targets {
+	for _, target := range activeTargets {
 		if len(target.Stores) == 0 {
 			return fmt.Errorf("空间 %d 没有可解析的存储后端，拒绝删除对象前缀", target.ID)
 		}
@@ -186,6 +200,11 @@ func gateConfirmStorage(env *Env, plan *tenantDeletePlan) error {
 				return fmt.Errorf("待删空间存储主机不一致，请先用 dry-run 核对源/目标存储")
 			}
 		}
+		if planSpaceMinioRecords(plan, target.ID) > 0 &&
+			!targetHasMinioHost(target, expected) {
+			return fmt.Errorf("空间 %d 含 minio:// 记录但其存储 host 与确认值 %s 不一致，拒绝删除",
+				target.ID, expected)
+		}
 	}
 	if !sawStore {
 		return fmt.Errorf("没有待删空间，无需删除；请确认清单")
@@ -200,6 +219,15 @@ func gateConfirmStorage(env *Env, plan *tenantDeletePlan) error {
 		return fmt.Errorf("存储确认不一致，请先用 dry-run 核对源/目标存储")
 	}
 	return nil
+}
+
+func targetHasMinioHost(target tenantDeleteTarget, host string) bool {
+	for _, store := range target.Stores {
+		if store.Provider == "minio" && store.host() == host {
+			return true
+		}
+	}
+	return false
 }
 
 // gatePrefixReferences 要求「非待删行」仍引用待删空间路径前缀的数量为 0。

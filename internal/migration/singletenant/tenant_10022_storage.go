@@ -26,7 +26,7 @@ func storageHost(backend types.StorageBackend) string {
 	endpoint := strings.TrimSpace(backend.Config.Endpoint)
 	endpoint = strings.TrimPrefix(endpoint, "https://")
 	endpoint = strings.TrimPrefix(endpoint, "http://")
-	if idx := strings.IndexAny(endpoint, "/:"); idx > 0 {
+	if idx := strings.Index(endpoint, "/"); idx > 0 {
 		endpoint = endpoint[:idx]
 	}
 	return endpoint

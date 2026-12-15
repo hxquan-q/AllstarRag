@@ -141,15 +141,20 @@ func deleteOneTenant(
 	for key, value := range vectorCounts {
 		counts[key] += value
 	}
-	if err := writeObjectDeleteMarker(env, target.ID, digest); err != nil {
-		return nil, err
-	}
-	objectCounts, err := purgeTargetObjects(ctx, target)
-	if err != nil {
-		return nil, err
-	}
-	for key, value := range objectCounts {
-		counts[key] += value
+	if !target.ObjectsDone {
+		if err := writeObjectDeleteMarker(env, target, digest); err != nil {
+			return nil, err
+		}
+		objectCounts, err := purgeTargetObjects(ctx, target)
+		if err != nil {
+			return nil, err
+		}
+		for key, value := range objectCounts {
+			counts[key] += value
+		}
+		if err := writeObjectsDoneMarker(env, target.ID, digest); err != nil {
+			return nil, err
+		}
 	}
 	dbCounts, err := deleteOneTenantDB(env, target.ID)
 	if err != nil {

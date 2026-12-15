@@ -27,8 +27,11 @@ type tenantObjectPathStats struct {
 	LocalBaseIssues         int64
 	SampleChecked           int64
 	InvalidPaths            int64
+	Unrecognized            int64
+	WalkErrors              int64
 	PathPrefixes            []string
 	ActiveMissingTenants    map[uint64]int64
+	Spaces                  []spaceObjectStats
 
 	prefixSeen map[string]bool
 }
@@ -52,17 +55,26 @@ func analyzeTenantObjectPaths(env *Env, plan *tenantDeletePlan) error {
 		ActiveMissingTenants: map[uint64]int64{},
 	}
 	for _, target := range plan.Targets {
+		if target.ObjectsDone {
+			stats.Spaces = append(stats.Spaces, spaceObjectStats{TenantID: target.ID})
+			continue
+		}
 		refs, issues := checkLocalBases(target.Stores)
 		stats.LocalBaseIssues += int64(issues)
 		addLocalPathPrefixes(target.Stores, &stats)
+		space := spaceObjectStats{
+			TenantID:    target.ID,
+			MinioStores: minioStoreViews(target.Stores),
+		}
 		if len(refs) > 0 {
-			addLocalDirStats(refs, target.ID, &stats)
+			addLocalDirStats(refs, target.ID, &space, &stats)
 		}
 		records, err := loadTargetObjectRecords(env, target.ID)
 		if err != nil {
 			return err
 		}
-		analyzeTargetRecords(records, target, refs, &stats)
+		analyzeTargetRecords(records, target, refs, &space, &stats)
+		stats.Spaces = append(stats.Spaces, space)
 	}
 	if stats.LocalBaseIssues == 0 {
 		stats.LocalBaseOK = 1
@@ -110,25 +122,43 @@ func addLocalPathPrefixes(stores []objectStoreConfig, stats *tenantObjectPathSta
 	}
 }
 
-// addLocalDirStats 统计 <base>/<tenant> 整段目录下的文件/目录数（不含兄弟目录）。
-func addLocalDirStats(bases []localBaseRef, tenantID uint64, stats *tenantObjectPathStats) {
+// addLocalDirStats 统计 <base>/<tenant> 整段目录下的文件/目录数（不含兄弟目录）；
+// 目录本身是符号链接计为非法，Lstat/Walk 非 NotExist 错误计入遍历失败（M4/M5）。
+func addLocalDirStats(
+	bases []localBaseRef, tenantID uint64,
+	space *spaceObjectStats, stats *tenantObjectPathStats,
+) {
 	tenantSeg := strconv.FormatUint(tenantID, 10)
 	for _, base := range bases {
 		dir := filepath.Join(base.path, tenantSeg)
-		if _, err := os.Lstat(dir); err != nil {
+		info, err := os.Lstat(dir)
+		if err != nil {
+			if !os.IsNotExist(err) {
+				stats.WalkErrors++
+			}
 			continue
 		}
-		_ = filepath.WalkDir(dir, func(_ string, entry fs.DirEntry, walkErr error) error {
+		if info.Mode()&os.ModeSymlink != 0 {
+			stats.InvalidPaths++
+			continue
+		}
+		walkErr := filepath.WalkDir(dir, func(_ string, entry fs.DirEntry, walkErr error) error {
 			if walkErr != nil {
+				stats.WalkErrors++
 				return nil
 			}
 			if entry.IsDir() {
+				space.LocalDirs++
 				stats.LocalDirs++
 				return nil
 			}
+			space.LocalFiles++
 			stats.LocalFiles++
 			return nil
 		})
+		if walkErr != nil {
+			stats.WalkErrors++
+		}
 	}
 }
 
@@ -188,11 +218,12 @@ func loadPathRecords(
 	return out, nil
 }
 
-// analyzeTargetRecords 按每条记录的 scheme 分派统计：local/minio 分组，
-// 空路径跳过；local 记录再做整段边界与存在性核对。
+// analyzeTargetRecords 按每条记录的 scheme 分派统计：先解包 storage://，再分派
+// local/minio；空路径跳过；未知 scheme/旧绝对路径计未识别；minio 校验 bucket/store
+// 与整段前缀；local 记录再做整段边界与存在性核对。
 func analyzeTargetRecords(
 	records []targetObjectRecord, target tenantDeleteTarget,
-	refs []localBaseRef, stats *tenantObjectPathStats,
+	refs []localBaseRef, space *spaceObjectStats, stats *tenantObjectPathStats,
 ) {
 	storeConfigured := hasLocalStore(target.Stores)
 	for _, record := range records {
@@ -201,13 +232,21 @@ func analyzeTargetRecords(
 			stats.EmptyPath++
 			continue
 		}
-		scheme, rest := splitObjectScheme(raw)
-		switch scheme {
+		parsed := parseTargetObjectPath(raw)
+		if parsed.Unrecognized {
+			stats.Unrecognized++
+			space.Unrecognized++
+			continue
+		}
+		switch parsed.Scheme {
 		case "local":
-			countLocalRecord(record.Deleted, stats)
-			analyzeLocalObjectPath(rest, target.ID, refs, storeConfigured, record.Deleted, stats)
+			countLocalRecord(record.Deleted, space, stats)
+			analyzeLocalObjectPath(parsed.Rest, target.ID, refs, storeConfigured, record.Deleted, stats)
 		case "minio":
-			countMinioRecord(record.Deleted, stats)
+			countMinioRecord(record.Deleted, space, stats)
+			if !validateMinioRecord(parsed.Rest, target.ID, target.Stores) {
+				stats.InvalidPaths++
+			}
 		}
 	}
 }
@@ -221,28 +260,18 @@ func hasLocalStore(stores []objectStoreConfig) bool {
 	return false
 }
 
-func splitObjectScheme(raw string) (string, string) {
-	index := strings.Index(raw, "://")
-	if index <= 0 {
-		return "", raw
-	}
-	return strings.ToLower(strings.TrimSpace(raw[:index])), raw[index+3:]
-}
-
-func objectPathScheme(raw string) string {
-	scheme, _ := splitObjectScheme(strings.TrimSpace(raw))
-	return scheme
-}
-
-func countLocalRecord(deleted bool, stats *tenantObjectPathStats) {
+func countLocalRecord(deleted bool, space *spaceObjectStats, stats *tenantObjectPathStats) {
 	if deleted {
 		stats.LocalSoftDeleted++
+		space.LocalSoftDeleted++
 		return
 	}
 	stats.LocalActive++
+	space.LocalActive++
 }
 
-func countMinioRecord(deleted bool, stats *tenantObjectPathStats) {
+func countMinioRecord(deleted bool, space *spaceObjectStats, stats *tenantObjectPathStats) {
+	space.MinioRecords++
 	if deleted {
 		stats.MinioSoftDeleted++
 		return
@@ -357,8 +386,8 @@ func pathWithinDir(root, candidate string) bool {
 	return candidate == root || strings.HasPrefix(candidate, root+string(filepath.Separator))
 }
 
-// gateTargetObjectPaths 是 apply 的对象路径门禁：本地根不可用、非法路径
-// 都 fail-closed 拒绝删除。active 记录缺失由 gateActiveMissingAllowed
+// gateTargetObjectPaths 是 apply 的对象路径门禁：本地根不可用、遍历失败、非法路径
+// 与未识别路径都 fail-closed 拒绝删除。active 记录缺失由 gateActiveMissingAllowed
 // 按「空间 + 删除清单指纹」已开始标记单独判定。
 func gateTargetObjectPaths(plan *tenantDeletePlan) error {
 	stats := plan.ObjectPaths
@@ -366,59 +395,15 @@ func gateTargetObjectPaths(plan *tenantDeletePlan) error {
 		return fmt.Errorf("本地存储根目录不可用：%d 个本地存储后端无法解析",
 			stats.LocalBaseIssues)
 	}
+	if stats.WalkErrors > 0 {
+		return fmt.Errorf("本地对象路径遍历失败 %d 处（权限或 Lstat/Walk 错误）", stats.WalkErrors)
+	}
 	if stats.InvalidPaths > 0 {
-		return fmt.Errorf("存在非法本地存储路径 %d 条（路径越界/绝对路径/符号链接逃逸）",
-			stats.InvalidPaths)
+		return fmt.Errorf("存在非法对象路径 %d 条"+
+			"（路径越界/绝对路径/符号链接/minio bucket 或前缀不匹配）", stats.InvalidPaths)
+	}
+	if stats.Unrecognized > 0 {
+		return fmt.Errorf("存在未识别的对象路径 %d 条（未知 scheme 或旧绝对路径）", stats.Unrecognized)
 	}
 	return nil
-}
-
-// notes 生成 dry-run 输出说明：按存储类型 × 软删分组、local base 解析结果与抽样核对，
-// 不打印完整本地根路径。
-func (s tenantObjectPathStats) notes() []string {
-	prefixes := s.PathPrefixes
-	if len(prefixes) == 0 {
-		prefixes = []string{""}
-	}
-	displayPrefix := strings.Join(prefixes, ",")
-	if displayPrefix == "" {
-		displayPrefix = "(空)"
-	}
-	notes := []string{
-		fmt.Sprintf(
-			"[objects] 存储分组：local active=%d 软删=%d；minio active=%d 软删=%d；空路径跳过=%d",
-			s.LocalActive, s.LocalSoftDeleted, s.MinioActive, s.MinioSoftDeleted, s.EmptyPath),
-		fmt.Sprintf(
-			"[objects] local base 解析：ok=%d；path_prefix=%s；抽样路径存在性核对 %d 条；"+
-				"缺失 active=%d 软删=%d",
-			s.LocalBaseOK, displayPrefix, s.SampleChecked, s.LocalActiveMissing,
-			s.LocalSoftDeletedMissing),
-		fmt.Sprintf(
-			"[objects] 本地将删：文件 %d 个，目录 %d 个"+
-				"（仅 <base>/<tenant> 整段目录，不含 10001x/100010 等兄弟目录）",
-			s.LocalFiles, s.LocalDirs),
-		fmt.Sprintf(
-			"[objects] 非法路径 %d 条（越界/绝对路径/符号链接逃逸）；apply 将拒绝",
-			s.InvalidPaths),
-	}
-	if s.LocalBaseIssues > 0 {
-		notes = append(notes, fmt.Sprintf(
-			"[objects] 本地存储根目录不可用：%d 个本地存储后端", s.LocalBaseIssues))
-	}
-	return notes
-}
-
-func addObjectPathCounts(counts map[string]int64, stats tenantObjectPathStats) {
-	counts["objects_local_active"] = stats.LocalActive
-	counts["objects_local_soft_deleted"] = stats.LocalSoftDeleted
-	counts["objects_minio_active"] = stats.MinioActive
-	counts["objects_minio_soft_deleted"] = stats.MinioSoftDeleted
-	counts["objects_empty_path"] = stats.EmptyPath
-	counts["objects_local_active_missing"] = stats.LocalActiveMissing
-	counts["objects_local_soft_deleted_missing"] = stats.LocalSoftDeletedMissing
-	counts["objects_local_files"] = stats.LocalFiles
-	counts["objects_local_dirs"] = stats.LocalDirs
-	counts["objects_local_base_ok"] = stats.LocalBaseOK
-	counts["objects_local_sample_checked"] = stats.SampleChecked
-	counts["objects_invalid_paths"] = stats.InvalidPaths
 }

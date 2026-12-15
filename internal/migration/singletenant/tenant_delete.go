@@ -2,8 +2,6 @@ package singletenant
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"sort"
 	"strconv"
@@ -41,6 +39,7 @@ type tenantDeleteTarget struct {
 	ObjectPrefix string
 	VectorKBIDs  []string
 	OrphanIDs    []string
+	ObjectsDone  bool
 }
 
 // tenantDeletePlan 是 dry-run 与 apply 共用的删除清单。
@@ -159,12 +158,17 @@ func buildTenantDeletePlan(env *Env) (*tenantDeletePlan, error) {
 	}
 	for _, id := range plan.AllIDs {
 		row := byID[id]
+		objectsDone, err := hasObjectsDoneMarker(env, id, plan.Digest)
+		if err != nil {
+			return nil, err
+		}
 		target := tenantDeleteTarget{
 			ID:           id,
 			Name:         row.Name,
 			PreCounts:    map[string]int64{},
 			ObjectPrefix: strconv.FormatUint(id, 10) + "/",
 			OrphanIDs:    orphanByHome[id],
+			ObjectsDone:  objectsDone,
 		}
 		for _, table := range deleteTableProbeTables {
 			n, err := countTenantOwnedRows(env, table, id)
@@ -249,7 +253,7 @@ func buildTenantDeletePlan(env *Env) (*tenantDeletePlan, error) {
 		return nil, err
 	}
 	plan.Notes = append(plan.Notes, plan.ObjectPaths.notes()...)
-	plan.Notes = append(plan.Notes, storageHostConsistencyNotes(plan)...)
+	plan.Notes = append(plan.Notes, storageHostConsistencyNotes(plan, env.ConfirmStorage)...)
 	return plan, nil
 }
 
@@ -265,6 +269,7 @@ func dryRunApplyGateNotes(
 	}{
 		{"存储 provider", func() error { return gateSupportedProviders(plan) }},
 		{"本地对象路径", func() error { return gateTargetObjectPaths(plan) }},
+		{"重跑 local 文件数", func() error { return gateMarkerLocalFileCount(env, plan) }},
 		{"active 记录缺失", func() error { return gateActiveMissingAllowed(env, plan) }},
 		{"路径前缀", func() error { return gatePrefixReferences(ctx, env, plan) }},
 		{"孤儿 home", func() error { return gateOrphanHomeTargets(env, plan) }},
@@ -420,29 +425,6 @@ func countRowsByParent(env *Env, child, column, parent string, tenantID uint64) 
 		return 0, fmt.Errorf("统计 %s 失败：%w", child, err)
 	}
 	return n, nil
-}
-
-// deleteTargetsDigest 生成删除清单指纹：<数量>:<sha256(排序 ID 列表) 前 12 位>。
-func deleteTargetsDigest(ids []uint64) string {
-	parts := make([]string, len(ids))
-	for index, id := range ids {
-		parts[index] = strconv.FormatUint(id, 10)
-	}
-	sum := sha256.Sum256([]byte(strings.Join(parts, ",")))
-	return fmt.Sprintf("%d:%s", len(ids), hex.EncodeToString(sum[:])[:12])
-}
-
-func confirmTenantDeleteManifest(env *Env, plan *tenantDeletePlan) error {
-	expected := strings.TrimSpace(env.ConfirmTenants)
-	if expected == "" {
-		return fmt.Errorf("delete-tenants --apply 必须带 --confirm-tenants=<dry-run 打印的 %s>",
-			plan.Digest)
-	}
-	if expected != plan.Digest {
-		return fmt.Errorf("删除清单与 dry-run 不一致（可能有空间新增/删除）；"+
-			"请重新 dry-run 核对清单指纹 %s", plan.Digest)
-	}
-	return nil
 }
 
 func tenantDeletePlanCounts(plan *tenantDeletePlan) map[string]int64 {

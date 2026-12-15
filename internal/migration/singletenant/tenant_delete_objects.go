@@ -162,7 +162,7 @@ func countTenantObjectsOnStores(
 			if err != nil {
 				return total, err
 			}
-			prefix := minioPrefixForTenant(store, tenantID)
+			prefix := minioPrefixForTenant(tenantID)
 			n, err := countMinioTenantPrefix(context.Background(), client, store.Bucket, prefix, tenantID)
 			if err != nil {
 				return total, err
@@ -223,11 +223,12 @@ func purgeLocalPrefix(store objectStoreConfig, tenantID uint64) (int64, int64, e
 	if err := os.RemoveAll(dir); err != nil {
 		return deleted, 0, fmt.Errorf("删除本地对象前缀失败（空间 %d）：%w", tenantID, err)
 	}
-	if _, err := os.Stat(dir); os.IsNotExist(err) {
-		return deleted, 0, nil
+	if _, statErr := os.Lstat(dir); statErr == nil {
+		return deleted, 0, fmt.Errorf("删除后复检失败：本地空间 %d 目录仍存在", tenantID)
+	} else if !os.IsNotExist(statErr) {
+		return deleted, 0, fmt.Errorf("删除后复检本地空间 %d 目录失败：%w", tenantID, statErr)
 	}
-	residual, err := countLocalFiles(dir)
-	return deleted, residual, err
+	return deleted, 0, nil
 }
 
 func countLocalFiles(root string) (int64, error) {
@@ -244,15 +245,10 @@ func countLocalFiles(root string) (int64, error) {
 	return count, err
 }
 
-// minioPrefixForTenant 生成带后端 path_prefix 与尾斜杠的租户前缀：
-// 生产为 weknora/10001/，避免误删 weknora/10001（无尾斜杠）或兄弟前缀。
-func minioPrefixForTenant(store objectStoreConfig, tenantID uint64) string {
-	prefix := strings.Trim(strings.TrimSpace(store.PathPrefix), "/")
-	tenant := strconv.FormatUint(tenantID, 10)
-	if prefix == "" {
-		return tenant + "/"
-	}
-	return prefix + "/" + tenant + "/"
+// minioPrefixForTenant 固定为 <tenant>/（带尾斜杠）；应用写入 key 就是
+// <tenant>/...，backend path_prefix 属于 bucket 之外的历史字段，不参与拼接（H1）。
+func minioPrefixForTenant(tenantID uint64) string {
+	return strconv.FormatUint(tenantID, 10) + "/"
 }
 
 func purgeMinioPrefix(
@@ -262,7 +258,7 @@ func purgeMinioPrefix(
 	if err != nil {
 		return 0, 0, err
 	}
-	prefix := minioPrefixForTenant(store, tenantID)
+	prefix := minioPrefixForTenant(tenantID)
 	deleted, err := removeMinioTenantPrefix(ctx, client, store.Bucket, prefix, tenantID)
 	if err != nil {
 		return deleted, 0, err

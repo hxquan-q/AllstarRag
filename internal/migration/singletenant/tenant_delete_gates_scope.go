@@ -102,9 +102,20 @@ func gateTargetKBStorageOverrides(env *Env, plan *tenantDeletePlan) error {
 	return nil
 }
 
+// kbStorageConfigRow 是 KB 级存储配置检查行。
+type kbStorageConfigRow struct {
+	ID        string `gorm:"column:id"`
+	TenantID  uint64 `gorm:"column:tenant_id"`
+	COS       string `gorm:"column:cos_config"`
+	Provider  string `gorm:"column:provider_config"`
+	BackendID string `gorm:"column:backend_id"`
+}
+
 // kbStorageOverrideIssues 只把「真正指向独立存储」的 KB 算作问题：
+//   - storage_backend_id 指向本空间自有且已纳入 Stores 的后端不算独立存储（M1）；
 //   - cos_config（旧列）需要 bucket_name/endpoint/secret_id 任一非空；
-//   - storage_provider_config 需要 provider 非空且不同于该空间默认后端。
+//   - storage_provider_config 需要 provider 非空且不属于本空间已纳入 Stores 的自有 provider，
+//     也不等同于该空间默认后端。
 func kbStorageOverrideIssues(env *Env, plan *tenantDeletePlan) ([]string, error) {
 	ready, err := tableReady(env, "knowledge_bases", "id", "tenant_id")
 	if err != nil {
@@ -121,53 +132,51 @@ func kbStorageOverrideIssues(env *Env, plan *tenantDeletePlan) ([]string, error)
 	if err != nil {
 		return nil, err
 	}
-	if !hasCOS && !hasProvider {
+	hasBackend, err := tableHasColumn(env, "knowledge_bases", "storage_backend_id")
+	if err != nil {
+		return nil, err
+	}
+	if !hasCOS && !hasProvider && !hasBackend {
 		return nil, nil
 	}
-	defaultProvider := map[uint64]string{}
 	backends, backendErr := loadStorageBackends(env.DB)
+	ownProviders := activeBackendProviders(backends, backendErr)
+	ownIDs := activeBackendIDs(backends, backendErr)
+	defaultProvider := map[uint64]string{}
+	storeProviders := map[uint64]map[string]bool{}
 	for _, target := range plan.Targets {
 		if backendErr == nil && len(backends) > 0 {
 			if backend, resolveErr := selectTargetBackend(env.DB, backends, target.ID); resolveErr == nil {
 				defaultProvider[target.ID] = strings.ToLower(strings.TrimSpace(backend.Provider))
+			}
+		}
+		storeProviders[target.ID] = map[string]bool{}
+		for _, store := range target.Stores {
+			provider := strings.ToLower(strings.TrimSpace(store.Provider))
+			if provider == "" {
 				continue
 			}
-		}
-		// 没有 DB 级后端（env-only 或测试）时退回计划里的空间自有后端。
-		for _, store := range target.Stores {
-			if store.Provider != "" {
-				defaultProvider[target.ID] = strings.ToLower(store.Provider)
-				break
+			storeProviders[target.ID][provider] = true
+			if defaultProvider[target.ID] == "" {
+				// 没有 DB 级后端（env-only 或测试）时退回计划里的空间自有后端。
+				defaultProvider[target.ID] = provider
 			}
 		}
 	}
-	var query string
-	switch {
-	case hasCOS && hasProvider:
-		query = `SELECT id, tenant_id, CAST(cos_config AS TEXT) AS cos_config,
-            CAST(storage_provider_config AS TEXT) AS provider_config
-            FROM knowledge_bases WHERE tenant_id IN ? AND deleted_at IS NULL ORDER BY id`
-	case hasCOS:
-		query = `SELECT id, tenant_id, CAST(cos_config AS TEXT) AS cos_config,
-            '' AS provider_config FROM knowledge_bases
-            WHERE tenant_id IN ? AND deleted_at IS NULL ORDER BY id`
-	default:
-		query = `SELECT id, tenant_id, '' AS cos_config,
-            CAST(storage_provider_config AS TEXT) AS provider_config
-            FROM knowledge_bases WHERE tenant_id IN ? AND deleted_at IS NULL ORDER BY id`
-	}
-	var rows []struct {
-		ID       string `gorm:"column:id"`
-		TenantID uint64 `gorm:"column:tenant_id"`
-		COS      string `gorm:"column:cos_config"`
-		Provider string `gorm:"column:provider_config"`
-	}
-	if err := env.DB.Raw(query, plan.AllIDs).Scan(&rows).Error; err != nil {
-		return nil, fmt.Errorf("读取待删空间 KB 存储配置失败：%w", err)
+	allowedProviders := intersectProviderSets(ownProviders, storeProviders)
+	rows, err := queryKBStorageConfigRows(env, plan.AllIDs, hasCOS, hasProvider, hasBackend)
+	if err != nil {
+		return nil, err
 	}
 	var issues []string
 	for _, row := range rows {
-		cosOverride, err := cosConfigIsOverride(row, defaultProvider[row.TenantID])
+		if row.BackendID != "" && !ownIDs[row.TenantID][row.BackendID] {
+			issues = append(issues, row.ID+"(storage_backend_id)")
+			continue
+		}
+		tenantProvider := defaultProvider[row.TenantID]
+		tenantAllowed := allowedProviders[row.TenantID]
+		cosOverride, err := cosConfigIsOverride(row, tenantProvider, tenantAllowed)
 		if err != nil {
 			return nil, err
 		}
@@ -175,7 +184,7 @@ func kbStorageOverrideIssues(env *Env, plan *tenantDeletePlan) ([]string, error)
 			issues = append(issues, row.ID+"(cos_config)")
 			continue
 		}
-		providerOverride, err := providerConfigIsOverride(row, defaultProvider[row.TenantID])
+		providerOverride, err := providerConfigIsOverride(row, tenantProvider, tenantAllowed)
 		if err != nil {
 			return nil, err
 		}
@@ -186,14 +195,93 @@ func kbStorageOverrideIssues(env *Env, plan *tenantDeletePlan) ([]string, error)
 	return issues, nil
 }
 
+func activeBackendProviders(
+	backends []types.StorageBackend, backendErr error,
+) map[uint64]map[string]bool {
+	out := map[uint64]map[string]bool{}
+	if backendErr != nil {
+		return out
+	}
+	for _, backend := range backends {
+		if backend.Status != types.StorageBackendStatusActive {
+			continue
+		}
+		provider := strings.ToLower(strings.TrimSpace(backend.Provider))
+		if provider == "" {
+			continue
+		}
+		if out[backend.TenantID] == nil {
+			out[backend.TenantID] = map[string]bool{}
+		}
+		out[backend.TenantID][provider] = true
+	}
+	return out
+}
+
+func activeBackendIDs(backends []types.StorageBackend, backendErr error) map[uint64]map[string]bool {
+	out := map[uint64]map[string]bool{}
+	if backendErr != nil {
+		return out
+	}
+	for _, backend := range backends {
+		if backend.Status != types.StorageBackendStatusActive {
+			continue
+		}
+		if out[backend.TenantID] == nil {
+			out[backend.TenantID] = map[string]bool{}
+		}
+		out[backend.TenantID][backend.ID] = true
+	}
+	return out
+}
+
+func intersectProviderSets(
+	owned, stores map[uint64]map[string]bool,
+) map[uint64]map[string]bool {
+	out := map[uint64]map[string]bool{}
+	for tenantID, ownedProviders := range owned {
+		storeSet := stores[tenantID]
+		for provider := range ownedProviders {
+			if !storeSet[provider] {
+				continue
+			}
+			if out[tenantID] == nil {
+				out[tenantID] = map[string]bool{}
+			}
+			out[tenantID][provider] = true
+		}
+	}
+	return out
+}
+
+func queryKBStorageConfigRows(
+	env *Env, tenantIDs []uint64, hasCOS, hasProvider, hasBackend bool,
+) ([]kbStorageConfigRow, error) {
+	cosExpr, providerExpr, backendExpr := "''", "''", "''"
+	if hasCOS {
+		cosExpr = "CAST(cos_config AS TEXT)"
+	}
+	if hasProvider {
+		providerExpr = "CAST(storage_provider_config AS TEXT)"
+	}
+	if hasBackend {
+		backendExpr = "COALESCE(storage_backend_id, '')"
+	}
+	query := fmt.Sprintf(
+		"SELECT id, tenant_id, %s AS cos_config, %s AS provider_config, %s AS backend_id "+
+			"FROM knowledge_bases WHERE tenant_id IN ? AND deleted_at IS NULL ORDER BY id",
+		cosExpr, providerExpr, backendExpr)
+	var rows []kbStorageConfigRow
+	if err := env.DB.Raw(query, tenantIDs).Scan(&rows).Error; err != nil {
+		return nil, fmt.Errorf("读取待删空间 KB 存储配置失败：%w", err)
+	}
+	return rows, nil
+}
+
 // cosConfigIsOverride 只在 cos_config 真正带凭据/桶/endpoint 或未知非空字段时
 // 判为独立存储；GORM 写的全空 JSON 默认值放行（H-2）。
-func cosConfigIsOverride(row struct {
-	ID       string `gorm:"column:id"`
-	TenantID uint64 `gorm:"column:tenant_id"`
-	COS      string `gorm:"column:cos_config"`
-	Provider string `gorm:"column:provider_config"`
-}, spaceProvider string,
+func cosConfigIsOverride(
+	row kbStorageConfigRow, spaceProvider string, allowed map[string]bool,
 ) (bool, error) {
 	values, err := jsonObjectValues(row.COS)
 	if err != nil {
@@ -208,6 +296,9 @@ func cosConfigIsOverride(row struct {
 			return true, nil
 		case "provider":
 			selected := strings.ToLower(strings.TrimSpace(fmt.Sprint(value)))
+			if allowed[selected] {
+				continue
+			}
 			if spaceProvider == "" && selected == "local" {
 				continue
 			}
@@ -221,14 +312,11 @@ func cosConfigIsOverride(row struct {
 	return false, nil
 }
 
-// providerConfigIsOverride 只放行空对象、或「只写 provider 且与空间默认后端一致」
-// 的默认值；带 mode 等额外字段视为 KB 级独立存储（H-2）。
-func providerConfigIsOverride(row struct {
-	ID       string `gorm:"column:id"`
-	TenantID uint64 `gorm:"column:tenant_id"`
-	COS      string `gorm:"column:cos_config"`
-	Provider string `gorm:"column:provider_config"`
-}, spaceProvider string,
+// providerConfigIsOverride 只放行空对象、或「只写 provider 且属于空间自有已纳入
+// Stores 的 provider / 与空间默认后端一致」的默认值；带 mode 等额外字段视为
+// KB 级独立存储（H-2）。
+func providerConfigIsOverride(
+	row kbStorageConfigRow, spaceProvider string, allowed map[string]bool,
 ) (bool, error) {
 	values, err := jsonObjectValues(row.Provider)
 	if err != nil {
@@ -241,6 +329,9 @@ func providerConfigIsOverride(row struct {
 	}
 	selected := strings.ToLower(strings.TrimSpace(fmt.Sprint(values["provider"])))
 	if selected == "" || selected == "<nil>" {
+		return false, nil
+	}
+	if allowed[selected] {
 		return false, nil
 	}
 	if spaceProvider == "" {

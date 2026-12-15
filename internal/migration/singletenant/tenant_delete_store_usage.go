@@ -179,10 +179,12 @@ func collectKnowledgePathUsage(
 		if scanErr := rows.Scan(&rowTenant, &filePath); scanErr != nil {
 			return fmt.Errorf("读取知识路径 scheme 失败：%w", scanErr)
 		}
+		referenceID, scheme := objectPathUsage(filePath)
+		recordBackendReference(usage, rowTenant, tenantID, referenceID)
 		if rowTenant != tenantID {
 			continue
 		}
-		if scheme := objectPathScheme(filePath); scheme != "" {
+		if scheme != "" {
 			usage.targetProviders[scheme] = true
 		}
 	}
@@ -220,14 +222,16 @@ func collectResourceUsage(env *Env, tenantID uint64, usage *targetStoreUsage) er
 			return fmt.Errorf("读取资源存储引用失败：%w", scanErr)
 		}
 		recordBackendReference(usage, rowTenant, tenantID, backendID)
+		referenceID, pathScheme := objectPathUsage(physicalPath)
+		recordBackendReference(usage, rowTenant, tenantID, referenceID)
 		if rowTenant != tenantID {
 			continue
 		}
 		if normalized := strings.ToLower(strings.TrimSpace(provider)); normalized != "" {
 			usage.targetProviders[normalized] = true
 		}
-		if scheme := objectPathScheme(physicalPath); scheme != "" {
-			usage.targetProviders[scheme] = true
+		if pathScheme != "" {
+			usage.targetProviders[pathScheme] = true
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -248,6 +252,7 @@ func recordBackendReference(
 		usage.targetIDs[backendID] = true
 	}
 }
+
 
 func providerFromConfig(raw string) string {
 	raw = strings.TrimSpace(raw)
