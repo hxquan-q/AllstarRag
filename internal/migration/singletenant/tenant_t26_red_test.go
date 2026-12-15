@@ -126,6 +126,32 @@ func TestT26DryRunActiveMissingFailsClosed(t *testing.T) {
 	require.EqualValues(t, 1, result.Counts["objects_local_active_missing"],
 		"active 缺失计数必须为 1")
 	require.EqualValues(t, 1, tenantCount(t, env, 10001), "dry-run 零写")
+
+	// 真跑侧（T26 裁决）：apply 必须 pre-delete fail-closed，active 缺失时零删除。
+	// ② OQ 前置：此断言预期当前实现为红（apply 未拦截 active 缺失），只记录不修实现。
+	env.DryRun = false
+	env.ConfirmStorage = te.minioHost
+	t26PrepareApply(t, te, 0)
+	_, applyErr := RunDeleteTenants(context.Background(), env)
+	require.Error(t, applyErr,
+		"active 记录缺失时 apply 必须 pre-delete fail-closed 返回 error / 门禁 FAIL")
+	require.True(t, t26ContainsAny(applyErr.Error(), "active", "缺失", "missing"),
+		"apply 错误必须指向 active 记录缺失；实际：%v", applyErr)
+
+	require.EqualValues(t, 1, tenantCount(t, env, 10001),
+		"apply 被拒时 tenants 行必须保留（零删除）")
+	var kbCount, knowledgeCount int64
+	require.NoError(t, env.DB.Table("knowledge_bases").
+		Where("tenant_id = ?", 10001).Count(&kbCount).Error)
+	require.Positive(t, kbCount, "apply 被拒时 10001 的 knowledge_bases 行必须仍在")
+	require.NoError(t, env.DB.Table("knowledges").
+		Where("tenant_id = ?", 10001).Count(&knowledgeCount).Error)
+	require.Positive(t, knowledgeCount, "apply 被拒时 10001 的 knowledges 行必须仍在")
+	data, readErr := os.ReadFile(filepath.Join(te.localBase, "10001", "kb", "a.txt"))
+	require.NoError(t, readErr, "apply 被拒时 local 文件必须仍在")
+	require.Equal(t, "local-a", string(data))
+	require.True(t, te.s3.has("weknora/10001/kb/m.txt"),
+		"apply 被拒时 MinIO 对象不得删除")
 }
 
 // 2：local 目录边界按整段判断；越界/符号链接/绝对路径记录必须被拒，

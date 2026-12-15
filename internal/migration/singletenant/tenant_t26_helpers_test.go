@@ -353,7 +353,7 @@ func (f *t26FakeS3) serveDelete(w http.ResponseWriter, r *http.Request) {
 func t26S3Error(w http.ResponseWriter, status int, code, message string) {
 	w.Header().Set("Content-Type", "application/xml")
 	w.WriteHeader(status)
-	fmt.Fprintf(w,
+	_, _ = fmt.Fprintf(w,
 		`<?xml version="1.0" encoding="UTF-8"?><Error><Code>%s</Code><Message>%s</Message>`+
 			`<RequestId>t26-req</RequestId><HostId>t26-host</HostId></Error>`,
 		t26XMLEscape(code), t26XMLEscape(message))

@@ -146,13 +146,28 @@ func TestT18ObjectFailureAndLastSpaceRerun(t *testing.T) {
 	markT18Prerequisites(t, env)
 	t18SetConfirm(t, env, 2)
 
-	targetDir := filepath.Join(baseDir, "10022")
-	require.NoError(t, os.Chmod(targetDir, 0o500))
+	// T26 裁决：apply 对 active 缺失 pre-delete fail-closed；失败注入必须在删除
+	// active 对象之前，否则首轮部分删除会制造 active 缺失，重跑将被正确拒绝。
+	// 这里锁定 10022 下两个 active 文件所在子目录（kb22、res，均 0500）：
+	// os.RemoveAll 会尽力递归删除，单个目录失败仍可能清掉其他目录，因此必须同时锁住；
+	// 这样删除 doc.txt / r22.bin 时即 EACCES，全部 active 文件保留。断言强度不降：
+	// 仍要求同一失败信息、tenants/停写状态、修复权限后同指纹重跑收敛 completed 与对象清空。
+	activeDirs := []string{
+		filepath.Join(baseDir, "10022", "kb22"),
+		filepath.Join(baseDir, "10022", "res"),
+	}
+	for _, dir := range activeDirs {
+		require.NoError(t, os.Chmod(dir, 0o500))
+	}
 	_, err := RunDeleteTenants(context.Background(), env)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "空间 10022 删除失败")
 	require.EqualValues(t, 1, tenantCount(t, env, 10022), "最后一个空间失败时 tenants 行仍在")
 	require.Zero(t, tenantCount(t, env, 10001), "前一个空间应已完成")
+	for _, rel := range []string{"10022/kb22/doc.txt", "10022/res/r22.bin"} {
+		_, statErr := os.Stat(filepath.Join(baseDir, filepath.FromSlash(rel)))
+		require.NoError(t, statErr, "失败注入在删除 active 对象之前：%s 首轮失败后必须仍在", rel)
+	}
 
 	// 10022 未删：停写动作应已生效且可核对。
 	var revoked sql.NullString
@@ -172,7 +187,9 @@ func TestT18ObjectFailureAndLastSpaceRerun(t *testing.T) {
 		Where("id = 'sl22'").Scan(&syncStatus).Error)
 	require.NotEqual(t, "running", syncStatus)
 
-	require.NoError(t, os.Chmod(targetDir, 0o755))
+	for _, dir := range activeDirs {
+		require.NoError(t, os.Chmod(dir, 0o755))
+	}
 	t18SetConfirm(t, env, 2)
 	_, err = RunDeleteTenants(context.Background(), env)
 	require.NoError(t, err, "修复对象权限后重跑应完成")
