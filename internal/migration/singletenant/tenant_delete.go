@@ -32,12 +32,12 @@ var deleteTableProbeTables = []string{
 
 // tenantDeleteTarget 是一个待删空间及其计划期快照。
 type tenantDeleteTarget struct {
-	ID           uint64
-	Name         string
-	PreCounts    map[string]int64
-	Stores       []objectStoreConfig
-	ObjectPrefix string
-	VectorKBIDs  []string
+	ID             uint64
+	Name           string
+	PreCounts      map[string]int64
+	Stores         []objectStoreConfig
+	ObjectPrefix   string
+	VectorKBIDs    []string
 	OrphanIDs      []string
 	ObjectsStarted bool
 	ObjectsDone    bool

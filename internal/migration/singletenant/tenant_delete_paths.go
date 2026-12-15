@@ -73,17 +73,8 @@ func analyzeTenantObjectPaths(env *Env, plan *tenantDeletePlan) error {
 			MinioStores: minioStoreViews(target.Stores),
 		}
 		if target.ObjectsStarted {
-			space.MarkerState = objectDeleteMarkerStatus
-			space.MarkerDigest = plan.Digest
-			rec, err := loadMarkerStep(env,
-				objectDeleteMarkerStep(target.ID, plan.Digest), objectDeleteMarkerStatus)
-			if err != nil {
+			if err := fillSpaceMarkerState(env, target, plan.Digest, &space); err != nil {
 				return err
-			}
-			if rec != nil {
-				if meta, ok := parseObjectDeleteMarkerMeta(rec.Metadata); ok {
-					space.MarkerLocalFiles = meta.LocalFiles
-				}
 			}
 		}
 		if len(refs) > 0 {
@@ -420,3 +411,22 @@ func pathWithinDir(root, candidate string) bool {
 	return candidate == root || strings.HasPrefix(candidate, root+string(filepath.Separator))
 }
 
+// fillSpaceMarkerState 读取本空间本指纹的 objects-started 标记并填 dry-run 状态（N-M4）。
+func fillSpaceMarkerState(
+	env *Env, target tenantDeleteTarget, digest string, space *spaceObjectStats,
+) error {
+	space.MarkerState = objectDeleteMarkerStatus
+	space.MarkerDigest = digest
+	rec, err := loadMarkerStep(env,
+		objectDeleteMarkerStep(target.ID, digest), objectDeleteMarkerStatus)
+	if err != nil {
+		return err
+	}
+	if rec == nil {
+		return nil
+	}
+	if meta, ok := parseObjectDeleteMarkerMeta(rec.Metadata); ok {
+		space.MarkerLocalFiles = meta.LocalFiles
+	}
+	return nil
+}
