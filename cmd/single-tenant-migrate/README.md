@@ -165,7 +165,7 @@
   连接配置一致的实例，10022 自有实例改归属，10000 平台实例不动，其余拒绝静默改指向。
 - **存储核对（防误连生产）**：dry-run/apply 先打印源/目标存储 endpoint 主机与 bucket
   （不打印凭据）。`migrate-10022 --apply` 必须带
-  `--confirm-storage=<目标 endpoint 主机>`（local 填 `local`）；**源 10022 与目标 10024
+  `--confirm-storage=<目标 endpoint 的 host:port>`（local 填 `local`；minio 如 `minio:9000`）；**源 10022 与目标 10024
   的存储主机必须一致**，否则拒绝从非目标存储复制。错误信息不打印具体主机，需先用
   dry-run 核对。**导入生产副本到演练库后，先启动一次 8084 应用刷新 env 存储后端，
   再核对 `storage_backends` 全部是演练环境地址**，然后才允许 apply。
@@ -273,7 +273,7 @@
   不静默跳过）→ `--snapshot` + 严格 snapshot-check（manifest 记录 `created_at`/
   `db_name`/`system_identifier`；空文件目录声明 `files_empty`；SHA256 覆盖全部文件）→
   `--confirm-db`（CLI 强制）→ 存储 provider 只允许 local/minio →
-  `--confirm-storage`（所有待删空间与 10024/环境存储主机必须一致）→ T16 路径前缀
+  `--confirm-storage`（host:port；所有待删空间与 10024/环境存储 host:port 必须一致；T16 取 DB endpoint，T18 取 env `MINIO_ENDPOINT`）→ T16 路径前缀
   `Retained=0` → 孤儿账号数量必须等于 `--accept-orphan-users` → 清单内孤儿 home
   与待置空数量在删除前核对（M5）→ `is_builtin` 的 mcp_services/models 为 0（M11）→
   KB 级 cos/storage_provider/独立 vector_store 已清理（M10）→ 无共享附件资源遗留（H5）→
@@ -351,7 +351,7 @@
 ./single-tenant-migrate delete-tenants --apply \
   --snapshot /backups/.../8084-2026-12-10 \
   --confirm-db '<host:port/dbname@完整 system_identifier>' \
-  --confirm-storage '<目标存储 endpoint 主机>' \
+  --confirm-storage '<目标存储 endpoint host:port，如 minio:9000；local 填 local>' \
   --confirm-tenants '<count:sha12>' \
   --accept-orphan-users '<数量>'
 ```

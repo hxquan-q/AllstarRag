@@ -35,7 +35,13 @@ func runTenantDeleteGates(ctx context.Context, env *Env, plan *tenantDeletePlan)
 	if err := gateTargetObjectPaths(plan); err != nil {
 		return err
 	}
+	if err := gateMarkerBaseIdentity(env, plan); err != nil {
+		return err
+	}
 	if err := gateMarkerLocalFileCount(env, plan); err != nil {
+		return err
+	}
+	if err := gateLocalBasePopulated(env, plan); err != nil {
 		return err
 	}
 	if err := gateActiveMissingAllowed(env, plan); err != nil {
@@ -172,8 +178,8 @@ func gateConfirmStorage(env *Env, plan *tenantDeletePlan) error {
 	}
 	expected := strings.TrimSpace(env.ConfirmStorage)
 	if expected == "" {
-		return fmt.Errorf("delete-tenants --apply 必须带 --confirm-storage=<目标存储 endpoint 主机>；" +
-			"请先用 dry-run 核对源/目标存储")
+		return fmt.Errorf("delete-tenants --apply 必须带 --confirm-storage=<目标存储 endpoint 的 host:port>" +
+			"（例 minio:9000；local 填 local）；请先用 dry-run 核对源/目标存储")
 	}
 	remoteHost := ""
 	sawLocal := false
@@ -211,12 +217,14 @@ func gateConfirmStorage(env *Env, plan *tenantDeletePlan) error {
 	}
 	if remoteHost != "" {
 		if remoteHost != expected {
-			return fmt.Errorf("存储确认不一致，请先用 dry-run 核对源/目标存储")
+			return fmt.Errorf("存储确认不一致（--confirm-storage 需填 host:port，以 dry-run 打印的 host= 为准），" +
+				"请先用 dry-run 核对源/目标存储")
 		}
 		return nil
 	}
 	if !sawLocal || expected != "local" {
-		return fmt.Errorf("存储确认不一致，请先用 dry-run 核对源/目标存储")
+		return fmt.Errorf("存储确认不一致（--confirm-storage 需填 host:port，以 dry-run 打印的 host= 为准），" +
+			"请先用 dry-run 核对源/目标存储")
 	}
 	return nil
 }

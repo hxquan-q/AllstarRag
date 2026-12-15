@@ -71,14 +71,40 @@ func objectPathUsage(raw string) (string, string) {
 	return backendID, innerScheme
 }
 
+// hasStoreIDProvider 判断 Stores 中是否存在同 id+同 provider 的 store（M-2）。
+func hasStoreIDProvider(stores []objectStoreConfig, backendID, provider string) bool {
+	for _, store := range stores {
+		if store.BackendID == backendID && store.Provider == provider {
+			return true
+		}
+	}
+	return false
+}
+
+func hasMatchingMinioStore(stores []objectStoreConfig, backendID, bucket string) bool {
+	for _, store := range stores {
+		if store.BackendID == backendID && store.Provider == "minio" && store.Bucket == bucket {
+			return true
+		}
+	}
+	return false
+}
+
 // validateMinioRecord 校验 minio://<bucket>/<key>：bucket 必须命中本空间 Stores 里
-// Provider=minio 且 Bucket 相同的 store；key 必须整段落在 <tenant>/ 下（H3）。
-func validateMinioRecord(rest string, tenantID uint64, stores []objectStoreConfig) bool {
+// Provider=minio 且 Bucket 相同的 store；storage:// 包装时还要求同 id（M-2）；
+// key 必须整段落在 <tenant>/ 下（H3）。
+func validateMinioRecord(
+	rest string, tenantID uint64, stores []objectStoreConfig, backendID string,
+) bool {
 	bucket, key, ok := splitMinioBucketKey(rest)
 	if !ok {
 		return false
 	}
-	if !hasMinioStoreBucket(stores, bucket) {
+	if backendID != "" {
+		if !hasMatchingMinioStore(stores, backendID, bucket) {
+			return false
+		}
+	} else if !hasMinioStoreBucket(stores, bucket) {
 		return false
 	}
 	tenantPrefix := strconv.FormatUint(tenantID, 10) + "/"

@@ -74,6 +74,15 @@ func (r *Registry) Run(ctx context.Context, env *Env, opts RunOptions) error {
 			return err
 		}
 		defer release()
+		if r.selectsDeleteTenants(opts) {
+			bases, probeErr := resolveDeleteLocalBases(env)
+			if probeErr != nil {
+				return probeErr
+			}
+			if probeErr := probeLocalBasesWritable(bases); probeErr != nil {
+				return probeErr
+			}
+		}
 		if err := env.ensureStepsTable(); err != nil {
 			return err
 		}
@@ -90,6 +99,14 @@ func (r *Registry) Run(ctx context.Context, env *Env, opts RunOptions) error {
 		}
 	}
 	return nil
+}
+
+// selectsDeleteTenants 判断本次运行选中的步骤是否包含 delete-tenants。
+func (r *Registry) selectsDeleteTenants(opts RunOptions) bool {
+	if _, ok := r.Find("delete-tenants"); !ok {
+		return false
+	}
+	return opts.Only == "" || opts.Only == "delete-tenants"
 }
 
 func (r *Registry) runOne(ctx context.Context, env *Env, step *Step, opts RunOptions) error {

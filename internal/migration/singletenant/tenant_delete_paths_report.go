@@ -13,14 +13,22 @@ type minioStoreView struct {
 
 // spaceObjectStats 是单个待删空间的对象统计。
 type spaceObjectStats struct {
-	TenantID         uint64
-	LocalDirs        int64
-	LocalFiles       int64
-	LocalActive      int64
-	LocalSoftDeleted int64
-	MinioRecords     int64
-	Unrecognized     int64
-	MinioStores      []minioStoreView
+	TenantID            uint64
+	LocalDirs           int64
+	LocalFiles          int64
+	LocalActive         int64
+	LocalSoftDeleted    int64
+	LocalActiveMissing  int64
+	ExemptedMissing     int64
+	InvalidPaths        int64
+	MinioRecords        int64
+	Unrecognized        int64
+	MarkerState         string
+	MarkerDigest        string
+	MarkerLocalFiles    int64
+	MinioStores         []minioStoreView
+	InvalidSamples      []objectPathSample
+	UnrecognizedSamples []objectPathSample
 }
 
 func minioStoreViews(stores []objectStoreConfig) []minioStoreView {
@@ -90,10 +98,49 @@ func (s tenantObjectPathStats) notes() []string {
 			"[objects] 本地存储根目录不可用：%d 个本地存储后端", s.LocalBaseIssues))
 	}
 	for _, space := range s.Spaces {
+		notes = append(notes, space.resumeNotes()...)
 		notes = append(notes, fmt.Sprintf(
 			"[objects] space=%d local_dirs=%d local_files=%d 整段目录",
 			space.TenantID, space.LocalDirs, space.LocalFiles))
 		notes = append(notes, space.minioNotes()...)
+		notes = append(notes, space.pathFindingNotes()...)
+	}
+	return notes
+}
+
+// resumeNotes 逐空间输出 marker/objects-done 状态与被豁免缺失条数（N-M4）。
+func (space spaceObjectStats) resumeNotes() []string {
+	switch space.MarkerState {
+	case objectsDoneMarkerStatus:
+		return []string{fmt.Sprintf(
+			"[resume] space=%d 状态=%s 对象阶段已完成 指纹=%s",
+			space.TenantID, objectsDoneMarkerStatus, space.MarkerDigest)}
+	case objectDeleteMarkerStatus:
+		return []string{fmt.Sprintf(
+			"[resume] space=%d 状态=%s 已开始 指纹=%s 首轮 local_files=%d 当前 local_files=%d；"+
+				"active 缺失 %d 条已按本指纹标记豁免",
+			space.TenantID, objectDeleteMarkerStatus, space.MarkerDigest,
+			space.MarkerLocalFiles, space.LocalFiles, space.ExemptedMissing)}
+	default:
+		return nil
+	}
+}
+
+// pathFindingNotes 逐空间输出 invalid/unrecognized/缺失计数与前 3 条脱敏样例（N-M5）。
+func (space spaceObjectStats) pathFindingNotes() []string {
+	notes := []string{fmt.Sprintf(
+		"[objects] space=%d invalid=%d unrecognized=%d active_missing=%d exempted_missing=%d",
+		space.TenantID, space.InvalidPaths, space.Unrecognized,
+		space.LocalActiveMissing, space.ExemptedMissing)}
+	for _, sample := range space.InvalidSamples {
+		notes = append(notes, fmt.Sprintf(
+			"[objects] space=%d invalid 样例：%s id=%s scheme=%s path=%s",
+			space.TenantID, sample.Table, sample.RecordID, sample.Scheme, sample.Preview))
+	}
+	for _, sample := range space.UnrecognizedSamples {
+		notes = append(notes, fmt.Sprintf(
+			"[objects] space=%d unrecognized 样例：%s id=%s scheme=%s path=%s",
+			space.TenantID, sample.Table, sample.RecordID, sample.Scheme, sample.Preview))
 	}
 	return notes
 }

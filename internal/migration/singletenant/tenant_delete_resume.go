@@ -19,7 +19,6 @@ const (
 	objectDeleteMarkerStatus = "objects-started"
 	objectsDoneMarkerPrefix  = "delete-objects-done:"
 	objectsDoneMarkerStatus  = "objects-done"
-	markerLocalFilesKey      = "local_files"
 )
 
 func objectDeleteMarkerStep(tenantID uint64, digest string) string {
@@ -48,7 +47,14 @@ func writeObjectDeleteMarker(env *Env, target tenantDeleteTarget, digest string)
 	if err != nil {
 		return err
 	}
-	metadata, err := json.Marshal(map[string]int64{markerLocalFilesKey: localFiles})
+	identities, err := localBaseIdentities(target.Stores)
+	if err != nil {
+		return fmt.Errorf("读取空间 %d 本地存储根目录身份失败：%w", target.ID, err)
+	}
+	metadata, err := json.Marshal(objectDeleteMarkerMeta{
+		LocalFiles: localFiles,
+		LocalBases: identities,
+	})
 	if err != nil {
 		return fmt.Errorf("序列化空间 %d 对象删除标记失败：%w", target.ID, err)
 	}
@@ -154,7 +160,8 @@ func gateActiveMissingAllowed(env *Env, plan *tenantDeletePlan) error {
 		}
 		return fmt.Errorf(
 			"空间 %d 存在 active 记录缺失 %d 条（对应文件不存在，且无本空间本删除清单指纹的"+
-				"对象删除已开始标记，fail-closed）", id, missing[id])
+				"对象删除已开始标记，fail-closed）；下一步：请核对挂载卷/卷名与 LOCAL_STORAGE_BASE_DIR；"+
+				"首次运行出现缺失请停手报用户，不要清理标记", id, missing[id])
 	}
 	return nil
 }
@@ -192,12 +199,11 @@ func gateMarkerLocalFileCount(env *Env, plan *tenantDeletePlan) error {
 }
 
 func markerMetadataLocalFiles(raw string) (int64, bool) {
-	meta := map[string]int64{}
-	if err := json.Unmarshal([]byte(strings.TrimSpace(raw)), &meta); err != nil {
+	meta, ok := parseObjectDeleteMarkerMeta(raw)
+	if !ok {
 		return 0, false
 	}
-	value, ok := meta[markerLocalFilesKey]
-	return value, ok && value >= 0
+	return meta.LocalFiles, true
 }
 
 // countTenantLocalFiles 统计本空间各本地后端 <base>/<id> 下的文件总数。

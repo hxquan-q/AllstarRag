@@ -38,8 +38,9 @@ type tenantDeleteTarget struct {
 	Stores       []objectStoreConfig
 	ObjectPrefix string
 	VectorKBIDs  []string
-	OrphanIDs    []string
-	ObjectsDone  bool
+	OrphanIDs      []string
+	ObjectsStarted bool
+	ObjectsDone    bool
 }
 
 // tenantDeletePlan 是 dry-run 与 apply 共用的删除清单。
@@ -84,6 +85,9 @@ func RunDeleteTenants(ctx context.Context, env *Env) (StepResult, error) {
 	if err := confirmTenantDeleteManifest(env, plan); err != nil {
 		return StepResult{}, err
 	}
+	if err := gateLocalBasesWritable(plan); err != nil {
+		return StepResult{}, err
+	}
 	if err := runTenantDeleteGates(ctx, env, plan); err != nil {
 		return StepResult{}, err
 	}
@@ -107,7 +111,10 @@ func preflightDeleteTenantsManifest(env *Env) error {
 	if err != nil {
 		return err
 	}
-	return confirmTenantDeleteManifest(env, plan)
+	if err := confirmTenantDeleteManifest(env, plan); err != nil {
+		return err
+	}
+	return gateLocalBasesWritable(plan)
 }
 
 // buildTenantDeletePlan 读取除 10000/10024 外的空间，合并已存在的子步骤记录，
@@ -162,13 +169,21 @@ func buildTenantDeletePlan(env *Env) (*tenantDeletePlan, error) {
 		if err != nil {
 			return nil, err
 		}
+		objectsStarted := false
+		if !objectsDone {
+			objectsStarted, err = hasObjectDeleteMarker(env, id, plan.Digest)
+			if err != nil {
+				return nil, err
+			}
+		}
 		target := tenantDeleteTarget{
-			ID:           id,
-			Name:         row.Name,
-			PreCounts:    map[string]int64{},
-			ObjectPrefix: strconv.FormatUint(id, 10) + "/",
-			OrphanIDs:    orphanByHome[id],
-			ObjectsDone:  objectsDone,
+			ID:             id,
+			Name:           row.Name,
+			PreCounts:      map[string]int64{},
+			ObjectPrefix:   strconv.FormatUint(id, 10) + "/",
+			OrphanIDs:      orphanByHome[id],
+			ObjectsStarted: objectsStarted,
+			ObjectsDone:    objectsDone,
 		}
 		for _, table := range deleteTableProbeTables {
 			n, err := countTenantOwnedRows(env, table, id)
@@ -269,7 +284,9 @@ func dryRunApplyGateNotes(
 	}{
 		{"存储 provider", func() error { return gateSupportedProviders(plan) }},
 		{"本地对象路径", func() error { return gateTargetObjectPaths(plan) }},
+		{"重跑 base 身份", func() error { return gateMarkerBaseIdentity(env, plan) }},
 		{"重跑 local 文件数", func() error { return gateMarkerLocalFileCount(env, plan) }},
+		{"本地存储根目录", func() error { return gateLocalBasePopulated(env, plan) }},
 		{"active 记录缺失", func() error { return gateActiveMissingAllowed(env, plan) }},
 		{"路径前缀", func() error { return gatePrefixReferences(ctx, env, plan) }},
 		{"孤儿 home", func() error { return gateOrphanHomeTargets(env, plan) }},

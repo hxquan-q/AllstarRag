@@ -36,9 +36,10 @@ const usage = `用法：single-tenant-migrate <命令> [参数]
   --resume            显式接管上次中断（running）的步骤
   --confirm-db <id>   --apply 必填；PG 为 host:port/dbname@<完整 system_identifier>，
                       SQLite 为数据库绝对路径
-  --confirm-storage <host>
+  --confirm-storage <host:port>
                       migrate-10022 / delete-tenants --apply 必填；目标存储
-                      endpoint 主机（local 存储填 local），防止误连生产 MinIO/S3
+                      endpoint 的 host:port（例 minio:9000；local 存储填 local），
+                      以 dry-run 打印的 host= 为准，防止误连生产 MinIO/S3
   --expected-schema-version <n>
                       preflight 要求的 schema_migrations 版本；
                       PG 未传时默认 139，SQLite 必须显式传
@@ -63,7 +64,9 @@ const usage = `用法：single-tenant-migrate <命令> [参数]
 
 环境变量（不打印密码）：
   DB_DRIVER=postgres|sqlite，DB_HOST/DB_PORT/DB_USER/DB_PASSWORD/DB_NAME，
-  DB_PATH（sqlite），RETRIEVE_DRIVER，QDRANT_HOST/QDRANT_PORT/QDRANT_API_KEY。
+  DB_PATH（sqlite），RETRIEVE_DRIVER，QDRANT_HOST/QDRANT_PORT/QDRANT_API_KEY，
+  MINIO_ENDPOINT/MINIO_ACCESS_KEY_ID/MINIO_SECRET_ACCESS_KEY/MINIO_BUCKET_NAME，
+  STORAGE_TYPE=local|minio，LOCAL_STORAGE_BASE_DIR（local 存储根目录，默认 /data/files）。
 
 执行顺序：快照 → snapshot-check → 停写 → 迁移 → bootstrap → 新镜像 → verify。
 回滚截止点 = 快照时刻，之后的写入会丢失；关开关不恢复已删数据。
@@ -142,7 +145,8 @@ func parseOptions(command string, args []string) (*options, error) {
 	fs.StringVar(&opts.onConflict, "on-conflict", "",
 		"migrate-models 重名策略：keep 或 suffix（默认 suffix）")
 	fs.StringVar(&opts.confirmStorage, "confirm-storage", "",
-		"migrate-10022 --apply 必填：目标存储 endpoint 主机（local 为 local）")
+		"migrate-10022 / delete-tenants --apply 必填：目标存储 endpoint 的 host:port"+
+			"（例 minio:9000；local 填 local）")
 	fs.BoolVar(&opts.bindAllAgents, "bind-all-agents", false,
 		"bootstrap-groups 显式绑定全部 10024 自定义 agent（含迁入），默认关闭")
 	fs.StringVar(&opts.lhgUser, "lhg-user", "",

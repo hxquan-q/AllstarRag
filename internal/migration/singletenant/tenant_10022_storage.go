@@ -43,12 +43,13 @@ func storeDescriptionNotes(mover *storageFileMover) []string {
 func confirmStorageTarget(env *Env, mover *storageFileMover) error {
 	expected := strings.TrimSpace(env.ConfirmStorage)
 	if expected == "" {
-		return fmt.Errorf("migrate-10022 --apply 必须带 --confirm-storage=<目标存储 endpoint 主机>；" +
-			"请先用 dry-run 核对源/目标存储")
+		return fmt.Errorf("migrate-10022 --apply 必须带 --confirm-storage=<目标存储 endpoint 的 host:port>" +
+			"（例 minio:9000；local 填 local）；请先用 dry-run 核对源/目标存储")
 	}
 	targetHost := mover.TargetHost()
 	if expected != targetHost {
-		return fmt.Errorf("存储确认不一致，请先用 dry-run 核对源/目标存储")
+		return fmt.Errorf("存储确认不一致（--confirm-storage 需填 host:port，以 dry-run 打印的 host= 为准），" +
+			"请先用 dry-run 核对源/目标存储")
 	}
 	for _, host := range mover.SourceHosts() {
 		if host != targetHost {

@@ -38,6 +38,8 @@ type tenantObjectPathStats struct {
 
 // targetObjectRecord 是一条待删空间的 file_path/physical_path 记录。
 type targetObjectRecord struct {
+	Table   string
+	ID      string
 	Path    string
 	Deleted bool
 }
@@ -56,7 +58,11 @@ func analyzeTenantObjectPaths(env *Env, plan *tenantDeletePlan) error {
 	}
 	for _, target := range plan.Targets {
 		if target.ObjectsDone {
-			stats.Spaces = append(stats.Spaces, spaceObjectStats{TenantID: target.ID})
+			stats.Spaces = append(stats.Spaces, spaceObjectStats{
+				TenantID:     target.ID,
+				MarkerState:  objectsDoneMarkerStatus,
+				MarkerDigest: plan.Digest,
+			})
 			continue
 		}
 		refs, issues := checkLocalBases(target.Stores)
@@ -66,6 +72,20 @@ func analyzeTenantObjectPaths(env *Env, plan *tenantDeletePlan) error {
 			TenantID:    target.ID,
 			MinioStores: minioStoreViews(target.Stores),
 		}
+		if target.ObjectsStarted {
+			space.MarkerState = objectDeleteMarkerStatus
+			space.MarkerDigest = plan.Digest
+			rec, err := loadMarkerStep(env,
+				objectDeleteMarkerStep(target.ID, plan.Digest), objectDeleteMarkerStatus)
+			if err != nil {
+				return err
+			}
+			if rec != nil {
+				if meta, ok := parseObjectDeleteMarkerMeta(rec.Metadata); ok {
+					space.MarkerLocalFiles = meta.LocalFiles
+				}
+			}
+		}
 		if len(refs) > 0 {
 			addLocalDirStats(refs, target.ID, &space, &stats)
 		}
@@ -74,6 +94,9 @@ func analyzeTenantObjectPaths(env *Env, plan *tenantDeletePlan) error {
 			return err
 		}
 		analyzeTargetRecords(records, target, refs, &space, &stats)
+		if space.MarkerState != "" && space.LocalActiveMissing > 0 {
+			space.ExemptedMissing = space.LocalActiveMissing
+		}
 		stats.Spaces = append(stats.Spaces, space)
 	}
 	if stats.LocalBaseIssues == 0 {
@@ -140,6 +163,7 @@ func addLocalDirStats(
 		}
 		if info.Mode()&os.ModeSymlink != 0 {
 			stats.InvalidPaths++
+			space.InvalidPaths++
 			continue
 		}
 		walkErr := filepath.WalkDir(dir, func(_ string, entry fs.DirEntry, walkErr error) error {
@@ -194,7 +218,7 @@ func loadPathRecords(
 	env *Env, table, column string, tenantID uint64,
 ) ([]targetObjectRecord, error) {
 	query := fmt.Sprintf(
-		"SELECT COALESCE(CAST(%s AS TEXT), ''), "+
+		"SELECT CAST(id AS TEXT), COALESCE(CAST(%s AS TEXT), ''), "+
 			"CASE WHEN deleted_at IS NULL THEN 0 ELSE 1 END FROM %s WHERE tenant_id = ?",
 		quoteIdentifier(env, column), quoteIdentifier(env, table))
 	rows, err := env.DB.Raw(query, tenantID).Rows()
@@ -206,9 +230,10 @@ func loadPathRecords(
 	for rows.Next() {
 		var record targetObjectRecord
 		var deleted int
-		if scanErr := rows.Scan(&record.Path, &deleted); scanErr != nil {
+		if scanErr := rows.Scan(&record.ID, &record.Path, &deleted); scanErr != nil {
 			return nil, fmt.Errorf("读取空间 %d 的 %s.%s 失败：%w", tenantID, table, column, scanErr)
 		}
+		record.Table = table
 		record.Deleted = deleted != 0
 		out = append(out, record)
 	}
@@ -236,16 +261,23 @@ func analyzeTargetRecords(
 		if parsed.Unrecognized {
 			stats.Unrecognized++
 			space.Unrecognized++
+			space.UnrecognizedSamples = appendObjectPathSample(space.UnrecognizedSamples,
+				newObjectPathSample(record, raw, rawPathScheme(raw)))
+			continue
+		}
+		if parsed.BackendID != "" &&
+			!hasStoreIDProvider(target.Stores, parsed.BackendID, parsed.Scheme) {
+			markInvalidRecordPath(space, stats, record, raw, parsed.Scheme)
 			continue
 		}
 		switch parsed.Scheme {
 		case "local":
 			countLocalRecord(record.Deleted, space, stats)
-			analyzeLocalObjectPath(parsed.Rest, target.ID, refs, storeConfigured, record.Deleted, stats)
+			analyzeLocalObjectPath(record, parsed, target.ID, refs, storeConfigured, space, stats)
 		case "minio":
 			countMinioRecord(record.Deleted, space, stats)
-			if !validateMinioRecord(parsed.Rest, target.ID, target.Stores) {
-				stats.InvalidPaths++
+			if !validateMinioRecord(parsed.Rest, target.ID, target.Stores, parsed.BackendID) {
+				markInvalidRecordPath(space, stats, record, raw, parsed.Scheme)
 			}
 		}
 	}
@@ -282,18 +314,19 @@ func countMinioRecord(deleted bool, space *spaceObjectStats, stats *tenantObject
 // analyzeLocalObjectPath 校验 local:// 记录：拒绝绝对路径、.. 与越界，
 // realpath 后必须落在 <base>/<tenant> 整段目录内；缺失按 active/软删分别计数。
 func analyzeLocalObjectPath(
-	rest string, tenantID uint64, refs []localBaseRef,
-	storeConfigured bool, deleted bool, stats *tenantObjectPathStats,
+	record targetObjectRecord, parsed parsedTargetObjectPath, tenantID uint64,
+	refs []localBaseRef, storeConfigured bool, space *spaceObjectStats,
+	stats *tenantObjectPathStats,
 ) {
 	if !storeConfigured || len(refs) == 0 {
 		if !storeConfigured {
-			stats.InvalidPaths++
+			markInvalidRecordPath(space, stats, record, record.Path, parsed.Scheme)
 		}
 		return
 	}
-	rel, ok := normalizeLocalRelative(rest, tenantID)
+	rel, ok := normalizeLocalRelative(parsed.Rest, tenantID)
 	if !ok {
-		stats.InvalidPaths++
+		markInvalidRecordPath(space, stats, record, record.Path, parsed.Scheme)
 		return
 	}
 	tenantSeg := strconv.FormatUint(tenantID, 10)
@@ -311,21 +344,22 @@ func analyzeLocalObjectPath(
 	}
 	stats.SampleChecked++
 	if anyValid {
-		recordLocalMissing(tenantID, deleted, stats)
+		recordLocalMissing(tenantID, record.Deleted, space, stats)
 		return
 	}
-	stats.InvalidPaths++
+	markInvalidRecordPath(space, stats, record, record.Path, parsed.Scheme)
 }
 
-func recordLocalMissing(tenantID uint64, deleted bool, stats *tenantObjectPathStats) {
+func recordLocalMissing(
+	tenantID uint64, deleted bool, space *spaceObjectStats, stats *tenantObjectPathStats,
+) {
 	if deleted {
 		stats.LocalSoftDeletedMissing++
 		return
 	}
 	stats.LocalActiveMissing++
-	if stats.ActiveMissingTenants != nil {
-		stats.ActiveMissingTenants[tenantID]++
-	}
+	space.LocalActiveMissing++
+	stats.ActiveMissingTenants[tenantID]++
 }
 
 // normalizeLocalRelative 把 local:// 后的相对路径规范化，并要求落在租户整段目录下。
@@ -386,24 +420,3 @@ func pathWithinDir(root, candidate string) bool {
 	return candidate == root || strings.HasPrefix(candidate, root+string(filepath.Separator))
 }
 
-// gateTargetObjectPaths 是 apply 的对象路径门禁：本地根不可用、遍历失败、非法路径
-// 与未识别路径都 fail-closed 拒绝删除。active 记录缺失由 gateActiveMissingAllowed
-// 按「空间 + 删除清单指纹」已开始标记单独判定。
-func gateTargetObjectPaths(plan *tenantDeletePlan) error {
-	stats := plan.ObjectPaths
-	if stats.LocalBaseIssues > 0 {
-		return fmt.Errorf("本地存储根目录不可用：%d 个本地存储后端无法解析",
-			stats.LocalBaseIssues)
-	}
-	if stats.WalkErrors > 0 {
-		return fmt.Errorf("本地对象路径遍历失败 %d 处（权限或 Lstat/Walk 错误）", stats.WalkErrors)
-	}
-	if stats.InvalidPaths > 0 {
-		return fmt.Errorf("存在非法对象路径 %d 条"+
-			"（路径越界/绝对路径/符号链接/minio bucket 或前缀不匹配）", stats.InvalidPaths)
-	}
-	if stats.Unrecognized > 0 {
-		return fmt.Errorf("存在未识别的对象路径 %d 条（未知 scheme 或旧绝对路径）", stats.Unrecognized)
-	}
-	return nil
-}

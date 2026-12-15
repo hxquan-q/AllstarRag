@@ -18,6 +18,7 @@ import (
 
 // objectStoreConfig 是清理对象前缀所需的最小存储配置；不打印凭据。
 type objectStoreConfig struct {
+	BackendID       string
 	Provider        string
 	Endpoint        string
 	Bucket          string
@@ -72,6 +73,7 @@ func objectStoreConfigFromBackend(backend types.StorageBackend) objectStoreConfi
 	endpoint = strings.TrimPrefix(endpoint, "http://")
 	endpoint = strings.TrimRight(endpoint, "/")
 	config := objectStoreConfig{
+		BackendID:       backend.ID,
 		Provider:        strings.ToLower(strings.TrimSpace(backend.Provider)),
 		Endpoint:        endpoint,
 		Bucket:          bucket,
@@ -284,7 +286,8 @@ func newPurgeMinioClient(store objectStoreConfig) (*minio.Client, error) {
 	return client, nil
 }
 
-// removeMinioTenantPrefix 按 <tenantID>/ 前缀分批删除；NoSuchBucket 视为已清理。
+// removeMinioTenantPrefix 按 <tenantID>/ 前缀分批删除；NoSuchBucket 必须报错，
+// 不能当成已清理（L-1）。
 func removeMinioTenantPrefix(
 	ctx context.Context, client *minio.Client, bucket, prefix string, tenantID uint64,
 ) (int64, error) {
@@ -296,7 +299,7 @@ func removeMinioTenantPrefix(
 	for object := range objects {
 		if object.Err != nil {
 			if isMinioNoSuchBucket(object.Err) {
-				return deleted, nil
+				return deleted, minioBucketNotFoundError(bucket)
 			}
 			return deleted, fmt.Errorf("列举空间 %d 对象失败：%w", tenantID, object.Err)
 		}
@@ -335,7 +338,7 @@ func removeMinioBatch(
 			continue
 		}
 		if isMinioNoSuchBucket(result.Err) {
-			return nil
+			return minioBucketNotFoundError(bucket)
 		}
 		return fmt.Errorf("删除 MinIO 对象失败：%w", result.Err)
 	}
@@ -352,7 +355,7 @@ func countMinioTenantPrefix(
 	for object := range objects {
 		if object.Err != nil {
 			if isMinioNoSuchBucket(object.Err) {
-				return 0, nil
+				return 0, minioBucketNotFoundError(bucket)
 			}
 			return count, fmt.Errorf("列举空间 %d 对象失败：%w", tenantID, object.Err)
 		}
@@ -368,6 +371,11 @@ func isMinioNoSuchBucket(err error) bool {
 		return false
 	}
 	return minio.ToErrorResponse(err).Code == "NoSuchBucket"
+}
+
+func minioBucketNotFoundError(bucket string) error {
+	return fmt.Errorf("MinIO bucket %q 不存在（NoSuchBucket）："+
+		"请核对 MINIO_ENDPOINT 与 bucket 配置后重跑；停手报用户", bucket)
 }
 
 // hasTenantSegment 确认对象 key 含完整的 tenantID 路径段（避免 100220 误命中 10022）。
