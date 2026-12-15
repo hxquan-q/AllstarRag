@@ -88,7 +88,44 @@ func TestT26DryRunGroupsByStorageAndSoftDelete(t *testing.T) {
 		"dry-run 必须输出抽样路径存在性核对说明")
 	require.True(t, t26ContainsAny(out, "缺失", "missing"),
 		"active/软删缺失必须在 dry-run 输出中显式提示")
+	require.Positive(t, result.Counts["dry_run_gate_failures"],
+		"active 记录缺失必须 fail-closed：dry-run gate 结果必须为 FAIL")
+	require.Contains(t, out, "[dry-run gate]",
+		"active 缺失必须体现为 dry-run gate 失败条目")
+	require.Contains(t, out, "apply 将 FAIL",
+		"active 缺失必须在 dry-run gate 中明确标记 apply 将 FAIL")
+	require.True(t, t26ContainsAny(out, "active", "有效", "记录缺失"),
+		"dry-run gate 失败条目必须指明 active 记录缺失；实际输出：\n%s", out)
 	require.NotContains(t, out, "不支持按前缀删除")
+}
+
+// 1 补充（队长裁决）：active 记录缺失必须 fail-closed，dry-run gate 结果必须为 FAIL。
+func TestT26DryRunActiveMissingFailsClosed(t *testing.T) {
+	te := newT26TestEnv(t, 10001)
+	env := te.env
+	kbID := t26SeedMixedFixture(t, te)
+	markT18Prerequisites(t, env)
+	insertKnowledgePath(t, env, "kActiveMissing", 10001, kbID,
+		"local://10001/kb/missing-active.txt", false)
+
+	env.DryRun = true
+	buf := &strings.Builder{}
+	env.Out = buf
+	result, err := RunDeleteTenants(context.Background(), env)
+	require.NoError(t, err)
+
+	require.Positive(t, result.Counts["dry_run_gate_failures"],
+		"active 记录缺失必须 fail-closed：dry-run gate 结果必须为 FAIL（不得只提示/覆盖）")
+	out := buf.String() + "\n" + strings.Join(result.Notes, "\n")
+	require.Contains(t, out, "[dry-run gate]",
+		"active 缺失必须体现为 dry-run gate 失败条目")
+	require.Contains(t, out, "apply 将 FAIL",
+		"active 缺失必须在 dry-run gate 中明确标记 apply 将 FAIL")
+	require.True(t, t26ContainsAny(out, "active", "有效", "记录缺失"),
+		"dry-run gate 失败条目必须指明 active 记录缺失；实际输出：\n%s", out)
+	require.EqualValues(t, 1, result.Counts["objects_local_active_missing"],
+		"active 缺失计数必须为 1")
+	require.EqualValues(t, 1, tenantCount(t, env, 10001), "dry-run 零写")
 }
 
 // 2：local 目录边界按整段判断；越界/符号链接/绝对路径记录必须被拒，
