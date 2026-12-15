@@ -134,30 +134,30 @@ func TestT26MixedWithMinioSpacesAndRerun(t *testing.T) {
 	t26WriteFile(t, te.localBase, "10001x/keep.txt", "sibling-local")
 	insertKnowledgePath(t, env, "k01L", 10001, kb01, "local://10001/l.txt", false)
 	insertKnowledgePath(t, env, "k01M", 10001, kb01,
-		"minio://"+t26MinioBucket+"/"+t26MinioPathPrefix+"/10001/m.txt", false)
+		"minio://"+t26MinioBucket+"/10001/m.txt", false)
 	insertKnowledgePath(t, env, "k22M", 10022, kb22,
-		"minio://"+t26MinioBucket+"/"+t26MinioPathPrefix+"/10022/m22.txt", false)
+		"minio://"+t26MinioBucket+"/10022/m22.txt", false)
 	for _, key := range []string{
-		"weknora/10001/m.txt",
-		"weknora/10022/m22.txt",
-		"weknora/10001x/keep.txt",
-		"weknora/10022x/keep.txt",
-		"weknora/10024/keep.txt",
+		"10001/m.txt",
+		"10022/m22.txt",
+		"10001x/keep.txt",
+		"10022x/keep.txt",
+		"10024/keep.txt",
 	} {
 		te.s3.put(key, "remote")
 	}
 
 	t26PrepareApply(t, te, 0)
 	env.ConfirmStorage = te.minioHost
-	te.s3.setFailPrefix("weknora/10022/")
+	te.s3.setFailPrefix("10022/")
 	_, err := RunDeleteTenants(context.Background(), env)
 	require.Error(t, err, "第二个空间 MinIO 删除失败时必须停止")
 	require.Contains(t, err.Error(), "空间 10022 删除失败")
 	require.Zero(t, tenantCount(t, env, 10001), "前一个空间 10001 应已完成")
 	require.EqualValues(t, 1, tenantCount(t, env, 10022), "失败空间 10022 必须保留")
 	require.Equal(t, StepStatusCompleted, t26FindSubStepStatus(t, env, "delete-tenants:10001"))
-	require.False(t, te.s3.has("weknora/10001/m.txt"), "10001 MinIO 对象应已清理")
-	require.True(t, te.s3.has("weknora/10022/m22.txt"), "失败的 10022 对象应仍在")
+	require.False(t, te.s3.has("10001/m.txt"), "10001 MinIO 对象应已清理")
+	require.True(t, te.s3.has("10022/m22.txt"), "失败的 10022 对象应仍在")
 	_, statErr := os.Stat(filepath.Join(te.localBase, "10001"))
 	require.True(t, os.IsNotExist(statErr), "已完成的 10001 本地目录应删除")
 
@@ -169,15 +169,15 @@ func TestT26MixedWithMinioSpacesAndRerun(t *testing.T) {
 	require.Equal(t, StepStatusCompleted, t26FindSubStepStatus(t, env, "delete-tenants:10022"))
 	require.Equal(t, StepStatusCompleted, t26FindSubStepStatus(t, env, "delete-tenants:10001"))
 	for _, key := range []string{
-		"weknora/10001/m.txt",
-		"weknora/10022/m22.txt",
+		"10001/m.txt",
+		"10022/m22.txt",
 	} {
 		require.False(t, te.s3.has(key), "重跑后 %s 应已删除", key)
 	}
 	for _, key := range []string{
-		"weknora/10001x/keep.txt",
-		"weknora/10022x/keep.txt",
-		"weknora/10024/keep.txt",
+		"10001x/keep.txt",
+		"10022x/keep.txt",
+		"10024/keep.txt",
 	} {
 		require.True(t, te.s3.has(key), "非目标前缀对象 %s 必须保留", key)
 	}

@@ -12,7 +12,7 @@ package singletenant
 //   objects_local_base_ok / objects_local_sample_checked
 //   objects_invalid_paths
 // apply 必须按实际使用的 store 校验主机：ConfirmStorage 为远端主机时允许 local 共存；
-// MinIO 删除前缀带 backend path_prefix 与尾斜杠（weknora/10001/）。
+// MinIO 删除前缀是 <tenant>/（带尾斜杠），不拼入 backend path_prefix（H1）。
 
 import (
 	"context"
@@ -43,14 +43,14 @@ func TestT26DryRunGroupsByStorageAndSoftDelete(t *testing.T) {
 	insertKnowledgePath(t, env, "kLdel", 10001, kbID, "local://10001/kb/gone.txt", true)
 	insertKnowledgePath(t, env, "kLmiss", 10001, kbID, "local://10001/kb/missing-active.txt", false)
 	insertKnowledgePath(t, env, "kM1", 10001, kbID,
-		"minio://"+t26MinioBucket+"/"+t26MinioPathPrefix+"/10001/kb/m.txt", false)
+		"minio://"+t26MinioBucket+"/10001/kb/m.txt", false)
 	insertKnowledgePath(t, env, "kMdel", 10001, kbID,
-		"minio://"+t26MinioBucket+"/"+t26MinioPathPrefix+"/10001/kb/mdel.txt", true)
+		"minio://"+t26MinioBucket+"/10001/kb/mdel.txt", true)
 	insertKnowledgePath(t, env, "kEmpty", 10001, kbID, "", false)
 	t26InsertResource(t, env, "rL", 10001, "local", "local://10001/res/r.bin", "res", false)
 	t26InsertResource(t, env, "rLdel", 10001, "local", "local://10001/res/gone.bin", "gone", true)
 	t26InsertResource(t, env, "rM", 10001, "minio",
-		"minio://"+t26MinioBucket+"/"+t26MinioPathPrefix+"/10001/res/rm.bin", "rm", false)
+		"minio://"+t26MinioBucket+"/10001/res/rm.bin", "rm", false)
 
 	env.DryRun = true
 	buf := &strings.Builder{}
@@ -150,7 +150,7 @@ func TestT26DryRunActiveMissingFailsClosed(t *testing.T) {
 	data, readErr := os.ReadFile(filepath.Join(te.localBase, "10001", "kb", "a.txt"))
 	require.NoError(t, readErr, "apply 被拒时 local 文件必须仍在")
 	require.Equal(t, "local-a", string(data))
-	require.True(t, te.s3.has("weknora/10001/kb/m.txt"),
+	require.True(t, te.s3.has("10001/kb/m.txt"),
 		"apply 被拒时 MinIO 对象不得删除")
 }
 
@@ -242,23 +242,23 @@ func t26SeedMixedFixture(t *testing.T, te *t26TestEnv) string {
 	insertKnowledgePath(t, te.env, "kL1", 10001, kbID, "local://10001/kb/a.txt", false)
 	insertKnowledgePath(t, te.env, "kLdel", 10001, kbID, "local://10001/kb/gone.txt", true)
 	insertKnowledgePath(t, te.env, "kM1", 10001, kbID,
-		"minio://"+t26MinioBucket+"/"+t26MinioPathPrefix+"/10001/kb/m.txt", false)
+		"minio://"+t26MinioBucket+"/10001/kb/m.txt", false)
 	insertKnowledgePath(t, te.env, "kMdel", 10001, kbID,
-		"minio://"+t26MinioBucket+"/"+t26MinioPathPrefix+"/10001/kb/mdel.txt", true)
+		"minio://"+t26MinioBucket+"/10001/kb/mdel.txt", true)
 	insertKnowledgePath(t, te.env, "kEmpty", 10001, kbID, "", false)
 	t26InsertResource(t, te.env, "rL", 10001, "local", "local://10001/res/r.bin", "r", false)
 	t26InsertResource(t, te.env, "rM", 10001, "minio",
-		"minio://"+t26MinioBucket+"/"+t26MinioPathPrefix+"/10001/res/rm.bin", "rm", false)
+		"minio://"+t26MinioBucket+"/10001/res/rm.bin", "rm", false)
 
 	for _, key := range []string{
-		"weknora/10001/kb/m.txt",
-		"weknora/10001/res/rm.bin",
-		"weknora/10001/sub/extra.txt",
-		"weknora/10001",
-		"weknora/10001x/keep.txt",
-		"weknora/100010/keep.txt",
+		"10001/kb/m.txt",
+		"10001/res/rm.bin",
+		"10001/sub/extra.txt",
 		"10001/legacy.txt",
-		"weknora/10024/keep.txt",
+		"10001",
+		"10001x/keep.txt",
+		"100010/keep.txt",
+		"10024/keep.txt",
 	} {
 		te.s3.put(key, "remote")
 	}
@@ -266,7 +266,7 @@ func t26SeedMixedFixture(t *testing.T, te *t26TestEnv) string {
 }
 
 // 1 + 2 + 3 + 5：混合 local+minio 目标按记录 scheme 分派；local 删除整段目录，
-// MinIO 删除 weknora/10001/；空路径/软删缺失不报错；兄弟前缀对象保留。
+// MinIO 删除 10001/；空路径/软删缺失不报错；兄弟前缀对象保留。
 func TestT26MixedDispatchLocalAndMinioApply(t *testing.T) {
 	te := newT26TestEnv(t, 10001)
 	env := te.env
@@ -291,15 +291,14 @@ func TestT26MixedDispatchLocalAndMinioApply(t *testing.T) {
 	}
 
 	for _, key := range te.s3.keys() {
-		require.False(t, strings.HasPrefix(key, "weknora/10001/"),
-			"MinIO 前缀 weknora/10001/ 下对象必须全部删除，残留 %s", key)
+		require.False(t, strings.HasPrefix(key, "10001/"),
+			"MinIO 前缀 10001/ 下对象必须全部删除，残留 %s", key)
 	}
 	for _, key := range []string{
-		"weknora/10001",
-		"weknora/10001x/keep.txt",
-		"weknora/100010/keep.txt",
-		"10001/legacy.txt",
-		"weknora/10024/keep.txt",
+		"10001",
+		"10001x/keep.txt",
+		"100010/keep.txt",
+		"10024/keep.txt",
 	} {
 		require.True(t, te.s3.has(key),
 			"非目标前缀对象 %s 不得删除（尾斜杠/整段边界）", key)

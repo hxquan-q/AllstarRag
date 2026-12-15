@@ -66,7 +66,7 @@ func TestT26ResumeMarkerCrossSpaceDoesNotInherit(t *testing.T) {
 	require.EqualValues(t, 1, tenantCount(t, env, 10022), "门禁失败不得删除 10022")
 	_, statErr = os.Stat(filepath.Join(te.localBase, "10001", "res", "r.bin"))
 	require.NoError(t, statErr, "门禁失败不得删除 10001 剩余本地文件")
-	require.True(t, te.s3.has("weknora/10001/kb/m.txt"),
+	require.True(t, te.s3.has("10001/kb/m.txt"),
 		"门禁失败不得删除 10001 的 MinIO 对象")
 }
 
@@ -97,7 +97,7 @@ func TestT26ResumeMarkerCrossFingerprintDoesNotInherit(t *testing.T) {
 
 	// 加入新目标 10022，删除清单指纹变化（F1 → F2）。
 	seedTenants(t, env.DB, 10022)
-	minioCfg := t26MinioConfig(t, te.minioHost, t26MinioBucket, t26MinioPathPrefix)
+	minioCfg := t26MinioConfig(t, te.minioHost, t26MinioBucket, "")
 	t26SeedBackend(t, env, "sb-10022-minio", 10022, "minio", minioCfg)
 	t26SetDefaultBackend(t, env, 10022, "sb-10022-minio")
 
@@ -117,6 +117,6 @@ func TestT26ResumeMarkerCrossFingerprintDoesNotInherit(t *testing.T) {
 	require.EqualValues(t, 1, tenantCount(t, env, 10022), "换指纹门禁失败不得删除 10022")
 	_, statErr = os.Stat(filepath.Join(te.localBase, "10001", "res", "r.bin"))
 	require.NoError(t, statErr, "门禁失败不得删除 10001 剩余本地文件")
-	require.True(t, te.s3.has("weknora/10001/kb/m.txt"),
+	require.True(t, te.s3.has("10001/kb/m.txt"),
 		"门禁失败不得删除 10001 的 MinIO 对象")
 }

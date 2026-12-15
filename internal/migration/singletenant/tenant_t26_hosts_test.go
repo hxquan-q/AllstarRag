@@ -65,7 +65,7 @@ func TestT26DryRunPrintsStorageHostsAndConsistency(t *testing.T) {
 	require.Len(t, targets, 28, "演练口径：28 个待删空间")
 	seedTenants(t, env.DB, tenantIDs...)
 
-	minioCfg := t26MinioConfig(t, minioHost, t26MinioBucket, t26MinioPathPrefix)
+	minioCfg := t26MinioConfig(t, minioHost, t26MinioBucket, "")
 	t26SeedBackend(t, env, "sb-10024-minio", 10024, "minio", minioCfg)
 	t26SetDefaultBackend(t, env, 10024, "sb-10024-minio")
 	seedModel(t, env, modelSeed{ID: "m1", TenantID: 10024, Name: "embed", Type: "embedding"})
@@ -89,14 +89,14 @@ func TestT26DryRunPrintsStorageHostsAndConsistency(t *testing.T) {
 			insertKnowledgePath(t, env, "k-10001-local", 10001, kbID,
 				"local://10001/l.txt", false)
 			insertKnowledgePath(t, env, "k-10001-minio", 10001, kbID,
-				"minio://"+t26MinioBucket+"/"+t26MinioPathPrefix+"/10001/m.txt", false)
+				"minio://"+t26MinioBucket+"/10001/m.txt", false)
 			continue
 		}
 		require.NoError(t, env.DB.Exec(
 			"UPDATE knowledge_bases SET storage_provider_config = ? WHERE id = ?",
 			`{"provider":"minio"}`, kbID).Error)
 		insertKnowledgePath(t, env, fmt.Sprintf("k-%d", id), id, kbID,
-			fmt.Sprintf("minio://%s/%s/%d/m.txt", t26MinioBucket, t26MinioPathPrefix, id), false)
+			fmt.Sprintf("minio://%s/%d/m.txt", t26MinioBucket, id), false)
 	}
 	markT18Prerequisites(t, env)
 

@@ -21,8 +21,9 @@ import (
 // （httptest 实现最小 ListObjectsV2/RemoveObjects 协议，供 MinIO 前缀边界用例）。
 const (
 	t26LocalPathPrefix = "weknora/images"
-	t26MinioPathPrefix = "weknora"
-	t26MinioBucket     = "chat-bucket"
+	// T26 H1：应用写入 MinIO 的 key 是 <tenant>/...，bucket 单独；
+	// minio://weknora/10001/... 里的 weknora 是 bucket，不是 path_prefix。
+	t26MinioBucket = "weknora"
 )
 
 type t26TestEnv struct {
@@ -48,7 +49,7 @@ func newT26TestEnv(t *testing.T, extraTenants ...uint64) *t26TestEnv {
 	ids := append([]uint64{10000, 10024}, extraTenants...)
 	seedTenants(t, env.DB, ids...)
 
-	minioCfg := t26MinioConfig(t, s3.host(), t26MinioBucket, t26MinioPathPrefix)
+	minioCfg := t26MinioConfig(t, s3.host(), t26MinioBucket, "")
 	t26SeedBackend(t, env, "sb-10024-minio", 10024, "minio", minioCfg)
 	t26SetDefaultBackend(t, env, 10024, "sb-10024-minio")
 	for _, tenantID := range extraTenants {
@@ -224,6 +225,13 @@ func (f *t26FakeS3) keys() []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// listPrefixesSeen 返回 fake S3 收到过的 ListObjects prefix（用于 H1 断言删除前缀始终 <tenant>/）。
+func (f *t26FakeS3) listPrefixesSeen() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.listPrefixes...)
 }
 
 func (f *t26FakeS3) setFailPrefix(prefix string) {
