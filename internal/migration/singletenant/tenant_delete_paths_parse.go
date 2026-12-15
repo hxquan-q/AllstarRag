@@ -39,6 +39,11 @@ func parseTargetObjectPath(raw string) parsedTargetObjectPath {
 		}
 		return parsedTargetObjectPath{Scheme: innerScheme, Rest: innerRest, BackendID: backendID}
 	}
+	if scheme == "resource" {
+		// resource://<id> 是已知非对象引用（实体在 resources.physical_path），
+		// 不计未识别也不按存储前缀删除（B2）。
+		return parsedTargetObjectPath{Scheme: scheme, Rest: rest}
+	}
 	if scheme != "local" && scheme != "minio" {
 		return parsedTargetObjectPath{Unrecognized: true}
 	}

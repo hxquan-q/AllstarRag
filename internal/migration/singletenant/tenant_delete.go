@@ -36,6 +36,7 @@ type tenantDeleteTarget struct {
 	Name           string
 	PreCounts      map[string]int64
 	Stores         []objectStoreConfig
+	EnvStore       envDefaultStoreState
 	ObjectPrefix   string
 	VectorKBIDs    []string
 	OrphanIDs      []string
@@ -192,11 +193,12 @@ func buildTenantDeletePlan(env *Env) (*tenantDeletePlan, error) {
 			}
 			target.PreCounts[table] = n
 		}
-		stores, notes, err := resolveTargetObjectStores(env, id)
+		stores, envStore, notes, err := resolveTargetObjectStores(env, id)
 		if err != nil {
 			return nil, err
 		}
 		target.Stores = stores
+		target.EnvStore = envStore
 		plan.Notes = append(plan.Notes, notes...)
 		kbIDs, err := loadTargetKnowledgeBaseIDs(env, id)
 		if err != nil {

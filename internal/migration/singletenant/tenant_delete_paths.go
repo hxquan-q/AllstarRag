@@ -28,6 +28,7 @@ type tenantObjectPathStats struct {
 	SampleChecked           int64
 	InvalidPaths            int64
 	Unrecognized            int64
+	ResourceRefs            int64
 	WalkErrors              int64
 	PathPrefixes            []string
 	ActiveMissingTenants    map[uint64]int64
@@ -62,6 +63,7 @@ func analyzeTenantObjectPaths(env *Env, plan *tenantDeletePlan) error {
 				TenantID:     target.ID,
 				MarkerState:  objectsDoneMarkerStatus,
 				MarkerDigest: plan.Digest,
+				EnvStore:     target.EnvStore,
 			})
 			continue
 		}
@@ -71,6 +73,7 @@ func analyzeTenantObjectPaths(env *Env, plan *tenantDeletePlan) error {
 		space := spaceObjectStats{
 			TenantID:    target.ID,
 			MinioStores: minioStoreViews(target.Stores),
+			EnvStore:    target.EnvStore,
 		}
 		if target.ObjectsStarted {
 			if err := fillSpaceMarkerState(env, target, plan.Digest, &space); err != nil {
@@ -262,6 +265,8 @@ func analyzeTargetRecords(
 			continue
 		}
 		switch parsed.Scheme {
+		case "resource":
+			countResourceRef(space, stats)
 		case "local":
 			countLocalRecord(record.Deleted, space, stats)
 			analyzeLocalObjectPath(record, parsed, target.ID, refs, storeConfigured, space, stats)
@@ -272,6 +277,11 @@ func analyzeTargetRecords(
 			}
 		}
 	}
+}
+
+func countResourceRef(space *spaceObjectStats, stats *tenantObjectPathStats) {
+	stats.ResourceRefs++
+	space.ResourceRefs++
 }
 
 func hasLocalStore(stores []objectStoreConfig) bool {

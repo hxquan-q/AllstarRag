@@ -23,10 +23,12 @@ type spaceObjectStats struct {
 	InvalidPaths        int64
 	MinioRecords        int64
 	Unrecognized        int64
+	ResourceRefs        int64
 	MarkerState         string
 	MarkerDigest        string
 	MarkerLocalFiles    int64
 	MinioStores         []minioStoreView
+	EnvStore            envDefaultStoreState
 	InvalidSamples      []objectPathSample
 	UnrecognizedSamples []objectPathSample
 }
@@ -87,6 +89,9 @@ func (s tenantObjectPathStats) notes() []string {
 			"[objects] 非法路径 %d 条（越界/绝对路径/符号链接逃逸/minio bucket 或前缀不匹配）；"+
 				"未识别路径 %d 条（未知 scheme/旧绝对路径）；apply 将拒绝",
 			s.InvalidPaths, s.Unrecognized),
+		fmt.Sprintf(
+			"[objects] resource:// 非对象引用 %d 条（实体在 resources.physical_path，resources 随空间删除）",
+			s.ResourceRefs),
 	}
 	if s.WalkErrors > 0 {
 		notes = append(notes, fmt.Sprintf(
@@ -103,9 +108,29 @@ func (s tenantObjectPathStats) notes() []string {
 			"[objects] space=%d local_dirs=%d local_files=%d 整段目录",
 			space.TenantID, space.LocalDirs, space.LocalFiles))
 		notes = append(notes, space.minioNotes()...)
+		notes = append(notes, space.envStoreNotes()...)
 		notes = append(notes, space.pathFindingNotes()...)
 	}
 	return notes
+}
+
+// envStoreNotes 逐空间输出 env 默认 store 已纳入/未纳入及原因（B1）。
+func (space spaceObjectStats) envStoreNotes() []string {
+	status := "未纳入"
+	if space.EnvStore.Included {
+		status = "已纳入"
+	}
+	bucket := space.EnvStore.Bucket
+	if bucket == "" {
+		bucket = "(未配置)"
+	}
+	host := space.EnvStore.Host
+	if host == "" {
+		host = "(未配置)"
+	}
+	return []string{fmt.Sprintf(
+		"[objects] space=%d env 默认 store 状态=%s（bucket=%s host=%s；原因：%s）",
+		space.TenantID, status, bucket, host, space.EnvStore.Reason)}
 }
 
 // resumeNotes 逐空间输出 marker/objects-done 状态与被豁免缺失条数（N-M4）。
@@ -181,4 +206,5 @@ func addObjectPathCounts(counts map[string]int64, stats tenantObjectPathStats) {
 	counts["objects_local_sample_checked"] = stats.SampleChecked
 	counts["objects_invalid_paths"] = stats.InvalidPaths
 	counts["objects_unrecognized"] = stats.Unrecognized
+	counts["objects_resource_refs"] = stats.ResourceRefs
 }

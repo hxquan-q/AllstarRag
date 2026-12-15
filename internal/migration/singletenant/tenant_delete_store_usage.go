@@ -23,20 +23,21 @@ type targetStoreUsage struct {
 // 目标空间没有任何可用后端时才用环境回落。
 func resolveTargetObjectStores(
 	env *Env, tenantID uint64,
-) ([]objectStoreConfig, []string, error) {
+) ([]objectStoreConfig, envDefaultStoreState, []string, error) {
+	emptyState := envDefaultStoreState{}
 	var backends []types.StorageBackend
 	if exists, err := tableExists(env, "storage_backends"); err != nil {
-		return nil, nil, err
+		return nil, emptyState, nil, err
 	} else if exists {
 		loaded, err := loadStorageBackends(env.DB)
 		if err != nil {
-			return nil, nil, err
+			return nil, emptyState, nil, err
 		}
 		backends = loaded
 	}
 	usage, err := loadTargetStoreUsage(env, tenantID)
 	if err != nil {
-		return nil, nil, err
+		return nil, emptyState, nil, err
 	}
 	var selected []types.StorageBackend
 	for _, backend := range backends {
@@ -64,6 +65,10 @@ func resolveTargetObjectStores(
 		out = append(out, config)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].dedupeKey() < out[j].dedupeKey() })
+	out, envStore, err := attachEnvDefaultMinioStore(env, tenantID, out)
+	if err != nil {
+		return nil, emptyState, nil, err
+	}
 	for _, config := range out {
 		if config.Provider == "local" || config.Provider == "minio" {
 			continue
@@ -71,7 +76,7 @@ func resolveTargetObjectStores(
 		notes = append(notes, fmt.Sprintf(
 			"[warn] 存储 %s 不支持按前缀列举删除；delete-tenants 会拒绝删除该空间", config.Provider))
 	}
-	return out, notes, nil
+	return out, envStore, notes, nil
 }
 
 // backendUsedByTarget 判定一个 active 后端是否属于目标空间实际使用的 store。
