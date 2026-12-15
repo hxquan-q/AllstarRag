@@ -350,8 +350,9 @@ func pathWithinDir(root, candidate string) bool {
 	return candidate == root || strings.HasPrefix(candidate, root+string(filepath.Separator))
 }
 
-// gateTargetObjectPaths 是 apply 的对象路径门禁：本地根不可用、非法路径、
-// active 记录缺失都 fail-closed 拒绝删除（dry-run 也预跑并输出条目）。
+// gateTargetObjectPaths 是 apply 的对象路径门禁：本地根不可用、非法路径
+// 都 fail-closed 拒绝删除。active 记录缺失由 dry-run gate 单独判定
+// （部分失败重跑时文件可能已被上一轮清掉，需允许收敛）。
 func gateTargetObjectPaths(plan *tenantDeletePlan) error {
 	stats := plan.ObjectPaths
 	if stats.LocalBaseIssues > 0 {
@@ -362,9 +363,15 @@ func gateTargetObjectPaths(plan *tenantDeletePlan) error {
 		return fmt.Errorf("存在非法本地存储路径 %d 条（路径越界/绝对路径/符号链接逃逸）",
 			stats.InvalidPaths)
 	}
-	if stats.LocalActiveMissing > 0 {
-		return fmt.Errorf("active 记录缺失 %d 条（对应文件不存在，fail-closed）",
-			stats.LocalActiveMissing)
+	return nil
+}
+
+// gateDryRunActiveMissing 是 dry-run 的 fail-closed 判定：active 记录对应
+// 文件缺失时 apply 将 FAIL，不提供仅提示或显式覆盖。
+func gateDryRunActiveMissing(plan *tenantDeletePlan) error {
+	missing := plan.ObjectPaths.LocalActiveMissing
+	if missing > 0 {
+		return fmt.Errorf("active 记录缺失 %d 条（对应文件不存在，fail-closed）", missing)
 	}
 	return nil
 }

@@ -35,7 +35,7 @@ func (c objectStoreConfig) host() string {
 	endpoint := strings.TrimSpace(c.Endpoint)
 	endpoint = strings.TrimPrefix(endpoint, "https://")
 	endpoint = strings.TrimPrefix(endpoint, "http://")
-	if index := strings.IndexAny(endpoint, "/:"); index > 0 {
+	if index := strings.Index(endpoint, "/"); index > 0 {
 		endpoint = endpoint[:index]
 	}
 	return endpoint
