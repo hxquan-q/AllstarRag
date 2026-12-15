@@ -181,11 +181,12 @@ func t26FindSubStepStatus(t *testing.T, env *Env, step string) string {
 
 // t26FakeS3 是最小 S3 兼容 fake：ListObjectsV2（按 prefix 过滤）与批量删除。
 type t26FakeS3 struct {
-	server *httptest.Server
-	bucket string
+	server  *httptest.Server
+	bucket  string
+	buckets map[string]bool
 
 	mu           sync.Mutex
-	objects      map[string]string
+	objects      map[string]map[string]string
 	listPrefixes []string
 	deletedKeys  []string
 	failPrefix   string
@@ -193,7 +194,11 @@ type t26FakeS3 struct {
 
 func newT26FakeS3(t *testing.T, bucket string) *t26FakeS3 {
 	t.Helper()
-	fake := &t26FakeS3{bucket: bucket, objects: map[string]string{}}
+	fake := &t26FakeS3{
+		bucket:  bucket,
+		buckets: map[string]bool{bucket: true},
+		objects: map[string]map[string]string{bucket: {}},
+	}
 	fake.server = httptest.NewServer(http.HandlerFunc(fake.serve))
 	t.Cleanup(fake.server.Close)
 	return fake
@@ -203,24 +208,54 @@ func (f *t26FakeS3) host() string {
 	return strings.TrimPrefix(f.server.URL, "http://")
 }
 
-func (f *t26FakeS3) put(key, content string) {
+// addBucket 让 fake S3 多服务一个 bucket（供 B1 跨 bucket 删除用例）。
+func (f *t26FakeS3) addBucket(bucket string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.objects[key] = content
+	f.buckets[bucket] = true
+	f.objectsForBucketLocked(bucket)
+}
+
+func (f *t26FakeS3) objectsForBucketLocked(bucket string) map[string]string {
+	objs, ok := f.objects[bucket]
+	if !ok {
+		objs = map[string]string{}
+		f.objects[bucket] = objs
+	}
+	return objs
+}
+
+func (f *t26FakeS3) put(key, content string) {
+	f.putInBucket(f.bucket, key, content)
+}
+
+func (f *t26FakeS3) putInBucket(bucket, key, content string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.buckets[bucket] = true
+	f.objectsForBucketLocked(bucket)[key] = content
 }
 
 func (f *t26FakeS3) has(key string) bool {
+	return f.hasInBucket(f.bucket, key)
+}
+
+func (f *t26FakeS3) hasInBucket(bucket, key string) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	_, ok := f.objects[key]
+	_, ok := f.objects[bucket][key]
 	return ok
 }
 
 func (f *t26FakeS3) keys() []string {
+	return f.keysInBucket(f.bucket)
+}
+
+func (f *t26FakeS3) keysInBucket(bucket string) []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	out := make([]string, 0, len(f.objects))
-	for key := range f.objects {
+	out := make([]string, 0, len(f.objects[bucket]))
+	for key := range f.objects[bucket] {
 		out = append(out, key)
 	}
 	sort.Strings(out)
@@ -246,7 +281,10 @@ func (f *t26FakeS3) serve(w http.ResponseWriter, r *http.Request) {
 	if index := strings.Index(trimmed, "/"); index >= 0 {
 		bucket, key = trimmed[:index], trimmed[index+1:]
 	}
-	if bucket != f.bucket {
+	f.mu.Lock()
+	allowed := f.buckets[bucket]
+	f.mu.Unlock()
+	if !allowed {
 		t26S3Error(w, http.StatusNotFound, "NoSuchBucket", "NoSuchBucket")
 		return
 	}
@@ -260,19 +298,19 @@ func (f *t26FakeS3) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if key == "" {
-			f.serveList(w, query.Get("prefix"))
+			f.serveList(w, bucket, query.Get("prefix"))
 			return
 		}
 	}
 	if r.Method == http.MethodPost && key == "" {
 		if _, ok := query["delete"]; ok {
-			f.serveDelete(w, r)
+			f.serveDelete(w, r, bucket)
 			return
 		}
 	}
 	if r.Method == http.MethodDelete && key != "" {
 		f.mu.Lock()
-		delete(f.objects, key)
+		delete(f.objectsForBucketLocked(bucket), key)
 		f.deletedKeys = append(f.deletedKeys, key)
 		f.mu.Unlock()
 		w.WriteHeader(http.StatusNoContent)
@@ -285,12 +323,13 @@ func (f *t26FakeS3) serve(w http.ResponseWriter, r *http.Request) {
 	t26S3Error(w, http.StatusBadRequest, "InvalidRequest", "unsupported request")
 }
 
-func (f *t26FakeS3) serveList(w http.ResponseWriter, prefix string) {
+func (f *t26FakeS3) serveList(w http.ResponseWriter, bucket, prefix string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.listPrefixes = append(f.listPrefixes, prefix)
+	objs := f.objectsForBucketLocked(bucket)
 	keys := make([]string, 0)
-	for key := range f.objects {
+	for key := range objs {
 		if strings.HasPrefix(key, prefix) {
 			keys = append(keys, key)
 		}
@@ -302,12 +341,12 @@ func (f *t26FakeS3) serveList(w http.ResponseWriter, prefix string) {
 	fmt.Fprintf(&body,
 		`<Name>%s</Name><Prefix>%s</Prefix><KeyCount>%d</KeyCount>`+
 			`<MaxKeys>1000</MaxKeys><IsTruncated>false</IsTruncated>`,
-		t26XMLEscape(f.bucket), t26XMLEscape(prefix), len(keys))
+		t26XMLEscape(bucket), t26XMLEscape(prefix), len(keys))
 	for _, key := range keys {
 		fmt.Fprintf(&body,
 			`<Contents><Key>%s</Key><LastModified>2026-01-01T00:00:00.000Z</LastModified>`+
 				`<ETag>"%s"</ETag><Size>%d</Size><StorageClass>STANDARD</StorageClass></Contents>`,
-			t26XMLEscape(key), strings.Repeat("0", 32), len(f.objects[key]))
+			t26XMLEscape(key), strings.Repeat("0", 32), len(objs[key]))
 	}
 	body.WriteString(`</ListBucketResult>`)
 	w.Header().Set("Content-Type", "application/xml")
@@ -315,7 +354,7 @@ func (f *t26FakeS3) serveList(w http.ResponseWriter, prefix string) {
 	_, _ = io.WriteString(w, body.String())
 }
 
-func (f *t26FakeS3) serveDelete(w http.ResponseWriter, r *http.Request) {
+func (f *t26FakeS3) serveDelete(w http.ResponseWriter, r *http.Request, bucket string) {
 	payload, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
 	if err != nil {
 		t26S3Error(w, http.StatusBadRequest, "InvalidRequest", err.Error())
@@ -340,8 +379,9 @@ func (f *t26FakeS3) serveDelete(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	objs := f.objectsForBucketLocked(bucket)
 	for _, object := range request.Objects {
-		delete(f.objects, object.Key)
+		delete(objs, object.Key)
 		f.deletedKeys = append(f.deletedKeys, object.Key)
 	}
 	f.mu.Unlock()
