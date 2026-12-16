@@ -1,7 +1,7 @@
 <template>
   <div class="platform-account">
     <t-radio-group v-model="mode" variant="default-filled" class="platform-account__modes">
-      <t-radio-button value="provision">{{ t('userManagement.accountTools.provision') }}</t-radio-button>
+      <t-radio-button v-if="!authStore.singleTenant" value="provision">{{ t('userManagement.accountTools.provision') }}</t-radio-button>
       <t-radio-button value="platformUser">{{ t('userManagement.accountTools.platformUser') }}</t-radio-button>
     </t-radio-group>
 
@@ -61,6 +61,7 @@ import { useI18n } from 'vue-i18n'
 import { MessagePlugin, type FormInstanceFunctions, type FormRule } from 'tdesign-vue-next'
 import { provisionOwnerSpace, resolveUserManagementError } from '@/api/user-management'
 import { createSystemUser, listAllUsers } from '@/api/system'
+import { useAuthStore } from '@/stores/auth'
 
 type PlatformMode = 'provision' | 'platformUser'
 
@@ -68,8 +69,10 @@ const props = defineProps<{ visible: boolean }>()
 const emit = defineEmits<{ completed: []; close: [] }>()
 
 const { t } = useI18n()
+const authStore = useAuthStore()
 const formRef = ref<FormInstanceFunctions | null>(null)
-const mode = ref<PlatformMode>('provision')
+// C10：单租户下没有「开通空间」能力（必然 403），默认落到平台账号模式。
+const mode = ref<PlatformMode>(authStore.singleTenant ? 'platformUser' : 'provision')
 const submitting = ref(false)
 const resultText = ref('')
 const resultLabel = ref('')
@@ -81,7 +84,11 @@ const form = reactive({
 
 const description = computed(() => {
   if (mode.value === 'provision') return t('userManagement.dialogs.provisionBody')
-  return t('userManagement.accountTools.platformUserDesc')
+  // 单租户下新建的平台账号会作为游客加入本系统（单租户注册/建号口径），
+  // 不再是「不属于任何空间」的账号。
+  return authStore.singleTenant
+    ? t('singleTenant.userManagement.platformUserDesc')
+    : t('userManagement.accountTools.platformUserDesc')
 })
 
 function emailRules(required: boolean): FormRule[] {
@@ -142,6 +149,11 @@ watch(() => props.visible, (visible) => {
 watch(mode, () => {
   resetForm()
   formRef.value?.clearValidate?.()
+})
+
+// 单租户开关迟到翻转时，把必然 403 的开通空间模式切回平台账号模式。
+watch(() => authStore.singleTenant, (enabled) => {
+  if (enabled && mode.value === 'provision') mode.value = 'platformUser'
 })
 
 function errorText(error: unknown): string {

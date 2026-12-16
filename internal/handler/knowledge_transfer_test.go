@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Tencent/WeKnora/internal/application/access"
 	"github.com/Tencent/WeKnora/internal/config"
 	"github.com/Tencent/WeKnora/internal/middleware"
 	"github.com/Tencent/WeKnora/internal/types"
@@ -43,6 +44,9 @@ func transferHandlerRouter(scope *types.TenantAPIKeyScope) *gin.Engine {
 			types.Caller{TenantID: 7, UserID: "user", Role: types.TenantRoleContributor},
 		)
 		ctx = types.WithExecutionTenant(ctx, 7)
+		// 本组用例验证复制/移动准入与权限位，不验证 KB 读 ACL；
+		// 补请求解析器，避免同租户读路径在没有 middleware 的测试 router 里 fail-closed。
+		ctx = access.WithKBReadACL(ctx, sameTenantAllowHandlerACL{})
 		if scope != nil {
 			ctx = types.WithTenantAPIKeyScope(ctx, *scope)
 		}

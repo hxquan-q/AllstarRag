@@ -55,6 +55,7 @@ import type { YunzhijiaPreviewResult } from '@/api/system/yunzhijia'
 const props = defineProps<{
   visible: boolean
   result: YunzhijiaPreviewResult | null
+  singleTenant?: boolean
 }>()
 
 const anomalyList = computed(() => props.result?.anomalies ?? [])
@@ -63,12 +64,20 @@ const emit = defineEmits<{ close: [] }>()
 
 const { t, te } = useI18n()
 
-const stats = [
+const STATS = [
   { key: 'active_count', labelKey: 'system.globalSettings.yunzhijiaSync.previewActive' },
   { key: 'inactive_count', labelKey: 'system.globalSettings.yunzhijiaSync.previewInactive' },
   { key: 'tenant_default_count', labelKey: 'system.globalSettings.yunzhijiaSync.previewTenantDefault' },
   { key: 'tenant_hr_count', labelKey: 'system.globalSettings.yunzhijiaSync.previewTenantHR' },
+  { key: 'new_group_count', labelKey: 'system.globalSettings.yunzhijiaSync.previewNewGroups' },
+  { key: 'transferred_count', labelKey: 'system.globalSettings.yunzhijiaSync.previewTransferred' },
 ] as const
+
+// 单租户下「人力系统员工」恒为 0，且「人力系统」易被误读成外部 HR 软件：
+// 隐藏该统计；多租户保留（L7）。
+const stats = computed(() =>
+  props.singleTenant ? STATS.filter((item) => item.key !== 'tenant_hr_count') : STATS,
+)
 
 const columns = computed(() => [
   { colKey: 'kind', title: t('system.globalSettings.yunzhijiaSync.anomalyColumns.kind'), width: 140 },

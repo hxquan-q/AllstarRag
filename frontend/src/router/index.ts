@@ -2,6 +2,7 @@ import { createRouter, createWebHistory } from 'vue-router'
 import { defineComponent } from 'vue'
 import type { RouteLocationNormalized } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
+import { useCapabilitiesStore } from '@/stores/capabilities'
 import { useDeploymentCapabilitiesStore } from '@/stores/deploymentCapabilities'
 import { autoSetup, userInfoFromApi } from '@/api/auth'
 import type { DeploymentCapabilityKey } from '@/config/deploymentCapabilities'
@@ -18,7 +19,7 @@ import {
   isCustomerViewer,
   normalizeSettingsSection as normalizeCustomerSettingsSection,
 } from '@/config/customerAccess'
-
+import { installSingleTenantRouteGuard } from './singleTenantGuard'
 /** Lite /桌面 WebView 硬刷新时可能只打开 `/`，用 session 记住上次页面以便恢复 */
 const LITE_LAST_PATH_KEY = 'weknora_lite_last_path'
 
@@ -271,7 +272,7 @@ const router = createRouter({
     }] : []),
   ],
 });
-
+installSingleTenantRouteGuard(router)
 // 持久化 auto-setup / login 返回的认证信息到 store
 function persistLoginResponse(authStore: ReturnType<typeof useAuthStore>, response: any) {
   const activeTenant = response.active_tenant || response.tenant
@@ -385,6 +386,31 @@ router.beforeEach(async (to, from, next) => {
     return
   }
 
+  // D3：系统管理员没有成员记录时仍要能到达系统设置（只放行约定路径）。
+  // L1：豁免只认系统管理员；跨空间超管在单租户下不是后端 E3 的豁免主体。
+  // L-F1/M1F：豁免只在单租户外壳开启时生效；外壳关闭时后端 E3 窄放行会 409，
+  // 必须维持旧行为（送回引导页）。
+  const isAdminSystemSettingsPath = () =>
+    to.path === '/platform/settings' && to.query.section === 'system-global'
+    && authStore.isSystemAdmin
+
+  // F-M2：冷启动 /auth/me 失败时 authStore.singleTenant 停在默认 false。对这一条
+  // 窄路径先用能力投影解析未知的外壳状态（与 singleTenantGuard 的 D5 回落同口径），
+  // 确认开启才放行；已确认关闭（loaded=true 且 singleTenant=false）仍回 onboarding。
+  const allowAdminSystemSettings = async (): Promise<boolean> => {
+    if (!isAdminSystemSettingsPath()) return false
+    // F2：已有有效空间时这条豁免不影响放行结果，不要为了能力请求白等。
+    if (authStore.hasValidTenant) return false
+    if (authStore.singleTenant === true) return true
+    // F1：/auth/me 已显式投影多空间时先尊重权威投影，不再用旧能力缓存反向放行。
+    if (authStore.singleTenantProjected === true) return false
+    const capabilitiesStore = useCapabilitiesStore()
+    if (!capabilitiesStore.loaded) {
+      await capabilitiesStore.refresh()
+    }
+    return capabilitiesStore.singleTenant === true
+  }
+
   // 检查用户认证状态
   if (to.meta.requiresAuth !== false) {
     if (!authStore.isLoggedIn) {
@@ -392,6 +418,7 @@ router.beforeEach(async (to, from, next) => {
       if (restored) {
         next(
           !authStore.hasValidTenant && to.meta.requiresTenant !== false
+            && !(await allowAdminSystemSettings())
             ? '/onboarding/workspace'
             : to.fullPath,
         )
@@ -418,7 +445,9 @@ router.beforeEach(async (to, from, next) => {
     }
   }
 
-  if (to.meta.requiresTenant !== false && !authStore.hasValidTenant) {
+  // D3：系统管理员/跨租户超管没有成员记录时仍要能到达系统设置（只放行约定路径）。
+  const adminSystemSettings = await allowAdminSystemSettings()
+  if (to.meta.requiresTenant !== false && !authStore.hasValidTenant && !adminSystemSettings) {
     next('/onboarding/workspace')
     return
   }

@@ -78,7 +78,11 @@ import { listUsers, resolveUserManagementError } from '@/api/user-management'
 import { auditActionLabel } from '@/i18n/auditActionLabel'
 import { AUDIT_ACTION_I18N_ROOTS, OPERATION_LOG_AUDIT_ACTIONS } from '@/i18n/auditActionRegistry'
 
-const props = defineProps<{ tenantId: number | null | undefined }>()
+const props = defineProps<{
+  tenantId: number | null | undefined
+  /** 单租户外壳：角色名切到「拥有者」。 */
+  singleTenant?: boolean
+}>()
 
 const { t, tm, locale } = useI18n()
 
@@ -100,8 +104,14 @@ const actionFilter = ref<string>('')
 const keyword = ref('')
 const userNames = ref<Record<string, string>>({})
 
-const actionLabel = (action: string) =>
-  auditActionLabel({ tm }, AUDIT_ACTION_I18N_ROOTS.tenantMember, action)
+const actionLabel = (action: string) => {
+  // 单租户下角色口径统一为「主管理员」，交接动作跟着改口径；多空间仍显示
+  // 「交接所有权」，其它动作两种模式都用同一套成员动作文案。
+  if (props.singleTenant && action === 'rbac.owner_transferred') {
+    return tm('singleTenant.tenantMember.audit.action.ownerTransferred')
+  }
+  return auditActionLabel({ tm }, AUDIT_ACTION_I18N_ROOTS.tenantMember, action)
+}
 
 // 本人/系统自动加入，与管理员手动添加区分：
 // 1) 操作人=目标（自邀请、接受邀请自助加入等）；
@@ -172,7 +182,9 @@ function roleDiff(row: AuditLog): string {
 // 角色变更记录的反向映射（T08）：只按 空间拥有者/普通管理员/游客 三档显示，
 // admin 之外的残余角色（如迁移前的 contributor）归并到普通管理员。
 function roleLabel(role: string): string {
-  if (role === 'owner') return t('userManagement.roles.owner')
+  if (role === 'owner') {
+    return props.singleTenant ? t('singleTenant.role.owner') : t('userManagement.roles.owner')
+  }
   if (role === 'viewer') return t('userManagement.roles.viewer')
   return t('userManagement.roles.admin')
 }

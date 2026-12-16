@@ -6,7 +6,7 @@ import { resolveAgentPrompt } from '@/api/mcp-service'
 import { PageFillError, type PageTextEdit } from './pageText'
 import { activateTab, currentLocation, readFieldText, snapshotPage } from './pageSnapshot'
 import { fillPage, undoFill } from './pageFill'
-import { pageLinkLocation, type AssistantPageLink, type PageLinkLocation } from './assistantPageLink'
+import { pageLinkLocation, type AssistantPageLink, type PageLinkLocation, type PageLinkLocationOptions } from './assistantPageLink'
 import { hasUnsavedChanges } from './unsavedChanges'
 
 /** Moves the app to another page; the router in practice. */
@@ -69,8 +69,11 @@ function settle(): Promise<void> {
 
 async function navigate(
   target: NonNullable<PageActionPrompt['request']>['target'], navigator?: PageNavigator,
+  options?: PageLinkLocationOptions,
 ): Promise<PageActionResponse> {
-  const location = target && pageLinkLocation({ ...target, display_type: 'open_page', label: '' } as AssistantPageLink)
+  const location = target && pageLinkLocation(
+    { ...target, display_type: 'open_page', label: '' } as AssistantPageLink, options,
+  )
   if (!location || !navigator) return { error: `this page cannot be opened from here` }
   // Leaving would throw the user's edits away; they get the button instead.
   if (hasUnsavedChanges()) return { stayed: true }
@@ -107,10 +110,13 @@ function claim(id: string): boolean {
   return true
 }
 
-async function act(prompt: PageActionPrompt, key: string, navigator?: PageNavigator): Promise<PageActionResponse> {
+async function act(
+  prompt: PageActionPrompt, key: string, navigator?: PageNavigator,
+  options?: PageLinkLocationOptions,
+): Promise<PageActionResponse> {
   const request = prompt.request || {}
   try {
-    if (request.action === 'navigate') return await navigate(request.target, navigator)
+    if (request.action === 'navigate') return await navigate(request.target, navigator, options)
     if (request.action === 'read') {
       return request.ref
         ? readFieldText(request.ref, request.start_line || 1, request.line_count || 200)
@@ -142,6 +148,7 @@ export type PageAccessState = 'enabled' | 'disabled' | 'unavailable'
 /** Handles one page_action prompt, without looking at the page unless enabled. */
 export async function respondToPageAction(
   prompt: PageActionPrompt, access: PageAccessState, navigator?: PageNavigator,
+  options?: PageLinkLocationOptions,
 ): Promise<void> {
   const id = prompt.pending_id
   if (!id || !claim(id)) return
@@ -149,7 +156,7 @@ export async function respondToPageAction(
   if (age > (prompt.timeout_seconds || 0) + STALE_AFTER_SECONDS) return
   const key = prompt.tool_call_id || id
   const response: PageActionResponse =
-    access === 'enabled' ? await act(prompt, key, navigator)
+    access === 'enabled' ? await act(prompt, key, navigator, options)
       : access === 'disabled' ? { declined: true }
         : { error: 'the chat fills the window, there is no page open beside it' }
   try {

@@ -48,6 +48,15 @@
     <p v-if="previewing" class="yzj-sync__muted yzj-sync__hint">
       {{ t('system.globalSettings.yunzhijiaSync.previewHint') }}
     </p>
+    <p
+      v-if="syncResult"
+      class="yzj-sync__muted yzj-sync__hint"
+    >
+      {{ t('system.globalSettings.yunzhijiaSync.manualSyncSummary', {
+        groups: syncResult.created_group_count,
+        transferred: syncResult.transferred_count,
+      }) }}
+    </p>
 
     <t-alert
       v-if="status && !status.enabled"
@@ -81,108 +90,62 @@
         </div>
       </dl>
 
+      <YunzhijiaGroupOverview v-if="groups.length > 0" :groups="groups" />
+      <p v-else-if="groupLoadFailed" class="yzj-sync__muted yzj-sync__hint">
+        {{ t('system.globalSettings.yunzhijiaSync.groupsLoadFailed') }}
+      </p>
+
       <!-- 异常 / 禁止重建 分段切换，同一时间只展示一张表。 -->
       <div class="yzj-sync__section">
         <YunzhijiaModeTabs
           v-model="tableMode"
-          :anomalies="anomalies.length"
-          :blocked="blocked.length"
+          :anomalies="anomalies"
+          :blocked="blocked"
+          :user-names="userNames"
+          :busy="busy"
+          :unblocking-open-id="unblockingOpenId"
+          @unblock="onUnblock"
         />
-
-        <template v-if="tableMode === 'anomalies'">
-          <t-table
-            v-if="anomalies.length > 0"
-            class="yzj-sync__table"
-            :data="anomalies"
-            :columns="anomalyColumns"
-            :pagination="anomalyPagination"
-            size="medium"
-            hover
-          >
-            <template #kind="{ row }">
-              <t-tag size="small" variant="light" :theme="anomalyTagTheme(row.kind)">
-                {{ enumLabel('anomalyKinds', row.kind) }}
-              </t-tag>
-            </template>
-            <template #name="{ row }">{{ row.name || '—' }}</template>
-            <template #detail="{ row }">
-              <span class="yzj-sync__ellipsis" :title="row.detail || ''">{{ row.detail || '—' }}</span>
-            </template>
-          </t-table>
-          <t-empty v-else :description="t('system.globalSettings.yunzhijiaSync.anomaliesEmpty')" />
-        </template>
-
-        <template v-else>
-          <t-table
-            v-if="blocked.length > 0"
-            class="yzj-sync__table"
-            :data="blocked"
-            :columns="blockedColumns"
-            row-key="open_id"
-            :pagination="blockedPagination"
-            size="medium"
-            hover
-          >
-            <template #name="{ row }">
-              <div class="yzj-sync__person">
-                <span>{{ row.name || '—' }}</span>
-                <span class="yzj-sync__muted yzj-sync__mono">{{ row.open_id }}</span>
-              </div>
-            </template>
-            <template #department="{ row }">{{ row.department || '—' }}</template>
-            <template #blocked_at="{ row }">{{ formatTime(row.blocked_at) }}</template>
-            <template #blocked_by="{ row }">{{ displayUser(row.blocked_by) }}</template>
-            <template #actions="{ row }">
-              <t-popconfirm
-                :content="t('system.globalSettings.yunzhijiaSync.unblockConfirm', { name: row.name })"
-                theme="warning"
-                placement="left"
-                :confirm-btn="{ content: t('system.globalSettings.yunzhijiaSync.unblock'), theme: 'danger' }"
-                :cancel-btn="t('common.cancel')"
-                @confirm="onUnblock(row)"
-              >
-                <t-button
-                  variant="text"
-                  size="small"
-                  :loading="unblockingOpenId === row.open_id"
-                  :disabled="busy"
-                >
-                  {{ t('system.globalSettings.yunzhijiaSync.unblock') }}
-                </t-button>
-              </t-popconfirm>
-            </template>
-          </t-table>
-          <t-empty v-else :description="t('system.globalSettings.yunzhijiaSync.blockedEmpty')" />
-        </template>
       </div>
     </template>
 
     <YunzhijiaPreviewDialog
       :visible="previewResult !== null"
       :result="previewResult"
+      :single-tenant="singleTenant"
       @close="previewResult = null"
     />
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { listUsers } from '@/api/user-management'
 import {
   getYunzhijiaSyncStatus,
+  listPermissionGroups,
   previewYunzhijiaSync,
   runYunzhijiaSync,
   unblockYunzhijiaEmployee,
+  type PermissionGroupSummary,
   type YunzhijiaAdminStatus,
   type YunzhijiaBlockedEmployee,
   type YunzhijiaPreviewResult,
+  type YunzhijiaSyncRun,
 } from '@/api/system/yunzhijia'
 import YunzhijiaPreviewDialog from './YunzhijiaPreviewDialog.vue'
 import YunzhijiaModeTabs from './YunzhijiaModeTabs.vue'
 
-const props = defineProps<{ tenantId?: number | null }>()
+// 权限组概览只在有数据时渲染，按需加载以减小同步面板首屏体积。
+// 概览是只读次要信息：分块加载失败时留空继续，不拖垮整个同步面板。
+const YunzhijiaGroupOverview = defineAsyncComponent({
+  loader: () => import('./YunzhijiaGroupOverview.vue'),
+  errorComponent: { name: 'YunzhijiaGroupOverviewFallback', render: () => null },
+})
+
+const props = defineProps<{ tenantId?: number | null; singleTenant?: boolean }>()
 
 const { t, te, locale } = useI18n()
 
@@ -195,20 +158,13 @@ const syncing = ref(false)
 const unblockingOpenId = ref<string | null>(null)
 const loadError = ref('')
 const tableMode = ref<'anomalies' | 'blocked'>('anomalies')
+const groups = ref<PermissionGroupSummary[]>([])
+const groupLoadFailed = ref(false)
+const syncResult = ref<YunzhijiaSyncRun | null>(null)
 
 const latest = computed(() => status.value?.latest ?? null)
 const anomalies = computed(() => latest.value?.anomalies ?? [])
 const blocked = computed(() => status.value?.blocked ?? [])
-const anomalyPagination = computed(() => ({
-  defaultCurrent: 1,
-  defaultPageSize: 10,
-  total: anomalies.value.length,
-}))
-const blockedPagination = computed(() => ({
-  defaultCurrent: 1,
-  defaultPageSize: 10,
-  total: blocked.value.length,
-}))
 const busy = computed(() => loading.value || previewing.value || syncing.value)
 const isRunning = computed(() => latest.value?.status === 'running')
 
@@ -221,24 +177,6 @@ const countFields = [
   { key: 'migrated_count', labelKey: 'system.globalSettings.yunzhijiaSync.fields.migratedCount' },
   { key: 'anomaly_count', labelKey: 'system.globalSettings.yunzhijiaSync.fields.anomalyCount' },
 ] as const
-
-const anomalyColumns = computed(() => [
-  { colKey: 'kind', title: t('system.globalSettings.yunzhijiaSync.anomalyColumns.kind'), width: 140 },
-  { colKey: 'name', title: t('system.globalSettings.yunzhijiaSync.anomalyColumns.name'), width: 160, ellipsis: true },
-  { colKey: 'detail', title: t('system.globalSettings.yunzhijiaSync.anomalyColumns.detail'), ellipsis: true },
-])
-
-const blockedColumns = computed(() => [
-  { colKey: 'name', title: t('system.globalSettings.yunzhijiaSync.blockedColumns.name'), width: 200, ellipsis: true },
-  { colKey: 'department', title: t('system.globalSettings.yunzhijiaSync.blockedColumns.department'), width: 160, ellipsis: true },
-  { colKey: 'blocked_at', title: t('system.globalSettings.yunzhijiaSync.blockedColumns.blockedAt'), width: 180 },
-  { colKey: 'blocked_by', title: t('system.globalSettings.yunzhijiaSync.blockedColumns.blockedBy'), width: 160, ellipsis: true },
-  { colKey: 'actions', title: t('system.globalSettings.yunzhijiaSync.blockedColumns.actions'), width: 90 },
-])
-
-function anomalyTagTheme(kind: string): 'warning' | 'default' {
-  return kind === 'duplicate_name' || kind === 'provision_failed' ? 'warning' : 'default'
-}
 
 function enumLabel(group: 'triggers' | 'statuses' | 'anomalyKinds', value: string): string {
   const path = `system.globalSettings.yunzhijiaSync.${group}.${value}`
@@ -260,15 +198,24 @@ async function loadUserNames(tenantId: number) {
   }
 }
 
-function displayUser(userId?: string): string {
-  if (!userId) return '—'
-  return userNames.value[userId] || userId
+// 权限组概览只读展示；拉取失败不阻塞同步状态，用一行提示告知。
+async function loadGroups(tenantId: number) {
+  groupLoadFailed.value = false
+  try {
+    groups.value = await listPermissionGroups(tenantId)
+  } catch {
+    groups.value = []
+    groupLoadFailed.value = true
+  }
 }
 
 watch(
   () => props.tenantId,
   (tenantId) => {
-    if (tenantId) void loadUserNames(tenantId)
+    if (tenantId) {
+      void loadUserNames(tenantId)
+      void loadGroups(tenantId)
+    }
   },
   { immediate: true },
 )
@@ -320,8 +267,13 @@ async function onPreview() {
 
 async function onSync() {
   syncing.value = true
+  syncResult.value = null
   try {
-    await runYunzhijiaSync()
+    const run = await runYunzhijiaSync()
+    // 新建组数/调岗数只在本次响应里有值，后端字段没有 omitempty，直接展示。
+    syncResult.value = run
+    // 同步可能新建部门组：成功后就地重拉权限组概览，无需切走再回来（A3）。
+    if (props.tenantId) await loadGroups(props.tenantId)
     MessagePlugin.success(t('system.globalSettings.yunzhijiaSync.messages.syncSuccess'))
   } catch (error) {
     MessagePlugin.error(resolveError(error, 'system.globalSettings.yunzhijiaSync.messages.syncFailed'))
@@ -449,34 +401,5 @@ onMounted(loadStatus)
   flex-direction: column;
   gap: var(--app-space-3);
   min-width: 0;
-}
-
-.yzj-sync__table {
-  min-width: 0;
-
-  // 窄屏时表格横向滚动，不撑破 Tab 内容区。
-  :deep(.t-table__content) {
-    overflow-x: auto;
-  }
-}
-
-.yzj-sync__ellipsis {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.yzj-sync__person {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-
-.yzj-sync__mono {
-  overflow: hidden;
-  font-family: var(--app-font-family-mono);
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 </style>

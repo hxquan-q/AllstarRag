@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"github.com/Tencent/WeKnora/internal/agent/hitl"
+	"github.com/Tencent/WeKnora/internal/application/access"
 	"github.com/Tencent/WeKnora/internal/application/service"
 	"github.com/Tencent/WeKnora/internal/browserskill"
 	"github.com/Tencent/WeKnora/internal/config"
@@ -81,6 +82,10 @@ type Handler struct {
 	stopCollaboration func(context.Context, string, string) error
 	delegatedPrompt   func(context.Context, *types.AgentPrompt) bool
 	background        *service.BackgroundWork
+	// kbReadACL 解析调用者的有效知识库/agent 集合。HTTP 路由由中间件注入；
+	// 沙箱终端 WebSocket 握手不走这条链路，所以票据鉴权通过后由 handler
+	// 自行注入（nil 保持 fail-closed，见 AC-29）。
+	kbReadACL access.KBReadACL
 }
 
 // NewHandler creates a new instance of Handler with all necessary dependencies
@@ -118,6 +123,7 @@ func NewHandler(
 	rewindService *service.SessionRewindService,
 	approvedProjectDirs HostProjectDirsLoader,
 	backgroundWork *service.BackgroundWork,
+	kbReadACL access.KBReadACL,
 ) *Handler {
 	h := &Handler{
 		browserSkill:          browserSkill,
@@ -128,6 +134,7 @@ func NewHandler(
 		config:                config,
 		knowledgebaseService:  knowledgebaseService,
 		customAgentService:    customAgentService,
+		kbReadACL:             kbReadACL,
 		tenantService:         tenantService,
 		agentShareService:     agentShareService,
 		kbShareService:        kbShareService,

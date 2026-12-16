@@ -107,6 +107,22 @@ const TOOLTIP_TRANSFER_OWNER_ONLY = 'userManagement.tooltips.transferOwnerOnly'
 const TOOLTIP_PEER_PROTECTED = 'userManagement.tooltips.peerProtected'
 
 /**
+ * 单租户 gate 文案映射：界面仍用通用 gate 判定，只在渲染时把三个
+ * 通用 tooltip 键换成 singleTenant 文案。非单租户原样返回，旧文案不变。
+ */
+const SINGLE_TENANT_GATE_TOOLTIPS: Record<string, string> = {
+  [TOOLTIP_OWNER_PROTECTED]: 'singleTenant.userManagement.tooltips.ownerProtected',
+  [TOOLTIP_TRANSFER_REQUIRED]: 'singleTenant.userManagement.tooltips.transferRequired',
+  [TOOLTIP_TRANSFER_OWNER_ONLY]: 'singleTenant.userManagement.tooltips.transferOwnerOnly',
+}
+
+/** 按单租户能力把 gate 原因键本地化；其它原因键与多空间场景保持原样。 */
+export function localizeGateKey(reasonKey: string | undefined, singleTenant: boolean): string | undefined {
+  if (!singleTenant || !reasonKey) return reasonKey
+  return SINGLE_TENANT_GATE_TOOLTIPS[reasonKey] ?? reasonKey
+}
+
+/**
  * 单行动作的前端门控：先看能力，再看目标形态与操作者身份。
  *
  * 注意这只是体验层：后端仍会逐接口校验（C4）。owner 行一律不提供

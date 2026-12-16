@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"path"
 	"strconv"
 	"strings"
 	"time"
@@ -148,20 +149,66 @@ func ValidateKBScopedStoragePath(filePath string, tenantID uint64) error {
 // internal/utils, so a reverse import would create a cycle.
 const storageBackendScheme = "storage://"
 
+// splitStorageBackendPath splits a leading storage://<backendID>/ wrapper into
+// the backend id and the inner provider path. Non-wrapped or malformed strings
+// report ok=false.
+func splitStorageBackendPath(filePath string) (backendID, inner string, ok bool) {
+	if !strings.HasPrefix(filePath, storageBackendScheme) {
+		return "", "", false
+	}
+	rest := strings.TrimPrefix(filePath, storageBackendScheme)
+	parts := strings.SplitN(rest, "/", 2)
+	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+		return "", "", false
+	}
+	return parts[0], parts[1], true
+}
+
 // unwrapStorageBackendPath strips a leading storage://<backendID>/ wrapper and
 // returns the inner provider:// path. Non-wrapped paths are returned unchanged.
 // This keeps tenant/exports parsing anchored on the provider path instead of
 // relying on the backend id happening not to look like a tenant segment.
 func unwrapStorageBackendPath(filePath string) string {
-	if !strings.HasPrefix(filePath, storageBackendScheme) {
-		return filePath
+	if _, inner, ok := splitStorageBackendPath(filePath); ok {
+		return inner
 	}
-	rest := strings.TrimPrefix(filePath, storageBackendScheme)
-	parts := strings.SplitN(rest, "/", 2)
-	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
-		return filePath
+	return filePath
+}
+
+// NormalizeStorageReference canonicalizes a stored file reference so that
+// encoding variants of the same physical path resolve to the same registration
+// key. Registration hashes the canonical "scheme://<tenant>/..." string, so a
+// reference like "local:///42/x", "local://42//x" or "local://42/./x" hashes
+// differently, misses its KB binding lookup, and slips past the read ACL.
+//
+// A leading storage://<backendID>/ wrapper is stripped, the inner provider path
+// is cleaned with path.Clean (collapsing repeated, leading and dot segments),
+// then the wrapper is restored. Non-storage references (e.g. resource:// handles)
+// and scheme-less strings are returned unchanged.
+func NormalizeStorageReference(reference string) string {
+	ref := strings.TrimSpace(reference)
+	if ref == "" {
+		return reference
 	}
-	return parts[1]
+	backendID, inner, wrapped := splitStorageBackendPath(ref)
+	if !wrapped {
+		inner = ref
+	}
+	scheme, rest, ok := strings.Cut(inner, "://")
+	if !ok || scheme == "" || rest == "" {
+		return reference
+	}
+	// Clean as absolute so stray ".." cannot climb above the scheme, then drop
+	// the leading slash to rebuild the canonical "scheme://<rest>" form.
+	cleaned := strings.TrimPrefix(path.Clean("/"+rest), "/")
+	if cleaned == "" || cleaned == "." {
+		return reference
+	}
+	normalized := scheme + "://" + cleaned
+	if wrapped {
+		normalized = storageBackendScheme + backendID + "/" + normalized
+	}
+	return normalized
 }
 
 // storagePathHasExportsScope reports whether tenantID appears next to an

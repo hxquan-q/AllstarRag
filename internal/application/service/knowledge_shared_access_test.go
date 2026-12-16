@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Tencent/WeKnora/internal/application/access"
 	"github.com/Tencent/WeKnora/internal/application/repository"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
@@ -106,7 +107,9 @@ func newKnowledgeSharedAccessService(t *testing.T, kbShare interfaces.KBShareSer
 func newSharedAccessContext() context.Context {
 	ctx := context.WithValue(context.Background(), types.TenantIDContextKey, uint64(1))
 	ctx = context.WithValue(ctx, types.UserIDContextKey, "user-1")
-	return ctx
+	// 本组用例验证跨租户共享；本租户 KB 的读取由放行解析器兜底，
+	// 避免 T03 fail-closed 契约改变既有用例意图。
+	return access.WithKBReadACL(ctx, allowAllServiceTestACL{})
 }
 
 func seedKnowledge(t *testing.T, db *gorm.DB, knowledge *types.Knowledge) {
@@ -222,6 +225,9 @@ func TestResolveKBReadTenantPreservesServiceBoundary(t *testing.T) {
 	_, err = resolveKBReadTenant(newSharedAccessContext(), kb, nil)
 	require.Error(t, err, "a missing share service cannot grant access")
 	ctx := context.WithValue(context.Background(), types.TenantIDContextKey, uint64(2))
+	// 服务域内、与 KB 同租户的执行上下文：只补同租户读解析器，
+	// 不改变前面对「跨租户仍须 share/身份」的断言。
+	ctx = access.WithKBReadACL(ctx, sameTenantAllowACL{})
 	tenant, err = resolveKBReadTenant(ctx, kb, nil)
 	require.NoError(t, err, "a service execution context already scoped to the KB remains usable")
 	require.Equal(t, uint64(2), tenant)

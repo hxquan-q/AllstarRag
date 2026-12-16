@@ -15,6 +15,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/agent/hitl"
 	"github.com/Tencent/WeKnora/internal/agent/operations"
 	"github.com/Tencent/WeKnora/internal/agent/tools"
+	"github.com/Tencent/WeKnora/internal/application/access"
 	"github.com/Tencent/WeKnora/internal/event"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
@@ -250,6 +251,14 @@ func (s *AgentCollaboration) resolveDelegated(
 		id == types.BuiltinSkillInstallerID {
 		return "", errors.New("only same-workspace reasoning agents without management privileges may be delegated")
 	}
+	// R7-3：委派必须先过 agent 读 ACL；解析器缺失或未授权一律拒绝（fail-closed）。
+	allowed, aclErr := access.CheckAgentRead(ctx, a.ID, a.TenantID)
+	if aclErr != nil {
+		return "", aclErr
+	}
+	if !allowed {
+		return "", errors.New("agent is not readable by the delegating user")
+	}
 	saved := delegatedConfig{Agent: *a, Access: level, AssistantParent: assistantParent}
 	saved.captureExecution(ctx)
 	data, err := json.Marshal(saved)
@@ -367,6 +376,15 @@ func (s *AgentCollaboration) attach(
 			if err := json.Unmarshal([]byte(b.Child.Member.ConfigJSON), &saved); err != nil {
 				return err
 			}
+			// R7-3：worker 每轮复核子 agent 读权限（含 Inherited 分支），
+			// 解析器缺失/撤权后立即停止本轮工具执行。
+			allowed, aclErr := access.CheckAgentRead(currentCtx, saved.Agent.ID, saved.Agent.TenantID)
+			if aclErr != nil {
+				return aclErr
+			}
+			if !allowed {
+				return errors.New("delegated agent is no longer readable by the delegating user")
+			}
 			if tool.Name() == "send_message" || tools.CanRunConcurrently(tool.Name()) {
 				return nil
 			}
@@ -412,7 +430,8 @@ func (s *AgentCollaboration) workerContext(ctx context.Context, scope collaborat
 		principal.ActingVia = previous.ActingVia
 	}
 	ctx = types.WithPrincipal(ctx, principal)
-	return ctx, nil
+	// A1/H-1：每个 worker 派生上下文换新的 ACL holder，撤权在下一轮生效。
+	return access.WithFreshKBReadACL(ctx), nil
 }
 
 func (s *AgentCollaboration) run(ctx context.Context, w collaboration.Work) (collaboration.Result, error) {
@@ -448,6 +467,15 @@ func (s *AgentCollaboration) run(ctx context.Context, w collaboration.Work) (col
 		if current == nil || current.ID != saved.Agent.ID || current.TenantID != w.Scope.TenantID ||
 			!current.IsAgentMode() {
 			return result, errors.New("inherited agent is no longer available in this workspace")
+		}
+		// R7-3：Inherited 分支不走 resolveDelegated，这里补 agent 读 ACL
+		// 复核；解析器缺失/未授权一律 fail-closed。
+		allowed, aclErr := access.CheckAgentRead(ctx, current.ID, current.TenantID)
+		if aclErr != nil {
+			return result, aclErr
+		}
+		if !allowed {
+			return result, errors.New("inherited agent is not readable by the delegating user")
 		}
 	}
 	tenant, _ := ctx.Value(types.TenantInfoContextKey).(*types.Tenant)

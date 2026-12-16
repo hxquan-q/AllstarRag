@@ -51,6 +51,21 @@ func (r *customAgentRepository) ListAgentsByTenantID(ctx context.Context, tenant
 	return agents, nil
 }
 
+// ListAgentIDsByCreator 按 (tenant_id, created_by) 查创建的自定义 agent ID。
+// 用于 D13「创建者可见」的有效集合计算，必须带租户过滤。
+func (r *customAgentRepository) ListAgentIDsByCreator(
+	ctx context.Context, tenantID uint64, creatorID string,
+) ([]string, error) {
+	var ids []string
+	if err := r.db.WithContext(ctx).
+		Model(&types.CustomAgent{}).
+		Where("tenant_id = ? AND created_by = ?", tenantID, creatorID).
+		Pluck("id", &ids).Error; err != nil {
+		return nil, err
+	}
+	return ids, nil
+}
+
 // UpdateAgent updates an agent
 func (r *customAgentRepository) UpdateAgent(ctx context.Context, agent *types.CustomAgent) error {
 	return r.db.WithContext(ctx).Save(agent).Error

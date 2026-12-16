@@ -61,6 +61,7 @@ func newHybridSearchTestRouter(svc interfaces.KnowledgeBaseService) *gin.Engine 
 	router.Use(func(c *gin.Context) {
 		c.Set(types.TenantIDContextKey.String(), uint64(1))
 		c.Set(types.UserIDContextKey.String(), "u-test")
+		withSameTenantAllowACL(c)
 		c.Next()
 	})
 	handler := &KnowledgeBaseHandler{service: svc}

@@ -14,6 +14,7 @@ import (
 	"go.uber.org/dig"
 
 	"github.com/Tencent/WeKnora/internal/agent/operations"
+	"github.com/Tencent/WeKnora/internal/application/access"
 	"github.com/Tencent/WeKnora/internal/application/service"
 	"github.com/Tencent/WeKnora/internal/config"
 	"github.com/Tencent/WeKnora/internal/handler"
@@ -31,7 +32,9 @@ import (
 type RouterParams struct {
 	dig.In
 
-	Config                       *config.Config
+	Config *config.Config
+	// KBReadACL 是知识库读权限解析器，由 container 注入并在认证后挂到请求 context。
+	KBReadACL                    access.KBReadACL
 	FileService                  interfaces.FileService
 	UserService                  interfaces.UserService
 	KBService                    interfaces.KnowledgeBaseService
@@ -69,6 +72,7 @@ type RouterParams struct {
 	AuthHandler                  *handler.AuthHandler
 	YunzhijiaAuthHandler         *handler.YunzhijiaAuthHandler
 	YunzhijiaAdminHandler        *handler.YunzhijiaAdminHandler
+	PermissionGroupHandler       *handler.PermissionGroupHandler
 	InitializationHandler        *handler.InitializationHandler
 	SystemHandler                *handler.SystemHandler
 	MCPServiceHandler            *handler.MCPServiceHandler
@@ -191,12 +195,14 @@ func NewRouter(params RouterParams) *gin.Engine {
 		params.RedisClient,
 		params.FileService,
 		params.StorageBackendResolver,
+		params.KBReadACL,
 		params.ResourceCatalog,
 	)
 
-	// Workspace MCP server surface (/mcp/:endpoint_id): bearer-token auth per
-	// endpoint, so it must precede the global Auth middleware.
-	RegisterMCPServerRoutes(r, params.MCPServer, params.MCPEndpointService, params.TenantService)
+	// 工作区 MCP server 面（/mcp/:endpoint_id）使用每个端点自己的 bearer token
+	// 鉴权，因此必须注册在全局 Auth 中间件之前。KB 读解析器由注册函数在该
+	// 鉴权之后按路由挂上，因为后注册的全局 KBReadACL 覆盖不到这里。
+	RegisterMCPServerRoutes(r, params.MCPServer, params.MCPEndpointService, params.TenantService, params.KBReadACL)
 
 	// Short-lived capability URLs for IM and other clients that cannot attach
 	// WeKnora authentication headers.
@@ -214,6 +220,8 @@ func NewRouter(params RouterParams) *gin.Engine {
 
 	// 认证中间件
 	r.Use(middleware.Auth(params.TenantService, params.UserService, params.TenantMemberService, params.TenantAPIKeyService, params.Config))
+	// KB 读权限解析器随请求注入；必须在认证之后，才能按已解析的 caller 判定。
+	r.Use(middleware.KBReadACL(params.KBReadACL))
 
 	// 文件服务：统一代理本地/MinIO/COS/TOS存储后端（需要认证）
 	serveFilesWithResources(r, params.FileService, params.StorageBackendResolver, params.ResourceCatalog)
@@ -324,6 +332,7 @@ func NewRouter(params RouterParams) *gin.Engine {
 		RegisterSystemRoutes(v1, params.SystemHandler, rbacGuards)
 		RegisterSystemAdminRoutes(v1, params.SystemHandler, params.AuditLogHandler, rbacGuards)
 		RegisterYunzhijiaAdminRoutes(v1, params.YunzhijiaAdminHandler, rbacGuards)
+		RegisterPermissionGroupRoutes(v1, params.PermissionGroupHandler, rbacGuards)
 		RegisterMCPServiceRoutes(v1, params.MCPServiceHandler, params.MCPCredentialsHandler, params.MCPOAuthHandler, rbacGuards)
 		RegisterWebSearchRoutes(v1, params.WebSearchHandler, rbacGuards)
 		RegisterWebSearchProviderRoutes(v1, params.WebSearchProviderHandler, params.WebSearchCredentialsHandler, rbacGuards)

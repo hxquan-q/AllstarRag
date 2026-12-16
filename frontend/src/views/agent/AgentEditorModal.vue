@@ -1818,8 +1818,8 @@
         </div>
       </div>
 
-      <!-- 共享管理（仅编辑模式且非内置智能体） -->
-      <div v-if="editorMode === 'edit' && editorAgent?.id && !editorAgent?.is_builtin"
+      <!-- 共享管理（仅编辑模式且非内置智能体；单租户无共享空间可分享） -->
+      <div v-if="editorMode === 'edit' && editorAgent?.id && !editorAgent?.is_builtin && !authStore.singleTenant"
         v-show="currentSection === 'share'" class="section">
         <AgentShareSettings :agent-id="editorAgent.id" :agent="editorAgent" />
       </div>
@@ -2028,10 +2028,21 @@ const AGENT_EDITOR_SECTION_ALIASES: Record<string, string> = {
 
 function resolveEditorSection(section?: string | null): string {
   const key = section || 'basic';
+  // 单租户下分享面板已隐藏，旧深链落到基础设置，避免出现空白分区。
+  if (key === 'share' && authStore.singleTenant) return 'basic';
   return AGENT_EDITOR_SECTION_ALIASES[key] || key;
 }
 
 const currentSection = ref(resolveEditorSection(props.initialSection));
+// 单租户开关迟到翻转时，已打开的分享分区退回基础设置，避免空白面板。
+watch(
+  () => authStore.singleTenant,
+  (enabled) => {
+    if (enabled && currentSection.value === 'share') {
+      currentSection.value = 'basic';
+    }
+  },
+);
 // Refines the agent AgentList publishes; on its own it names no page.
 useAssistantPageContext(() => props.visible && props.mode === 'edit' ? { section: currentSection.value } : null);
 const suggestionTab = ref<'starters' | 'followUps'>('starters');
@@ -2852,8 +2863,9 @@ const navItems = computed(() => {
     items.push({ key: 'mcp', icon: 'server', label: t('agentEditor.mcp.label') });
     items.push({ key: 'skills', icon: SKILL_ICON, label: t('agent.editor.skillsConfig') });
   }
-  // 发布（仅编辑模式）
-  if (editorMode.value === 'edit' && editorAgent.value?.id && !editorAgent.value?.is_builtin && !authStore.isLiteMode) {
+  // 发布（仅编辑模式；单租户下没有共享空间可分享，隐藏分享面板）
+  if (editorMode.value === 'edit' && editorAgent.value?.id && !editorAgent.value?.is_builtin
+    && !authStore.isLiteMode && !authStore.singleTenant) {
     items.push({ key: 'share', icon: 'share', label: t('knowledgeEditor.sidebar.share') });
   }
   return items;

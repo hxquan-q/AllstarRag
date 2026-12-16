@@ -19,7 +19,9 @@
         <header class="invite-management__section-header">
           <div>
             <h2 class="invite-management__section-title">{{ t('userManagement.invites.linksTitle') }}</h2>
-            <p class="invite-management__section-desc">{{ t('userManagement.invites.linksDesc') }}</p>
+            <p class="invite-management__section-desc">{{ props.singleTenant
+              ? t('singleTenant.userManagement.inviteLinksDesc')
+              : t('userManagement.invites.linksDesc') }}</p>
           </div>
           <t-button theme="primary" @click="openCreate">{{ t('userManagement.invites.createLink') }}</t-button>
         </header>
@@ -151,6 +153,8 @@ const LIST_MAX_PAGES = 10
 
 const props = defineProps<{
   tenantId: number | null
+  /** 单租户外壳：主界面文案切到「系统」口径。 */
+  singleTenant?: boolean
 }>()
 
 const { t, locale } = useI18n()
@@ -241,7 +245,9 @@ const inviteColumns = computed<TableColumn[]>(() => [
 
 // 残余 contributor（迁移前发出的邀请）按普通管理员归并显示，口径同 userTableLabels。
 const roleLabels = computed<Record<string, string>>(() => ({
-  owner: t('userManagement.roles.owner'),
+  owner: props.singleTenant
+    ? t('singleTenant.role.owner')
+    : t('userManagement.roles.owner'),
   admin: t('userManagement.roles.admin'),
   contributor: t('userManagement.roles.admin'),
   viewer: t('userManagement.roles.viewer'),

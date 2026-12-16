@@ -134,6 +134,21 @@ const (
 	// 员工的禁止重建标记，下一轮同步可以重新开号。详情只带 open_id。
 	AuditActionSystemYunzhijiaUnblocked AuditAction = "system.yunzhijia_unblocked"
 
+	// AuditActionPermissionGroupCreated 记录系统管理员新建权限组。
+	AuditActionPermissionGroupCreated AuditAction = "permission.group_created"
+	// AuditActionPermissionGroupRenamed 记录系统管理员重命名权限组。
+	AuditActionPermissionGroupRenamed AuditAction = "permission.group_renamed"
+	// AuditActionPermissionGroupDeleted 记录系统管理员删除权限组。
+	AuditActionPermissionGroupDeleted AuditAction = "permission.group_deleted"
+	// AuditActionPermissionGroupMembersReplaced 记录组显式成员批量覆盖。
+	AuditActionPermissionGroupMembersReplaced AuditAction = "permission.members_replaced"
+	// AuditActionPermissionGroupAgentsReplaced 记录组 agent 绑定批量覆盖。
+	AuditActionPermissionGroupAgentsReplaced AuditAction = "permission.agents_replaced"
+	// AuditActionPermissionGroupKBsReplaced 记录组知识库绑定批量覆盖。
+	AuditActionPermissionGroupKBsReplaced AuditAction = "permission.knowledge_bases_replaced"
+	// AuditActionPermissionUserGrantsReplaced 记录用户个人例外批量覆盖。
+	AuditActionPermissionUserGrantsReplaced AuditAction = "permission.user_grants_replaced"
+
 	// AuditActionSystemAdminPromoted fires when a SystemAdmin grants
 	// system-administrator privileges to another user via
 	// POST /api/v1/system/admin/promote. ActorUserID is the promoter,

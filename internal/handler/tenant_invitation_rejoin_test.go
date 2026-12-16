@@ -267,7 +267,7 @@ func (e *rejoinEnv) rejoinAcceptPerUser(t *testing.T, invID, userID string) {
 }
 
 // R1 per-user 邀请通道:软删成员收到 owner 指定邮箱的邀请并接受后,
-// tenant_members 新增活跃行(软删行保留),撤销状态解除。
+// 按 2026-12-02 E1 裁决在同一行 ID 上复活为活跃行(不新增行),撤销状态解除。
 func TestRejoin_PerUserInvitation_AcceptRestoresMembership(t *testing.T) {
 	const (
 		tenantID  = uint64(1)
@@ -278,9 +278,11 @@ func TestRejoin_PerUserInvitation_AcceptRestoresMembership(t *testing.T) {
 	env.seedRemovedViewer(t, tenantID, userID, userEmail)
 
 	// 前置自检:只剩一条软删行,撤销判定为 true。
-	if rows := env.membershipRows(t, userID, tenantID); len(rows) != 1 || !rows[0].DeletedAt.Valid {
+	rows := env.membershipRows(t, userID, tenantID)
+	if len(rows) != 1 || !rows[0].DeletedAt.Valid {
 		t.Fatalf("seed: want exactly one soft-deleted row, got %+v", rows)
 	}
+	softDeletedID := rows[0].ID
 	if revoked, err := env.members.HasRevokedAccess(context.Background(), userID); err != nil || !revoked {
 		t.Fatalf("after removal: revoked=%v err=%v, want true", revoked, err)
 	}
@@ -296,7 +298,27 @@ func TestRejoin_PerUserInvitation_AcceptRestoresMembership(t *testing.T) {
 		t.Fatalf("accept response membership not active: %+v", resp)
 	}
 
-	env.assertRejoined(t, userID, tenantID, types.TenantRoleViewer)
+	// E1 裁决:预存软删行按同一 ID 复活,不新增行。
+	rejoined := env.membershipRows(t, userID, tenantID)
+	if len(rejoined) != 1 {
+		t.Fatalf("revive in place: want 1 membership row, got %d: %+v", len(rejoined), rejoined)
+	}
+	row := rejoined[0]
+	if row.ID != softDeletedID {
+		t.Fatalf("revived row ID = %d, want original %d（同 ID 复活）", row.ID, softDeletedID)
+	}
+	if row.DeletedAt.Valid {
+		t.Fatal("revived row must clear deleted_at")
+	}
+	if row.Status != types.TenantMemberStatusActive {
+		t.Fatalf("revived row status = %q, want active", row.Status)
+	}
+	if row.Role != types.TenantRoleViewer {
+		t.Fatalf("revived row role = %q, want viewer", row.Role)
+	}
+	if revoked, err := env.members.HasRevokedAccess(context.Background(), userID); err != nil || revoked {
+		t.Fatalf("after rejoin: revoked=%v err=%v, want false", revoked, err)
+	}
 
 	// 邀请行翻 accepted(再次接受应被状态机拒绝)。
 	var inv types.TenantInvitation

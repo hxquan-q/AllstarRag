@@ -185,7 +185,13 @@ func (s *tenantMemberService) AddMember(
 		return nil, err
 	}
 	defer release()
-	return s.addMemberLocked(ctx, userID, tenantID, role, invitedBy)
+	member, err := s.addMemberLocked(ctx, userID, tenantID, role, invitedBy)
+	// 恢复 suspended 行时若写入已提交、随后回读 ErrRecordNotFound，公开
+	// 边界保留旧的 409 映射（R5）；结果化路径仍原样返回 Changed/回读错误。
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, ErrMembershipAlreadyExists
+	}
+	return member, err
 }
 
 // addMemberLocked 是 AddMember 的锁内实现。调用方必须已持有 userID 的
@@ -197,64 +203,34 @@ func (s *tenantMemberService) addMemberLocked(
 	role types.TenantRole,
 	invitedBy *string,
 ) (*types.TenantMember, error) {
-	if !role.IsValid() {
-		return nil, ErrInvalidTenantRole
+	return s.addMemberLockedWithGuard(ctx, userID, tenantID, role, invitedBy, true)
+}
+
+// addMemberLockedWithGuard 是 addMemberLocked 的实现体。只有单租户默认空间
+// 的邀请接受路径会传 enforceSingleSpace=false（A14）：过渡期保留旧空间成员
+// 关系、由 P4 统一收敛，与 JoinDefaultSpace 同口径（D15/D23）。其余路径
+// 必须保持一号一空间守卫（AC-15/16）。写入结果由
+// addMemberLockedWithWriteResult 提供，这里只返回成员对象。
+func (s *tenantMemberService) addMemberLockedWithGuard(
+	ctx context.Context,
+	userID string,
+	tenantID uint64,
+	role types.TenantRole,
+	invitedBy *string,
+	enforceSingleSpace bool,
+) (*types.TenantMember, error) {
+	result, err := s.addMemberLockedWithWriteResult(
+		ctx, userID, tenantID, role, invitedBy, enforceSingleSpace)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		// R5：解挂写入已提交、随后回读 ErrRecordNotFound 时，锁内包装/默认
+		// 空间路径保留旧的 409 语义，不把裸 gorm 错误漏成 500。结果化调用
+		// （addMemberLockedWithWriteResult）仍原样返回 Changed/After。
+		return nil, ErrMembershipAlreadyExists
 	}
-	if err := rejectAPIKeyOwnerAssignment(ctx, role); err != nil {
-		return nil, err
-	}
-	existing, err := s.repo.Get(ctx, userID, tenantID)
 	if err != nil {
 		return nil, err
 	}
-	if existing != nil {
-		// 挂起的旧关系不等于「已是成员」：重新邀请/重新加入要恢复该行，
-		// 否则邀请侧会把邀请标成 accepted 后拿到已挂起的旧成员（假成功）。
-		// 恢复同样受一号一空间约束：用户若已 active/invited 在别的空间，
-		// 不能借恢复挂起行变成两个空间。
-		if existing.Status == types.TenantMemberStatusSuspended {
-			if err := s.assertSingleSpaceMembership(ctx, userID, tenantID); err != nil {
-				return nil, err
-			}
-			return s.reactivateSuspendedLocked(ctx, userID, tenantID, role, invitedBy)
-		}
-		return nil, ErrMembershipAlreadyExists
-	}
-	// 同租户已有成员关系不触发跨空间拒绝（幂等/重复错误交给上面）；这里
-	// 只拦「已属于其他空间」。
-	if err := s.assertSingleSpaceMembership(ctx, userID, tenantID); err != nil {
-		return nil, err
-	}
-	member := &types.TenantMember{
-		UserID:    userID,
-		TenantID:  tenantID,
-		Role:      role,
-		Status:    types.TenantMemberStatusActive,
-		InvitedBy: invitedBy,
-		JoinedAt:  time.Now(),
-	}
-	if err := s.repo.Create(ctx, member); err != nil {
-		// TOCTOU race: a concurrent AddMember / EnsureOwner slipped past
-		// the Get above. The DB's partial unique index on
-		// (user_id, tenant_id) WHERE deleted_at IS NULL caught it; map
-		// to the same sentinel the in-service check would have returned
-		// so callers get a clean 409 instead of an opaque 500.
-		if isDuplicateMembership(err) {
-			return nil, ErrMembershipAlreadyExists
-		}
-		return nil, err
-	}
-	s.emitAudit(ctx, &types.AuditLog{
-		TenantID:     tenantID,
-		ActorUserID:  auditActor(ctx),
-		ActorRole:    auditActorRole(ctx),
-		Action:       types.AuditActionMemberAdded,
-		TargetType:   "tenant_member",
-		TargetUserID: userID,
-		Outcome:      types.AuditOutcomeSuccess,
-	})
-	s.adoptHomeTenantIfEmpty(ctx, userID, tenantID)
-	return member, nil
+	return resultMember(result), nil
 }
 
 // suspendedMemberReactivator 是「挂起后重新加入」依赖的可选仓储能力。
@@ -268,45 +244,6 @@ type suspendedMemberReactivator interface {
 		role types.TenantRole,
 		invitedBy *string,
 	) (*types.TenantMember, error)
-}
-
-// reactivateSuspendedLocked 恢复被挂起的旧成员行：status→active、role 取
-// 本次请求角色、joined_at 记为本次重新加入时间、invited_by 取本次值。
-// 收尾与新建一致（member_added 审计 + home 回填）。调用方必须已持有该
-// 用户的用户级锁。
-//
-// 并发请求已先把行恢复为 active 时按「已是成员」返回，由邀请侧幂等分支
-// 回读最新成员。
-func (s *tenantMemberService) reactivateSuspendedLocked(
-	ctx context.Context,
-	userID string,
-	tenantID uint64,
-	role types.TenantRole,
-	invitedBy *string,
-) (*types.TenantMember, error) {
-	reactivator, ok := s.repo.(suspendedMemberReactivator)
-	if !ok {
-		// 测试替身没有恢复能力：保持旧的「已是成员」语义。
-		return nil, ErrMembershipAlreadyExists
-	}
-	member, err := reactivator.ReactivateSuspended(ctx, userID, tenantID, role, invitedBy)
-	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, ErrMembershipAlreadyExists
-		}
-		return nil, err
-	}
-	s.emitAudit(ctx, &types.AuditLog{
-		TenantID:     tenantID,
-		ActorUserID:  auditActor(ctx),
-		ActorRole:    auditActorRole(ctx),
-		Action:       types.AuditActionMemberAdded,
-		TargetType:   "tenant_member",
-		TargetUserID: userID,
-		Outcome:      types.AuditOutcomeSuccess,
-	})
-	s.adoptHomeTenantIfEmpty(ctx, userID, tenantID)
-	return member, nil
 }
 
 // EnsureOwner is idempotent: if the user already has an active membership
@@ -520,9 +457,11 @@ func (s *tenantMemberService) HasRevokedAccess(ctx context.Context, userID strin
 	return deleted > 0, nil
 }
 
-// UpdateRole enforces the "cannot demote the last Owner" invariant before
-// delegating to the repository. Re-promoting an existing Owner is a no-op
-// from the invariant's perspective.
+// UpdateRole 是通用改角色入口（R1）：按写前角色做条件更新，不要求目标行
+// status=active，恢复 A1 之前的旧语义——suspended/invited 成员也能改角色。
+// 0 行（并发改角色/删除）必须返回 ErrMembershipChanged，不得 nil 静默成功。
+//
+// 邀请升级路径不使用本方法，继续走 active-only 的 UpdateRoleWithResult。
 func (s *tenantMemberService) UpdateRole(
 	ctx context.Context,
 	userID string,
@@ -549,25 +488,25 @@ func (s *tenantMemberService) UpdateRole(
 		return err
 	}
 	oldRole := current.Role
-	// Owner demotion is the dangerous path: two concurrent demotions of
-	// two different Owners with the old "Get → Count → Update" sequence
-	// could each observe count=2 and both commit, leaving the tenant
-	// ownerless. Route through the repo's atomic helper instead, which
-	// takes a row-level UPDATE lock on every other active Owner before
-	// committing the role change.
 	if current.Role == types.TenantRoleOwner && newRole != types.TenantRoleOwner {
 		err := s.repo.DemoteOwnerAtomically(ctx, userID, tenantID, newRole)
 		switch {
 		case errors.Is(err, apprepo.ErrLastOwner):
 			return ErrLastOwner
+		case errors.Is(err, gorm.ErrRecordNotFound):
+			return ErrMembershipChanged
 		case err != nil:
 			return err
 		}
 		s.emitRoleChangeAudit(ctx, tenantID, userID, oldRole, newRole)
 		return nil
 	}
-	if err := s.repo.UpdateRole(ctx, userID, tenantID, newRole); err != nil {
+	changed, err := s.updateRoleConditional(ctx, current, newRole)
+	if err != nil {
 		return err
+	}
+	if !changed {
+		return ErrMembershipChanged
 	}
 	s.emitRoleChangeAudit(ctx, tenantID, userID, oldRole, newRole)
 	return nil

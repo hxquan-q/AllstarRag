@@ -55,10 +55,7 @@ func (s *YunzhijiaSyncService) validateTargetTenants(ctx context.Context) error 
 	if s.tenantService == nil {
 		return nil
 	}
-	ids := []uint64{s.cfg.TenantDefault}
-	if s.cfg.TenantHR != s.cfg.TenantDefault {
-		ids = append(ids, s.cfg.TenantHR)
-	}
+	ids := s.targetTenantIDs()
 	tenants, err := s.tenantService.GetTenantsByIDs(ctx, ids)
 	if err != nil {
 		return fmt.Errorf("yunzhijia: 查询目标空间失败: %w", err)
@@ -69,6 +66,23 @@ func (s *YunzhijiaSyncService) validateTargetTenants(ctx context.Context) error 
 		}
 	}
 	return nil
+}
+
+// targetTenantIDs 返回需要校验存在的同步目标空间。
+// 单租户外壳开启且配置了默认空间时只校验该默认空间，不再要求 TenantHR
+// 存在（10022 会被 T18 删除）；外壳关闭/未接线时保持旧的
+// TenantDefault + TenantHR 口径。
+func (s *YunzhijiaSyncService) targetTenantIDs() []uint64 {
+	if s.singleTenant != nil && s.singleTenant.IsEnabled() {
+		if defaultID := s.singleTenant.DefaultTenantID(); defaultID > 0 {
+			return []uint64{defaultID}
+		}
+	}
+	ids := []uint64{s.cfg.TenantDefault}
+	if s.cfg.TenantHR != s.cfg.TenantDefault {
+		ids = append(ids, s.cfg.TenantHR)
+	}
+	return ids
 }
 
 // fetchStatus 按 cfg.PageSize（显式传参）逐页拉取，直到列表为空或累计
@@ -114,8 +128,18 @@ func (s *YunzhijiaSyncService) fetchStatus(
 
 // departmentTenant 把部门路径映射到目标空间。
 // 返回 false 表示部门为空（未知部门）：仍落到默认空间，但记异常。
+// 单租户外壳开启且配置了默认空间时，员工统一落到默认空间，不再按部门拆分；
+// 外壳未接线、关闭或默认空间未配置时保持旧 TenantDefault/TenantHR 映射。
 func (s *YunzhijiaSyncService) departmentTenant(department string) (uint64, bool) {
 	trimmed := strings.TrimSpace(department)
+	if s.singleTenant != nil && s.singleTenant.IsEnabled() {
+		if defaultID := s.singleTenant.DefaultTenantID(); defaultID > 0 {
+			if trimmed == "" {
+				return defaultID, false
+			}
+			return defaultID, true
+		}
+	}
 	if trimmed == "" {
 		return s.cfg.TenantDefault, false
 	}
@@ -151,7 +175,7 @@ func (s *YunzhijiaSyncService) employeeRow(
 // buildPlan 对抓取结果做去重并生成抓取阶段异常：
 //   - open_id 重复：首条生效，其余记 duplicate_open_id 并跳过；
 //   - 在职列表同名：每个重名只记一条 duplicate_name，人员照常处理；
-//   - 部门为空：记 unknown_department，仍落到默认空间。
+//   - 在职部门为空：记 unknown_department，仍落到默认空间；离职不记。
 func (s *YunzhijiaSyncService) buildPlan(fetched *yzjFetched) *yzjSyncPlan {
 	plan := &yzjSyncPlan{}
 	seen := make(map[string]bool)
@@ -195,11 +219,8 @@ func (s *YunzhijiaSyncService) buildPlan(fetched *yzjFetched) *yzjSyncPlan {
 			plan.anomalies = append(plan.anomalies, unknownDepartmentAnomaly(employee))
 		}
 	}
-	for _, employee := range plan.inactive {
-		if _, known := s.departmentTenant(employee.Department); !known {
-			plan.anomalies = append(plan.anomalies, unknownDepartmentAnomaly(employee))
-		}
-	}
+	// 离职员工的部门为空不记 unknown_department：离职只收敛账号与组，
+	// 部门字段不影响收权，历史误报的 32 条即来自这里。
 	return plan
 }
 
@@ -217,6 +238,6 @@ func unknownDepartmentAnomaly(employee yunzhijia.Employee) types.YunzhijiaSyncAn
 		Kind:   types.YunzhijiaAnomalyUnknownDepartment,
 		OpenID: employee.OpenID,
 		Name:   employee.Name,
-		Detail: "部门为空，已归入默认空间",
+		Detail: "部门为空，未加入任何部门组",
 	}
 }

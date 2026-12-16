@@ -19,12 +19,13 @@ export async function flush() {
 export function fixture(
   t: TestContext,
   storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> = { getItem: () => null, setItem() {}, removeItem() {} },
+  sessionStorage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> = storage,
 ) {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const window = Object.assign(new EventTarget(), { innerHeight: 900, innerWidth: 1200, setTimeout, clearTimeout })
   const globals = {
     window, CustomEvent, setTimeout, clearTimeout, setInterval, clearInterval,
-    localStorage: storage, sessionStorage: storage,
+    localStorage: storage, sessionStorage,
     requestAnimationFrame: (callback: () => void) => setTimeout(callback, 16),
     // Login.vue 的 onMounted 会注册全局 click 监听；测试渲染器不产生 DOM，
     // 这里给 document 补空实现，避免挂载组件时报 addEventListener 不存在。

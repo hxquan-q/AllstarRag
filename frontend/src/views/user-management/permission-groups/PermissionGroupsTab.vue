@@ -1,0 +1,275 @@
+<template>
+  <div class="pg-tab">
+    <div class="pg-tab__toolbar">
+      <div class="pg-tab__intro">
+        <h3>{{ t('userManagement.permissionGroups.title') }}</h3>
+        <p class="pg-tab__muted">{{ t('userManagement.permissionGroups.description') }}</p>
+      </div>
+      <t-button theme="primary" @click="openCreate">
+        {{ t('userManagement.permissionGroups.actions.create') }}
+      </t-button>
+    </div>
+
+    <t-alert
+      v-if="hasAllMembersGroup"
+      theme="info"
+      :message="t('userManagement.permissionGroups.allMembersExistsHint')"
+    />
+
+    <t-alert v-if="loadError" theme="error" :message="loadError">
+      <template #operation>
+        <t-button size="small" @click="load">{{ t('userManagement.permissionGroups.retry') }}</t-button>
+      </template>
+    </t-alert>
+    <t-alert v-if="resourcesError" theme="warning" :message="t('userManagement.permissionGroups.resourcesFailed')">
+      <template #operation>
+        <t-button size="small" @click="loadResources">{{ t('userManagement.permissionGroups.retry') }}</t-button>
+      </template>
+    </t-alert>
+
+    <div v-if="loading && groups.length === 0" class="pg-tab__state">
+      <t-loading size="small" />
+      <span>{{ t('userManagement.permissionGroups.loading') }}</span>
+    </div>
+    <t-empty v-else-if="groups.length === 0 && !loadError" :description="t('userManagement.permissionGroups.empty')" />
+    <template v-else-if="groups.length > 0">
+      <t-input
+        v-model="query"
+        class="pg-tab__search"
+        clearable
+        :placeholder="t('userManagement.permissionGroups.searchPlaceholder')"
+      />
+      <PermissionGroupList
+        v-if="filteredGroups.length > 0"
+        :groups="filteredGroups"
+        :selected-id="selectedId"
+        @select="selectGroup"
+        @rename="openRename"
+        @delete="removeGroup"
+      />
+      <t-empty
+        v-else
+        :description="t('userManagement.permissionGroups.searchEmpty')"
+      />
+      <PermissionGroupEditor
+        v-if="selectedGroup"
+        :group="selectedGroup"
+        :tenant-id="tenantId"
+        :agentOptions="agentOptions"
+        :knowledgeBaseOptions="knowledgeBaseOptions"
+        @saved="load"
+      />
+    </template>
+
+    <t-divider>{{ t('userManagement.permissionGroups.grants.title') }}</t-divider>
+    <UserGrantEditor
+      :tenant-id="tenantId"
+      :agentOptions="agentOptions"
+      :knowledgeBaseOptions="knowledgeBaseOptions"
+    />
+
+    <PermissionGroupFormDialog
+      :visible="formVisible"
+      :mode="formMode"
+      :tenant-id="tenantId"
+      :group="formTarget"
+      :all-members-exists="hasAllMembersGroup"
+      @close="closeForm"
+      @completed="load"
+    />
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { MessagePlugin } from 'tdesign-vue-next'
+import {
+  deletePermissionGroup,
+  listPermissionGroups,
+  type PermissionGroupDetail,
+} from '@/api/system/permissionGroups'
+import { listAgents } from '@/api/agent'
+import { listKnowledgeBases } from '@/api/knowledge-base'
+import PermissionGroupList from './PermissionGroupList.vue'
+import PermissionGroupEditor from './PermissionGroupEditor.vue'
+import PermissionGroupFormDialog from './PermissionGroupFormDialog.vue'
+import UserGrantEditor from './UserGrantEditor.vue'
+import { resolvePermissionGroupError } from './permissionGroupErrors'
+import type { ResourceOption } from './ResourceMultiSelect.vue'
+
+const props = defineProps<{ tenantId: number | null }>()
+
+const { t } = useI18n()
+
+const groups = ref<PermissionGroupDetail[]>([])
+const query = ref('')
+const loading = ref(false)
+const loadError = ref('')
+const selectedId = ref<string | null>(null)
+const agentOptions = ref<ResourceOption[]>([])
+const knowledgeBaseOptions = ref<ResourceOption[]>([])
+const resourcesError = ref(false)
+
+const formVisible = ref(false)
+const formMode = ref<'create' | 'rename'>('create')
+const formTarget = ref<PermissionGroupDetail | null>(null)
+
+const hasAllMembersGroup = computed(() => groups.value.some((group) => group.is_all_members))
+const selectedGroup = computed(
+  () => groups.value.find((group) => group.id === selectedId.value) ?? null,
+)
+
+// 客户端按组名/部门键过滤列表；关键字去空格且不区分大小写，不触发请求。
+const filteredGroups = computed(() => {
+  const keyword = query.value.trim().toLowerCase()
+  if (!keyword) return groups.value
+  return groups.value.filter((group) => {
+    const name = (group.name ?? '').toLowerCase()
+    const departmentKey = (group.department_key ?? '').toLowerCase()
+    return name.includes(keyword) || departmentKey.includes(keyword)
+  })
+})
+
+// 递增请求序号：列表连续刷新时，迟到的旧响应不得覆盖新列表（A5）。
+let loadSeq = 0
+
+async function load() {
+  const seq = ++loadSeq
+  loading.value = true
+  loadError.value = ''
+  try {
+    const list = await listPermissionGroups(props.tenantId)
+    if (seq !== loadSeq) return
+    groups.value = list
+    if (selectedId.value && !groups.value.some((group) => group.id === selectedId.value)) {
+      selectedId.value = null
+    }
+  } catch (error) {
+    if (seq !== loadSeq) return
+    // 重拉失败保留已有列表：清空会让编辑器卸载、未保存勾选丢失（L5）。
+    loadError.value = resolvePermissionGroupError(error)
+  } finally {
+    if (seq === loadSeq) loading.value = false
+  }
+}
+
+async function loadResources() {
+  resourcesError.value = false
+  try {
+    const [agents, knowledgeBases] = await Promise.all([listAgents(), listKnowledgeBases()])
+    agentOptions.value = (agents?.data ?? []).map((agent) => ({
+      id: agent.id,
+      label: agent.name || agent.id,
+      // 内置 agent 恒可用，界面提示不能在此收权（C-B2）；非内置项不写该键，
+      // 保持既有选项形状。
+      ...(agent.is_builtin === true || agent.id.startsWith('builtin-')
+        ? { builtin: true }
+        : {}),
+    }))
+    const kbData = (knowledgeBases as { data?: Array<{ id: string; name: string }> }).data
+    knowledgeBaseOptions.value = Array.isArray(kbData)
+      ? kbData.map((kb) => ({ id: kb.id, label: kb.name || kb.id }))
+      : []
+  } catch {
+    agentOptions.value = []
+    knowledgeBaseOptions.value = []
+    resourcesError.value = true
+  }
+}
+
+function selectGroup(group: PermissionGroupDetail) {
+  selectedId.value = group.id
+}
+
+function openCreate() {
+  formMode.value = 'create'
+  formTarget.value = null
+  formVisible.value = true
+}
+
+function openRename(group: PermissionGroupDetail) {
+  // 全员组只能编辑 agent/KB 绑定（D54 / A1），本界面不提供改名。
+  // 后端 RenameGroup 目前未做类型限制，接口级改名能力登记 P5。
+  if (group.is_all_members) return
+  formMode.value = 'rename'
+  formTarget.value = group
+  formVisible.value = true
+}
+
+function closeForm() {
+  formVisible.value = false
+  formTarget.value = null
+}
+
+async function removeGroup(group: PermissionGroupDetail) {
+  try {
+    await deletePermissionGroup(props.tenantId, group.id)
+    MessagePlugin.success(t('userManagement.permissionGroups.toasts.deleted'))
+  } catch (error) {
+    MessagePlugin.error(resolvePermissionGroupError(error))
+  } finally {
+    await load()
+  }
+}
+
+watch(
+  () => props.tenantId,
+  () => {
+    selectedId.value = null
+    void load()
+    void loadResources()
+  },
+  { immediate: true },
+)
+</script>
+
+<style scoped lang="less">
+.pg-tab {
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 auto;
+  gap: 12px;
+  padding-bottom: 12px;
+  min-width: 0;
+}
+
+.pg-tab__toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.pg-tab__intro {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+
+  h3 {
+    margin: 0;
+    font-size: var(--app-text-lg);
+  }
+}
+
+.pg-tab__muted {
+  margin: 0;
+  color: var(--td-text-color-secondary);
+  font-size: var(--app-text-sm);
+}
+
+.pg-tab__search {
+  max-width: 320px;
+}
+
+.pg-tab__state {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 32px 0;
+  color: var(--td-text-color-secondary);
+}
+</style>

@@ -4,7 +4,11 @@
     @close="modalShell.requestClose">
     <template #nav>
       <template v-for="group in navGroups" :key="group.key">
-        <div class="nav-group-title">{{ group.label }}</div>
+        <div class="nav-group-title">{{
+          group.key === 'workspace' && authStore.singleTenant
+            ? $t('settings.navGroups.management')
+            : group.label
+        }}</div>
         <template v-for="item in group.items" :key="item.key">
           <div :class="['nav-item', {
             'active': currentSection === item.key,
@@ -385,6 +389,9 @@ const canSeeSection = (key: string): boolean => {
   // 旧「成员管理」入口隐藏（Q31）：组件与后端接口保留，旧链接经
   // normalizeSettingsSection 跳到 user-management。
   if (key === 'members') return false
+  // 单租户外壳开启后不展示空间信息/空间成员设置（AC-3）；
+  // 用户管理仍保留给管理员。
+  if (authStore.singleTenant && key === 'tenant') return false
   if (isIntegrationSection(key)) {
     const tab = integrationTabFromSection(key)
     // T03 裁定清单（admin-feature-surface）：claw 全角色删除；chrome / cli

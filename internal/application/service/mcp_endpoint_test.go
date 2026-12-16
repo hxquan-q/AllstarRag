@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Tencent/WeKnora/internal/application/access"
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
@@ -237,6 +238,9 @@ func TestMCPEndpointKnowledgeBaseScopeIsTenantIsolated(t *testing.T) {
 		}},
 	}
 	ctx := types.WithCaller(context.Background(), types.Caller{TenantID: 1, UserID: "u1", Role: types.TenantRoleAdmin})
+	// 同租户 kb-own 需要解析器；foreign KB 的拒绝发生在 tenant 前置检查，
+	// 放行解析器不参与，故本隔离断言不被削弱。
+	ctx = access.WithKBReadACL(ctx, sameTenantAllowACL{})
 
 	if _, _, err := svc.Create(ctx, 1, &types.MCPEndpoint{
 		Name: "x", Tools: types.StringArray{"ask"}, KnowledgeBaseIDs: types.StringArray{"kb-own"},

@@ -35,6 +35,7 @@ type Config struct {
 	IM              *IMConfig              `yaml:"im"               json:"im"`
 	Agent           *AgentConfig           `yaml:"agent"            json:"agent"`
 	YunzhijiaSSO    *YunzhijiaSSOConfig    `yaml:"yunzhijia_sso"    json:"yunzhijia_sso"`
+	SingleTenant    *SingleTenantConfig    `yaml:"single_tenant"    json:"single_tenant"`
 	// FrontendBaseURL is the externally-visible origin of the SPA, used
 	// to compose absolute share-link URLs. Empty falls back to a host-
 	// relative URL ("/register?token=…") which the SPA then resolves
@@ -639,6 +640,7 @@ func LoadConfig() (*Config, error) {
 	applyNetworkEnvOverrides()
 	applyAuthAndTenantDefaults(&cfg)
 	applyAuditDefaults(&cfg)
+	applySingleTenantDefaults(&cfg)
 
 	if err := ValidateConfig(&cfg); err != nil {
 		return nil, err
@@ -702,6 +704,10 @@ func ValidateConfig(cfg *Config) error {
 	if cfg.Audit != nil && cfg.Audit.RetentionDays < 0 {
 		errs = append(errs, fmt.Sprintf("audit.retention_days must be >= 0 (got %d); use 0 to disable purge",
 			cfg.Audit.RetentionDays))
+	}
+
+	if err := cfg.SingleTenant.Validate(); err != nil {
+		errs = append(errs, err.Error())
 	}
 
 	if cfg.Conversation != nil {

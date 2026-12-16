@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/Tencent/WeKnora/internal/application/access"
 	"github.com/Tencent/WeKnora/internal/application/service"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/gin-gonic/gin"
@@ -31,39 +32,51 @@ func (s *resolveAgentShareStub) GetSharedAgentForTenant(
 func (s *resolveAgentShareStub) ShareAgent(context.Context, string, string, string, uint64, types.OrgMemberRole) (*types.AgentShare, error) {
 	panic("not implemented")
 }
+
 func (s *resolveAgentShareStub) RemoveShare(context.Context, string, string, uint64) error {
 	panic("not implemented")
 }
+
 func (s *resolveAgentShareStub) ListSharesByAgent(context.Context, string, uint64) ([]*types.AgentShare, error) {
 	panic("not implemented")
 }
+
 func (s *resolveAgentShareStub) ListSharesByOrganization(context.Context, string) ([]*types.AgentShare, error) {
 	panic("not implemented")
 }
+
 func (s *resolveAgentShareStub) ListSharedAgents(context.Context, uint64, types.TenantRole) ([]*types.SharedAgentInfo, error) {
 	panic("not implemented")
 }
+
 func (s *resolveAgentShareStub) ListSharedAgentsInOrganization(context.Context, string, uint64, types.TenantRole) ([]*types.OrganizationSharedAgentItem, error) {
 	panic("not implemented")
 }
+
 func (s *resolveAgentShareStub) ListSharedAgentsInOrganizations(context.Context, []string, uint64, types.TenantRole) (map[string][]*types.OrganizationSharedAgentItem, error) {
 	panic("not implemented")
 }
+
 func (s *resolveAgentShareStub) SetSharedAgentDisabledByMe(context.Context, uint64, string, uint64, bool) error {
 	panic("not implemented")
 }
+
 func (s *resolveAgentShareStub) TenantCanAccessKBViaSomeSharedAgent(context.Context, uint64, types.TenantRole, *types.KnowledgeBase) (bool, error) {
 	panic("not implemented")
 }
+
 func (s *resolveAgentShareStub) GetShare(context.Context, string) (*types.AgentShare, error) {
 	panic("not implemented")
 }
+
 func (s *resolveAgentShareStub) GetShareByAgentAndOrg(context.Context, string, string) (*types.AgentShare, error) {
 	panic("not implemented")
 }
+
 func (s *resolveAgentShareStub) GetShareByAgentIDForTenant(context.Context, uint64, string, uint64) (*types.AgentShare, error) {
 	panic("not implemented")
 }
+
 func (s *resolveAgentShareStub) CountByOrganizations(context.Context, []string) (map[string]int64, error) {
 	panic("not implemented")
 }
@@ -80,26 +93,33 @@ func (s *resolveOwnAgentStub) GetAgentByID(context.Context, string) (*types.Cust
 func (s *resolveOwnAgentStub) CreateAgent(context.Context, *types.CustomAgent) (*types.CustomAgent, error) {
 	panic("not implemented")
 }
+
 func (s *resolveOwnAgentStub) GetAgentByIDAndTenant(context.Context, string, uint64) (*types.CustomAgent, error) {
 	panic("not implemented")
 }
+
 func (s *resolveOwnAgentStub) ListAgents(context.Context) ([]*types.CustomAgent, error) {
 	panic("not implemented")
 }
+
 func (s *resolveOwnAgentStub) UpdateAgent(
 	context.Context, *types.CustomAgent, *string,
 ) (*types.CustomAgent, error) {
 	panic("not implemented")
 }
+
 func (s *resolveOwnAgentStub) DeleteAgent(context.Context, string) error {
 	panic("not implemented")
 }
+
 func (s *resolveOwnAgentStub) CopyAgent(context.Context, string) (*types.CustomAgent, error) {
 	panic("not implemented")
 }
+
 func (s *resolveOwnAgentStub) GetSuggestedQuestions(context.Context, string, []string, []string, []types.TagScope, int) ([]types.SuggestedQuestion, error) {
 	panic("not implemented")
 }
+
 func (s *resolveOwnAgentStub) GetKnowledgeSuggestedQuestions(context.Context, string, []string, []string, []types.TagScope, int) ([]types.SuggestedQuestion, error) {
 	panic("not implemented")
 }
@@ -112,6 +132,8 @@ func newResolveAgentTestContext(tenantID uint64) (*gin.Context, context.Context)
 	c.Set(types.UserIDContextKey.String(), "user-1")
 	c.Set(types.TenantIDContextKey.String(), tenantID)
 	ctx := context.WithValue(c.Request.Context(), types.TenantIDContextKey, tenantID)
+	// T21 起自身 agent 解析要过 ACL；既有用例只验证解析顺序，注入放行解析器。
+	ctx = access.WithKBReadACL(ctx, t21SessionACL{effective: types.EffectiveAccess{AllowAll: true}})
 	c.Request = c.Request.WithContext(ctx)
 	return c, ctx
 }
@@ -245,6 +267,10 @@ func TestTerminalProvisionPin_OwnAgentCarriesNoWorkspace(t *testing.T) {
 	c.Set(types.UserIDContextKey.String(), "user-1")
 	c.Set(types.TenantIDContextKey.String(), uint64(7))
 	ctx := context.WithValue(c.Request.Context(), types.TenantIDContextKey, uint64(7))
+	// CP3/A2：ctx 上不再手工注入 allowAll（红线：不得用夹具放行掩盖生产缺失）。
+	// 生产上解析器经容器注入 Handler，再由 SandboxTerminalWS 在票据鉴权后
+	// 挂到请求 ctx、terminalProvisionPin 入口补挂；本用例按同一注入点把
+	// 解析器放进 Handler，断言方向不变（带 agent_id 的 provisioning 必须成功）。
 	c.Request = c.Request.WithContext(ctx)
 
 	h := &Handler{
@@ -253,6 +279,7 @@ func TestTerminalProvisionPin_OwnAgentCarriesNoWorkspace(t *testing.T) {
 			TenantID: 7,
 			Config:   types.CustomAgentConfig{SandboxConfigID: "local-cfg"},
 		}},
+		kbReadACL: t21SessionACL{effective: types.EffectiveAccess{AllowAll: true}},
 	}
 
 	pin := h.terminalProvisionPin(ctx, c, true)

@@ -3,7 +3,7 @@
     <!-- 空间切换浮动面板：仅超管渲染（superAdmin=false 时整个面板不渲染）。
          根节点保留 tenant-submenu-floating 类名，供 UserMenu 的点击外部关闭
          判定继续命中；tenant-switch-panel 供测试与新样式使用。 -->
-    <div v-if="open && superAdmin" ref="panelRef" class="tenant-submenu-floating tenant-switch-panel"
+    <div v-if="open && superAdmin && !authStore.singleTenant" ref="panelRef" class="tenant-submenu-floating tenant-switch-panel"
       :style="panelStyle" @mouseenter="emit('pointer-enter')" @mouseleave="emit('pointer-leave')">
       <div class="tenant-submenu-header">
         <div class="tenant-switch-title">{{ $t('tenant.switcher.menuLabel') }}</div>
@@ -52,7 +52,7 @@
         </div>
       </div>
       <!-- 自助创建入口与 /auth/me 返回的后端能力保持一致。 -->
-      <div v-if="authStore.canCreateTenant" class="tenant-submenu-create" role="button" tabindex="0"
+      <div v-if="authStore.canCreateTenant && !authStore.singleTenant" class="tenant-submenu-create" role="button" tabindex="0"
         @click="openCreateDialog" @keydown.enter.prevent="openCreateDialog" @keydown.space.prevent="openCreateDialog">
         <t-icon name="add" class="tenant-submenu-create-icon" />
         <span class="tenant-submenu-create-label">{{ $t('tenant.create.action') }}</span>
@@ -250,7 +250,7 @@ const selectTenant = (tenant: TenantInfo) => {
 const createDialogVisible = ref(false)
 
 const openCreateDialog = () => {
-  if (!authStore.canCreateTenant) {
+  if (authStore.singleTenant || !authStore.canCreateTenant) {
     MessagePlugin.info(t('tenant.create.disabled'))
     return
   }

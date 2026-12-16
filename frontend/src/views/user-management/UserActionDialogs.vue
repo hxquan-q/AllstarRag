@@ -52,17 +52,17 @@
       class="user-action__form"
       @submit.prevent
     >
-      <t-form-item :label="t('userManagement.dialogs.transferTarget')" name="toUserId">
+      <t-form-item :label="transferTargetLabel" name="toUserId">
         <t-select
           v-model="transferForm.toUserId"
           :options="transferOptions"
           filterable
-          :placeholder="t('userManagement.dialogs.transferTarget')"
+          :placeholder="transferTargetLabel"
           :popup-props="{ zIndex: 6200 }"
         />
       </t-form-item>
       <p v-if="transferOptions.length === 0" class="user-action__empty">
-        {{ t('userManagement.dialogs.transferNoCandidates') }}
+        {{ t(singleTenant ? 'singleTenant.userManagement.transferNoCandidates' : 'userManagement.dialogs.transferNoCandidates') }}
       </p>
     </t-form>
   </t-dialog>
@@ -96,6 +96,8 @@ const props = defineProps<{
    * 不传当前 tenantId；false：当前空间沿用空间内成员接口。
    */
   usePlatformApi?: boolean
+  /** 单租户外壳：对话框文案切到「系统」口径。 */
+  singleTenant?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -119,17 +121,35 @@ const dialogTitle = computed(() => {
   if (props.mode === 'ban') return t('userManagement.dialogs.banTitle')
   if (props.mode === 'unban') return t('userManagement.dialogs.unbanTitle')
   if (props.mode === 'purge') return t('userManagement.dialogs.purgeTitle')
-  if (props.mode === 'transfer') return t('userManagement.dialogs.transferTitle')
+  if (props.mode === 'transfer') {
+    return props.singleTenant
+      ? t('singleTenant.userManagement.transferTitle')
+      : t('userManagement.dialogs.transferTitle')
+  }
   return ''
 })
 
 const dialogBody = computed(() => {
-  if (props.mode === 'ban') return t('userManagement.dialogs.banBody')
+  if (props.mode === 'ban') {
+    return props.singleTenant
+      ? t('singleTenant.userManagement.banBody')
+      : t('userManagement.dialogs.banBody')
+  }
   if (props.mode === 'unban') return t('userManagement.dialogs.unbanBody')
   if (props.mode === 'purge') return t('userManagement.dialogs.purgeBody')
-  if (props.mode === 'transfer') return t('userManagement.dialogs.transferBody')
+  if (props.mode === 'transfer') {
+    return props.singleTenant
+      ? t('singleTenant.userManagement.transferBody')
+      : t('userManagement.dialogs.transferBody')
+  }
   return ''
 })
+
+const transferTargetLabel = computed(() =>
+  props.singleTenant
+    ? t('singleTenant.userManagement.transferTarget')
+    : t('userManagement.dialogs.transferTarget'),
+)
 
 const targetLabel = computed(() => {
   if (!props.target) return ''
@@ -238,7 +258,9 @@ async function submitTransfer(): Promise<boolean> {
   // 交接是空间内操作：多空间视图只能先切到账号所在空间再交接（Q44）。
   if (props.usePlatformApi || props.tenantId == null || !props.target) return false
   if (!transferForm.toUserId) {
-    MessagePlugin.error(t('userManagement.dialogs.transferTargetRequired'))
+    MessagePlugin.error(props.singleTenant
+      ? t('singleTenant.userManagement.transferTargetRequired')
+      : t('userManagement.dialogs.transferTargetRequired'))
     return false
   }
   const response = await transferOwner(props.tenantId, {
@@ -246,7 +268,10 @@ async function submitTransfer(): Promise<boolean> {
     to_user_id: transferForm.toUserId,
   })
   if (!response.success) throw new Error(response.message || 'transfer failed')
-  toastSuccess('userManagement.toasts.transferSuccess')
+  // L-R10-1：单租户下不再说「空间已交接」，用系统口径的中性文案。
+  toastSuccess(props.singleTenant
+    ? 'singleTenant.userManagement.transferSuccess'
+    : 'userManagement.toasts.transferSuccess')
   return true
 }
 

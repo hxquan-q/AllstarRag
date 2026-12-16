@@ -13,6 +13,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/agent/operations"
 	"github.com/Tencent/WeKnora/internal/agent/skills"
 	"github.com/Tencent/WeKnora/internal/agent/tools"
+	"github.com/Tencent/WeKnora/internal/application/access"
 	"github.com/Tencent/WeKnora/internal/config"
 	"github.com/Tencent/WeKnora/internal/models/chat"
 	"github.com/Tencent/WeKnora/internal/sandbox"
@@ -110,6 +111,7 @@ func (stubSessionFileStore) WriteSessionWorkspaceFile(context.Context, string, s
 func (stubSessionFileStore) WriteSessionWorkspaceFiles(context.Context, string, []sandbox.SessionWorkspaceFile) error {
 	return nil
 }
+
 func (stubSessionFileStore) RemoveSessionInputPath(context.Context, string, string) error { return nil }
 
 func (s *fakeAgentKnowledgeService) ListPagedKnowledgeByKnowledgeBaseID(
@@ -695,6 +697,10 @@ func TestGetKnowledgeBaseInfos_SharedKnowledgeBaseUsesSourceTenant(t *testing.T)
 		knowledgeService: knowledgeService,
 	}
 	ctx := context.WithValue(context.Background(), types.TenantIDContextKey, receiverTenantID)
+	// A12：prompt 元数据只信显式非零租户 Caller；本条请求租户为接收方。
+	ctx = types.WithCaller(ctx, types.Caller{
+		TenantID: receiverTenantID, UserID: "test-user", Role: types.TenantRoleViewer,
+	})
 
 	infos, err := service.getKnowledgeBaseInfos(ctx, []string{"shared-kb"}, map[string]uint64{"shared-kb": sourceTenantID})
 
@@ -742,7 +748,13 @@ func TestGetKnowledgeBaseInfos_ExcludesUnprocessedDocuments(t *testing.T) {
 		knowledgeService: knowledgeService,
 	}
 
-	infos, err := service.getKnowledgeBaseInfos(context.Background(), []string{"kb-1"}, nil)
+	// A12：prompt 元数据只信显式非零租户 Caller；本条 KB 属请求租户 1，
+	// 与本票 ACL 语义无关，沿用同租户只读夹具。
+	ctx := access.WithKBReadACL(context.Background(), sameTenantAllowACL{})
+	ctx = types.WithCaller(ctx, types.Caller{
+		TenantID: 1, UserID: "test-user", Role: types.TenantRoleViewer,
+	})
+	infos, err := service.getKnowledgeBaseInfos(ctx, []string{"kb-1"}, nil)
 
 	require.NoError(t, err)
 	require.Len(t, infos, 1)

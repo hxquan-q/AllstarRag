@@ -369,15 +369,18 @@ export interface MembershipInfo {
 export interface AuthCapabilities {
   can_create_tenant: boolean
   auto_accept_invitation: boolean
+  // 单租户外壳开关。权威值在 /auth/me 顶层（这里的 capabilities 实际
+  // 不带该字段）；登录响应兼容读取，缺失按 false 处理（保持多空间现状）。
+  single_tenant?: boolean
   // 用户被移出所有曾加入的空间时为 true。引导页据此隐藏创建/邀请入口
   // 并展示「已被移除空间」提示;后端会独立拒绝创建空间。
   access_revoked?: boolean
 }
 
-export async function getCurrentUser(): Promise<{ success: boolean; data?: { user: UserInfo; tenant?: TenantInfo | null; memberships?: MembershipInfo[]; tenant_required?: boolean; capabilities?: AuthCapabilities; preference_defaults?: { browser_search_instructions: string } }; message?: string }> {
+export async function getCurrentUser(): Promise<{ success: boolean; data?: { user: UserInfo; tenant?: TenantInfo | null; memberships?: MembershipInfo[]; tenant_required?: boolean; single_tenant?: boolean; capabilities?: AuthCapabilities; preference_defaults?: { browser_search_instructions: string } }; message?: string }> {
   try {
     const response = await get('/api/v1/auth/me')
-    return response as unknown as { success: boolean; data?: { user: UserInfo; tenant?: TenantInfo | null; memberships?: MembershipInfo[]; tenant_required?: boolean; capabilities?: AuthCapabilities; preference_defaults?: { browser_search_instructions: string } }; message?: string }
+    return response as unknown as { success: boolean; data?: { user: UserInfo; tenant?: TenantInfo | null; memberships?: MembershipInfo[]; tenant_required?: boolean; single_tenant?: boolean; capabilities?: AuthCapabilities; preference_defaults?: { browser_search_instructions: string } }; message?: string }
   } catch (error: any) {
     return {
       success: false,
@@ -553,6 +556,9 @@ export interface InviteLookup {
   tenant_name?: string
   role: string
   expires_at: string
+  // 单租户外壳模式；匿名落地页没有 /auth/me 投影，只能由后端随 token
+  // 校验结果带回。外壳关闭时省略。
+  single_tenant?: boolean
 }
 
 export interface InviteLookupResponse {

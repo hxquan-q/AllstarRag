@@ -11,6 +11,7 @@ import (
 
 	"github.com/Tencent/WeKnora/internal/agent"
 	"github.com/Tencent/WeKnora/internal/agent/collaboration"
+	"github.com/Tencent/WeKnora/internal/application/access"
 	"github.com/Tencent/WeKnora/internal/event"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/stretchr/testify/require"
@@ -67,8 +68,9 @@ func TestAutomationDelegatedExecutionKeepsIdentity(t *testing.T) {
 			g, err := svc.Runtime.Store.Read(ctx, scope)
 			require.NoError(t, err)
 			// A scheduler starts from its own context, not the parent's request context.
+			// R7-3：worker 的 agent 读 ACL 必须随调度基 ctx 注入（夹具用 allow-all）。
 			_, err = svc.run(
-				context.Background(),
+				access.WithKBReadACL(context.Background(), allowAllServiceTestACL{}),
 				collaboration.Work{Scope: scope, Member: *g.Members[0], Run: *g.Members[0].Runs[0]},
 			)
 			require.NoError(t, err)

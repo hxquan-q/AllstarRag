@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Tencent/WeKnora/internal/application/access"
 	apprepo "github.com/Tencent/WeKnora/internal/application/repository"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
@@ -180,6 +181,17 @@ type guardOpts struct {
 	agentID             string                  // ?agent_id query param
 	agentSourceTenantID string                  // ?agent_source_tenant_id query param
 	agentShare          *stubAgentShareForGuard // nil means "no agent-share service"
+	acl                 access.KBReadACL        // nil means "no read ACL injected"
+}
+
+// guardSameTenantAllowACL 只放行同租户读；跨租户由 ResolveKB 的 tenant 分支
+// 先于解析器拒绝，故不会放行本组用例断言的跨租户拒绝。
+type guardSameTenantAllowACL struct{}
+
+func (guardSameTenantAllowACL) EffectiveAccess(
+	context.Context, types.Caller,
+) (types.EffectiveAccess, error) {
+	return types.EffectiveAccess{AllowAll: true}, nil
 }
 
 // runGuard fires a single request through the guard and returns the
@@ -214,6 +226,9 @@ func runGuard(
 	}
 	req := httptest.NewRequest("GET", url, nil)
 	ctx := context.WithValue(req.Context(), types.TenantIDContextKey, tenantID)
+	if opts.acl != nil {
+		ctx = access.WithKBReadACL(ctx, opts.acl)
+	}
 	c.Request = req.WithContext(ctx)
 
 	kbsvc := &stubKBLookup{kbs: map[string]*types.KnowledgeBase{}}
@@ -251,7 +266,8 @@ func TestRequireKBAccess_OwnKB(t *testing.T) {
 		types.OrgRoleViewer,
 		&types.KnowledgeBase{ID: "kb-1", TenantID: 100},
 		nil,
-		guardOpts{},
+		// 本用例只验证同租户 own KB 放行；读 ACL 用同租户放行解析器。
+		guardOpts{acl: guardSameTenantAllowACL{}},
 	)
 	require.False(t, c.IsAborted(), "should pass through")
 	require.Equal(t, 200, rec.Code) // gin's default; nothing wrote a status

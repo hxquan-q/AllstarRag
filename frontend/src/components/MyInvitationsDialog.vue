@@ -7,7 +7,7 @@
        lives in UserMenu's avatar-row bell. -->
   <t-dialog v-model:visible="visibleModel" :header="$t('tenantInvitation.myInbox.title')" :footer="false" width="540px"
     :close-on-overlay-click="true">
-    <p class="my-invitations-desc">{{ $t('tenantInvitation.myInbox.description') }}</p>
+    <p class="my-invitations-desc">{{ $t(invitationInboxDescriptionKey) }}</p>
 
     <div v-if="loading" class="loading-inline">
       <t-loading size="small" />
@@ -31,7 +31,15 @@
         <div class="invitation-card-main">
           <div class="invitation-card-header">
             <span class="tenant-name">
-              {{ row.tenant_name || $t('tenantInvitation.myInbox.tenantLabel') + ' #' + row.tenant_id }}
+              <!-- L-R10-5：单租户收件箱忽略后端存储的空间名（常见「默认空间」），
+                   统一显示本地化「系统」标签；关闭外壳时保留存储名/ID 回退。
+                   用已解析的 label key 区分两种口径，与描述 key 同源。 -->
+              <template v-if="invitationTenantLabelKey.startsWith('singleTenant.')">
+                {{ $t(invitationTenantLabelKey) }}
+              </template>
+              <template v-else>
+                {{ row.tenant_name || $t(invitationTenantLabelKey) + ' #' + row.tenant_id }}
+              </template>
             </span>
             <t-tag :theme="roleTagTheme(row.role)" size="small">
               {{ $t('tenantMember.role.' + row.role) }}
@@ -96,6 +104,18 @@ const visibleModel = computed({
 const { t, locale } = useI18n()
 const authStore = useAuthStore()
 
+// T09 口径：单租户主界面用「系统」；关闭外壳时仍用旧的多空间文案。
+const invitationInboxDescriptionKey = computed(() =>
+  authStore.singleTenant
+    ? 'singleTenant.invitationInbox.description'
+    : 'tenantInvitation.myInbox.description',
+)
+const invitationTenantLabelKey = computed(() =>
+  authStore.singleTenant
+    ? 'singleTenant.invitationInbox.tenantLabel'
+    : 'tenantInvitation.myInbox.tenantLabel',
+)
+
 const invitations = ref<TenantInvitation[]>([])
 const loading = ref(false)
 const error = ref('')
@@ -139,9 +159,14 @@ async function reload() {
   try {
     const resp = await listMyInvitations()
     if (resp.success && resp.data) {
-      invitations.value = resp.data.invitations
+      // 单租户下后端 /me/invitations 已按默认空间收窄，前端直接使用 API
+      // 行，不再按本地 home tenant 过滤——遗留用户 home 是旧空间时也不会
+      // 漏掉默认空间邀请（A11 引导入口）。关闭外壳时后端返回全量，前端
+      // 同样直用，行为与原来一致。
+      const rows = resp.data.invitations
+      invitations.value = rows
       authStore.setPendingInvitationCount(
-        invitations.value.filter((i) => i.status === 'pending').length,
+        rows.filter((i) => i.status === 'pending').length,
       )
     } else {
       error.value = resp.message || t('tenantInvitation.errors.generic')
@@ -161,10 +186,13 @@ async function onAccept(row: TenantInvitation) {
       invitations.value = invitations.value.filter((x) => x.id !== row.id)
       authStore.setPendingInvitationCount(Math.max(0, authStore.pendingInvitationCount - 1))
       await authStore.refreshFromAuthMe()
+      // L3：单租户下空间名统一显示为本地化的「系统」，不再回显存储的
+      // tenant_name；关闭外壳时保留旧的多空间文案。
+      const tenantLabel = authStore.singleTenant
+        ? t(invitationTenantLabelKey.value)
+        : (row.tenant_name || `#${row.tenant_id}`)
       MessagePlugin.success(
-        t('tenantInvitation.myInbox.acceptSuccess', {
-          tenant: row.tenant_name || `#${row.tenant_id}`,
-        }),
+        t('tenantInvitation.myInbox.acceptSuccess', { tenant: tenantLabel }),
       )
     } else {
       MessagePlugin.error(resp.message || t('tenantInvitation.errors.generic'))
@@ -173,7 +201,9 @@ async function onAccept(row: TenantInvitation) {
     const status = err?.status
     if (status === 404) MessagePlugin.error(t('tenantInvitation.errors.notFound'))
     else if (status === 403) MessagePlugin.error(t('tenantInvitation.errors.forbidden'))
-    else if (status === 409) MessagePlugin.error(err?.message || t('tenantInvitation.errors.notPending'))
+    // 收件箱 409 可能是邀请过期/已被处理/已属其他空间，不能用分享链接的
+    // 「链接仍然有效」文案；用收件箱专用的中性刷新提示。
+    else if (status === 409) MessagePlugin.error(t('tenantInvitation.myInbox.membershipChanged'))
     else MessagePlugin.error(err?.message || t('tenantInvitation.errors.generic'))
   } finally {
     acting.value = null
@@ -195,7 +225,9 @@ async function onDecline(row: TenantInvitation) {
     const status = err?.status
     if (status === 404) MessagePlugin.error(t('tenantInvitation.errors.notFound'))
     else if (status === 403) MessagePlugin.error(t('tenantInvitation.errors.forbidden'))
-    else if (status === 409) MessagePlugin.error(err?.message || t('tenantInvitation.errors.notPending'))
+    // 收件箱 409 可能是邀请过期/已被处理/已属其他空间，不能用分享链接的
+    // 「链接仍然有效」文案；用收件箱专用的中性刷新提示。
+    else if (status === 409) MessagePlugin.error(t('tenantInvitation.myInbox.membershipChanged'))
     else MessagePlugin.error(err?.message || t('tenantInvitation.errors.generic'))
   } finally {
     acting.value = null

@@ -7,6 +7,7 @@ import ProtectedResourcePreview from '@/components/ProtectedResourcePreview.vue'
 import ManualKnowledgeEditor from '@/components/manual-knowledge-editor.vue'
 import UploadConfirmHost from '@/components/UploadConfirmHost.vue'
 import { useAuthStore } from '@/stores/auth'
+import { useCapabilitiesStore } from '@/stores/capabilities'
 import { isCustomerViewer } from '@/config/customerAccess'
 import { useSettingsStore } from '@/stores/settings'
 import { getCurrentUser, userInfoFromApi } from '@/api/auth'
@@ -27,6 +28,20 @@ const { locale, t, tm } = useI18n()
 const { formatRole, roleIcon } = useRoleLabel()
 const router = useRouter()
 const authStore = useAuthStore()
+const capabilitiesStore = useCapabilitiesStore()
+// /auth/capabilities 是 single_tenant 的权威投影；镜像到 auth store，
+// 组件与路由统一消费 authStore.singleTenant（缺失 = false，兼容旧后端）。
+// C9：能力尚未 loaded 时不能镜像默认 false，否则会覆盖已确认的 true。
+// F-M7：/auth/me 或登录响应已显式投影 single_tenant 后，迟到的能力镜像
+// （部署开关切换前发出的旧请求）不得覆盖更权威的投影。
+watch(
+  () => capabilitiesStore.singleTenant,
+  (enabled) => {
+    if (!capabilitiesStore.loaded) return
+    if (authStore.singleTenantProjected) return
+    authStore.setSingleTenant(enabled === true)
+  },
+  { immediate: true })
 const settingsStore = useSettingsStore()
 // 登录 → 主界面的整页过渡只给客户版（AC-27）。管理员把 css 关掉，
 // Transition 只负责切换组件、不挂任何过渡类，行为与改造前一致（C6）。
@@ -56,6 +71,9 @@ const clearOIDCCallbackState = (path = '/') => {
 }
 
 const syncOIDCUserContext = async () => {
+  // F6：OIDC 回调入口先清掉上一会话遗留的 selected / X-Tenant-ID 覆盖，
+  // 否则首个 /auth/me 会带着旧 header 发出去，可能先 403 或解析到旧空间。
+  authStore.setSelectedTenant(null, null)
   const currentUserResponse = await getCurrentUser()
   if (!currentUserResponse.success || !currentUserResponse.data?.user) {
     throw new Error(currentUserResponse.message || 'Failed to get user information')
@@ -89,14 +107,25 @@ const syncOIDCUserContext = async () => {
   if (typeof capabilities?.can_create_tenant === 'boolean') {
     authStore.setCanCreateTenant(capabilities.can_create_tenant)
   }
+  // C9：/auth/me 顶层 single_tenant 是本次响应的权威值（A16 后端已投影）。
+  // capabilities 里没有该字段，不读不存在的回落；能力镜像由上方 watch 负责。
+  const projectedSingleTenant = currentUserResponse.data.single_tenant
+  if (typeof projectedSingleTenant === 'boolean') {
+    authStore.markSingleTenantProjected()
+    authStore.setSingleTenant(projectedSingleTenant)
+  }
   authStore.setAccessRevoked(capabilities?.access_revoked === true)
-  // Same active-vs-home reconciliation as Login.vue: if the OIDC login
-  // landed us in a non-home tenant (because the backend honoured a
-  // remembered last-active-tenant preference) make sure X-Tenant-ID
-  // override is set; otherwise drop any stale override.
+  // F-M1 / P2-R10-OIDC-7D2A：复用密码登录（authPersistence）的投影守卫。
+  // 只有「已确认投影且外壳关闭」（多空间）时才写 X-Tenant-ID 覆盖；单租户
+  // 已确认或尚未确认投影时不写。OIDC 与密码登录同样不能在成员被移出后
+  // 仍带旧默认空间 header 提前 403。旧 selected 可能被上面的成员归一写入，
+  // 这里统一按守卫收口，保证最终不残留覆盖。
+  const keepActiveTenantOverride =
+    authStore.singleTenantProjected && !authStore.singleTenant
   const activeIdNum = tenant?.id != null ? Number(tenant.id) : NaN
   const homeIdNum = user.tenant_id != null ? Number(user.tenant_id) : NaN
-  if (Number.isFinite(activeIdNum) && Number.isFinite(homeIdNum) && activeIdNum !== homeIdNum) {
+  if (keepActiveTenantOverride
+    && Number.isFinite(activeIdNum) && Number.isFinite(homeIdNum) && activeIdNum !== homeIdNum) {
     authStore.setSelectedTenant(activeIdNum, tenant?.name || null)
   } else {
     authStore.setSelectedTenant(null, null)
@@ -118,11 +147,30 @@ const persistOIDCLoginResponse = async (response: any) => {
   // OIDC 跳转前暂存的邀请 token：拿到会话后兑换并进入对应空间。
   const pendingInviteToken = sessionStorage.getItem('weknora_pending_invite_token')
   if (pendingInviteToken) {
-    sessionStorage.removeItem('weknora_pending_invite_token')
     const result = await authStore.acceptInvitationByTokenAndRefresh(pendingInviteToken)
     await nextTick()
-    if (result.ok) MessagePlugin.success(t('inviteRegister.joined'))
-    else MessagePlugin.warning(t('inviteRegister.invalidBody'))
+    if (result.ok) {
+      // 只有兑换成功才移除暂存 token。
+      sessionStorage.removeItem('weknora_pending_invite_token')
+      MessagePlugin.success(t('inviteRegister.joined'))
+    } else {
+      // F11：失败时按原因提示。已属其他空间/成员变化说明链接仍有效，保留 token
+      // 供换账号或刷新后重试；只有确认链接失效（invitation_invalid）才清除。
+      // 网络/5xx 同样保留，避免把仍可用的链接丢掉。
+      if (result.reason === 'invitation_invalid') {
+        sessionStorage.removeItem('weknora_pending_invite_token')
+      }
+      if (result.reason === 'already_in_space') {
+        MessagePlugin.warning(t('inviteRegister.alreadyInSpace'))
+      } else if (result.reason === 'membership_changed') {
+        MessagePlugin.warning(t('inviteRegister.membershipChanged'))
+      } else if (result.reason === 'error') {
+        // 网络/5xx 不是链接失效：用专用提示，token 已按上方规则保留。
+        MessagePlugin.warning(t('inviteRegister.networkError'))
+      } else {
+        MessagePlugin.warning(t('inviteRegister.invalidBody'))
+      }
+    }
     // 会话已有效，无论 token 是否兑换成功都进入应用。
     router.replace('/platform/knowledge-bases')
     return

@@ -31,6 +31,9 @@ type TenantInvitationHandler struct {
 	memberService     interfaces.TenantMemberService
 	systemSettingSvc  interfaces.SystemSettingService
 	configInfo        *config.Config
+	// singleTenant 是单租户外壳开关的只读入口（A11/A5）：开启时收件箱
+	// 列表与 pending 计数只覆盖默认空间。nil 时保持全量（enabled=false）。
+	singleTenant interfaces.SingleTenantService
 }
 
 // NewTenantInvitationHandler wires the dependencies. tenantService hydrates
@@ -54,6 +57,16 @@ func NewTenantInvitationHandler(
 		systemSettingSvc:  systemSettingSvc,
 		configInfo:        configInfo,
 	}
+}
+
+// WithSingleTenantService 注入单租户外壳开关（A11/A5）。保持构造函数签名
+// 不变；未接线时按关闭处理，收件箱返回全量。实现见
+// tenant_invitation_scope.go。
+func (h *TenantInvitationHandler) WithSingleTenantService(
+	svc interfaces.SingleTenantService,
+) *TenantInvitationHandler {
+	h.singleTenant = svc
+	return h
 }
 
 // createInvitationRequest is the JSON body for POST /tenants/:id/invitations.
@@ -259,7 +272,9 @@ func (h *TenantInvitationHandler) ListTenantInvitations(c *gin.Context) {
 
 // CreateInvitation godoc
 // @Summary      发出空间邀请
-// @Description  Owner 或普通管理员通过邮箱邀请已注册用户加入空间；只能分配 admin / viewer（owner 走开通/交接，contributor 停止分配）。开启 tenant.auto_accept_invitation 后被邀请人立即自动加入（响应为成员结构），否则需在 /me/invitations 接受后成为成员。
+// @Description  Owner 或普通管理员通过邮箱邀请已注册用户加入空间；只能分配 admin / viewer（owner 走开通/交接，contributor 停止分配）。
+// @Description  单租户外壳开启时不自动加入：实名邀请一律保持待接受，由被邀请人在收件箱接受后成为成员（默认空间的邀请接受有已批准的一号一空间例外）。
+// @Description  关闭外壳且开启 tenant.auto_accept_invitation 时被邀请人立即自动加入（响应为成员结构）。
 // @Tags         空间邀请
 // @Accept       json
 // @Produce      json
@@ -317,7 +332,9 @@ func (h *TenantInvitationHandler) CreateInvitation(c *gin.Context) {
 
 	// Auto-accept switch (tenant.auto_accept_invitation): skip the pending
 	// invitation and add the already-registered invitee as a member.
-	if h.systemSettingSvc != nil &&
+	// C5：单租户外壳开启时一律禁用 auto_accept——邀请必须保持待接受，由
+	// 被邀请人确认后再入组；关闭外壳时保留上游自动加入语义。
+	if !h.singleTenantEnabled() && h.systemSettingSvc != nil &&
 		h.systemSettingSvc.GetBool(ctx, "tenant.auto_accept_invitation", "WEKNORA_TENANT_AUTO_ACCEPT_INVITATION", false) {
 		if h.memberService == nil {
 			logger.Errorf(ctx, "auto_accept_invitation enabled but memberService is nil; tenant=%d", tenantID)
@@ -501,6 +518,7 @@ func (h *TenantInvitationHandler) RevokeInvitation(c *gin.Context) {
 // ListMyInvitations godoc
 // @Summary      列出我的待接受邀请
 // @Description  返回当前登录用户的待接受邀请（默认仅 pending），用于头像入口和 /invitations 收件箱页。
+// @Description  单租户外壳开启时只返回默认空间的邀请；关闭外壳时返回全量多空间邀请。
 // @Tags         我的邀请
 // @Produce      json
 // @Param        include_terminal  query  bool  false  "是否包含已处理 / 已过期等终止态行（默认 false）"
@@ -522,6 +540,7 @@ func (h *TenantInvitationHandler) ListMyInvitations(c *gin.Context) {
 		_ = c.Error(apperrors.NewInternalServerError("failed to list invitations").WithDetails(err.Error()))
 		return
 	}
+	rows = h.scopedInvitationRows(rows)
 
 	usersByID := h.hydrateUsers(c, rows)
 	tenantsByID := h.hydrateTenants(c, rows)
@@ -541,6 +560,7 @@ func (h *TenantInvitationHandler) ListMyInvitations(c *gin.Context) {
 // CountMyPendingInvitations godoc
 // @Summary      获取我的待处理邀请数
 // @Description  轻量级 endpoint，返回当前登录用户的 pending 邀请数，用于头像旁的角标轮询。
+// @Description  单租户外壳开启时只统计默认空间的待处理邀请；关闭外壳时统计全量多空间邀请。
 // @Tags         我的邀请
 // @Produce      json
 // @Success      200  {object}  map[string]interface{}
@@ -554,7 +574,7 @@ func (h *TenantInvitationHandler) CountMyPendingInvitations(c *gin.Context) {
 		return
 	}
 
-	count, err := h.invitationService.CountPendingByInvitee(ctx, caller)
+	count, err := h.pendingInvitationCount(ctx, caller)
 	if err != nil {
 		logger.Errorf(ctx, "CountPendingByInvitee failed: user=%s err=%v", caller, err)
 		_ = c.Error(apperrors.NewInternalServerError("failed to count pending invitations").WithDetails(err.Error()))
@@ -569,15 +589,17 @@ func (h *TenantInvitationHandler) CountMyPendingInvitations(c *gin.Context) {
 // AcceptMyInvitation godoc
 // @Summary      接受邀请
 // @Description  当前登录用户接受一条 pending 邀请；服务端会同时写入 tenant_members 行。
-// @Description  非超管账号已属于其他空间时返回 409（一号一空间）；历史 owner/contributor 邀请角色不可分配时返回 400。
+// @Description  非超管账号已属于其他空间时返回 409（一号一空间）；单租户外壳开启且邀请指向默认空间时豁免该限制（保留旧空间关系）。
+// @Description  单租户外壳开启时跨空间邀请按不存在处理（404），不写目标空间成员行。
+// @Description  历史 owner/contributor 邀请角色不可分配时返回 400。
 // @Tags         我的邀请
 // @Produce      json
 // @Param        inv_id  path  string  true  "邀请 ID"
 // @Success      200  {object}  map[string]interface{}
 // @Failure      400  {object}  map[string]interface{}  "邀请角色已不可分配（历史 owner/contributor）"
 // @Failure      403  {object}  map[string]interface{}  "不是邀请接收人"
-// @Failure      404  {object}  map[string]interface{}  "邀请不存在"
-// @Failure      409  {object}  map[string]interface{}  "已属于其他空间（一号一空间）或邀请已失效/已处理"
+// @Failure      404  {object}  map[string]interface{}  "邀请不存在（含单租户下的跨空间邀请）"
+// @Failure      409  {object}  map[string]interface{}  "已属于其他空间（一号一空间）、邀请已失效/已处理，或成员角色并发变化（刷新后重试）"
 // @Failure      500  {object}  map[string]interface{}  "内部错误"
 // @Security     Bearer
 // @Router       /me/invitations/{inv_id}/accept [post]
@@ -606,6 +628,9 @@ func (h *TenantInvitationHandler) AcceptMyInvitation(c *gin.Context) {
 			_ = c.Error(apperrors.NewConflictError(err.Error()))
 		case errors.Is(err, service.ErrUserAlreadyInSpace):
 			_ = c.Error(apperrors.NewConflictError(err.Error()))
+		case errors.Is(err, service.ErrMembershipChanged):
+			_ = c.Error(apperrors.NewConflictError(
+				"membership role changed, refresh and retry"))
 		case errors.Is(err, service.ErrInvitationRoleNotAssignable):
 			_ = c.Error(apperrors.NewValidationError(err.Error()))
 		default:
@@ -651,16 +676,18 @@ type acceptInvitationByTokenRequest struct {
 
 // AcceptMyInvitationByToken godoc
 // @Summary      通过共享链接加入空间
-// @Description  已登录用户用共享邀请链接 token 加入空间，不创建新账号；对已是成员的用户幂等。
-// @Description  非超管账号已属于其他空间时返回 409（一号一空间）；链接角色为历史 owner/contributor 时返回 400。
+// @Description  已登录用户用共享邀请链接 token 加入空间，不创建新账号；对已是成员的用户幂等（只升不降）。
+// @Description  非超管账号已属于其他空间时返回 409（一号一空间）；单租户外壳开启且链接指向默认空间时豁免该限制，按邀请角色生效。
+// @Description  单租户外壳开启时跨空间链接统一返回 410（链接失效），不写目标空间成员行；默认空间已有 suspended/软删成员行时同样 410，不复活。
+// @Description  链接角色为历史 owner/contributor 时返回 400。
 // @Tags         我的邀请
 // @Accept       json
 // @Produce      json
 // @Param        request  body      acceptInvitationByTokenRequest  true  "邀请 token"
 // @Success      200      {object}  map[string]interface{}
 // @Failure      400      {object}  apperrors.AppError  "链接角色已不可分配（历史 owner/contributor）"
-// @Failure      409      {object}  apperrors.AppError  "已属于其他空间（一号一空间）"
-// @Failure      410      {object}  apperrors.AppError  "链接无效或已撤销"
+// @Failure      409      {object}  apperrors.AppError  "409 冲突：error.code=2400 表示账号已属于其他空间（一号一空间），链接仍有效；error.code=1005 表示成员角色并发变化，需刷新后重试"
+// @Failure      410      {object}  apperrors.AppError  "链接无效、已撤销、跨空间（单租户）或默认空间成员已 suspended/软删"
 // @Security     Bearer
 // @Router       /me/invitations/accept-by-token [post]
 func (h *TenantInvitationHandler) AcceptMyInvitationByToken(c *gin.Context) {
@@ -693,7 +720,13 @@ func (h *TenantInvitationHandler) AcceptMyInvitationByToken(c *gin.Context) {
 				HTTPCode: http.StatusGone,
 			})
 		case errors.Is(err, service.ErrUserAlreadyInSpace):
-			_ = c.Error(apperrors.NewConflictError(err.Error()))
+			// F11：已属其他空间用独立原因码 2400，前端据此提示链接仍有效。
+			_ = c.Error(apperrors.NewUserAlreadyInSpaceError(err.Error()))
+		case errors.Is(err, service.ErrMembershipChanged):
+			// RED4-3a：成员角色/行在写入期间并发变化（含并发移除）时返回
+			// 409，让客户端刷新重试；分享链接保持 pending/可继续使用。
+			_ = c.Error(apperrors.NewConflictError(
+				"membership role changed, refresh and retry"))
 		case errors.Is(err, service.ErrInvitationRoleNotAssignable):
 			_ = c.Error(apperrors.NewValidationError(err.Error()))
 		default:

@@ -159,7 +159,7 @@ func TestBuildResumeRequestKeepsTurnAndRestoresLegacySteering(t *testing.T) {
 	h := &Handler{
 		promptBroker: b, messageService: messages, streamManager: stream.NewMemoryStreamManager(),
 		sessionService:     &resumeSessionService{},
-		customAgentService: &resolveOwnAgentStub{agent: &types.CustomAgent{ID: "a"}},
+		customAgentService: &resolveOwnAgentStub{agent: &types.CustomAgent{ID: "a", TenantID: 1}},
 	}
 	req, _, err := h.buildResumeRequest(ctx, c, &types.AgentPrompt{
 		ID: "p", SessionID: "sess-1", AssistantMessageID: "m", RequestID: "transport",

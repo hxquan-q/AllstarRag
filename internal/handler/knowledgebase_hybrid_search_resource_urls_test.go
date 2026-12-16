@@ -23,6 +23,7 @@ func newHybridSearchResourceURLRouter(svc interfaces.KnowledgeBaseService, fileS
 	router.Use(func(c *gin.Context) {
 		c.Set(types.TenantIDContextKey.String(), uint64(1))
 		c.Set(types.UserIDContextKey.String(), "u-test")
+		withSameTenantAllowACL(c)
 		c.Next()
 	})
 	h := &KnowledgeBaseHandler{service: svc, fileService: fileSvc}

@@ -469,8 +469,9 @@ func (s *sessionService) buildSearchTargets(
 	kbByID := make(map[string]*types.KnowledgeBase)
 	if len(kbIDsToFetch) > 0 {
 		kbs, kbFetchErr := s.knowledgeBaseService.GetKnowledgeBasesByIDsOnly(ctx, kbIDsToFetch)
+		// M7：元数据查询失败必须整体拒绝，不能把请求里的 KB ID 直接当目标。
 		if kbFetchErr != nil {
-			logger.Warnf(ctx, "Failed to fetch knowledge bases for search targets: %v", kbFetchErr)
+			return nil, fmt.Errorf("fetch knowledge bases for search targets: %w", kbFetchErr)
 		}
 		for _, kb := range kbs {
 			if kb != nil {
@@ -478,25 +479,37 @@ func (s *sessionService) buildSearchTargets(
 			}
 		}
 	}
-	resolveKBTenant := func(kbID string) uint64 {
-		if kbTenantMap[kbID] != 0 {
-			return kbTenantMap[kbID]
+	// resolveKBTenant 返回 0 表示该 KB 不存在或未授权，调用方必须跳过。
+	// 元数据缺失时不再无条件按 caller 租户兜底：只有 ACL 明确允许该 ID
+	// 时才按 caller 租户解释（标签范围用例）；判定报错一律上抛。
+	resolveKBTenant := func(kbID string) (uint64, error) {
+		if kbTenant, ok := kbTenantMap[kbID]; ok {
+			return kbTenant, nil
 		}
 		kb := kbByID[kbID]
-		kbTenantMap[kbID] = caller.TenantID
+		ownerTenantID := caller.TenantID
 		if kb != nil {
-			kbTenantMap[kbID] = 0
-			if allowed, err := permissions.Check(kbID, kb.TenantID, types.OrgRoleViewer); err == nil && allowed {
-				kbTenantMap[kbID] = kb.TenantID
-			}
+			ownerTenantID = kb.TenantID
 		}
-		return kbTenantMap[kbID]
+		allowed, err := permissions.Check(kbID, ownerTenantID, types.OrgRoleViewer)
+		if err != nil {
+			return 0, err
+		}
+		if !allowed {
+			kbTenantMap[kbID] = 0
+			return 0, nil
+		}
+		kbTenantMap[kbID] = ownerTenantID
+		return ownerTenantID, nil
 	}
 
 	if len(knowledgeBaseIDs) > 0 {
 		for _, kbID := range knowledgeBaseIDs {
 			fullKBSet[kbID] = true
-			kbTenant := resolveKBTenant(kbID)
+			kbTenant, err := resolveKBTenant(kbID)
+			if err != nil {
+				return nil, err
+			}
 			if kbTenant == 0 {
 				continue
 			}
@@ -545,7 +558,14 @@ func (s *sessionService) buildSearchTargets(
 			}
 			kbTenant := kbTenantMap[kbID]
 			if kbTenant == 0 {
-				kbTenant = tenantID // fallback
+				continue // 不再按 caller 租户兜底
+			}
+			allowed, err := permissions.Check(kbID, kbTenant, types.OrgRoleViewer)
+			if err != nil {
+				return nil, err
+			}
+			if !allowed {
+				continue
 			}
 			targets = append(targets, &types.SearchTarget{
 				Type:                    types.SearchTargetTypeKnowledge,
@@ -561,7 +581,10 @@ func (s *sessionService) buildSearchTargets(
 		if kbID == "" || len(tagIDs) == 0 {
 			continue
 		}
-		kbTenant := resolveKBTenant(kbID)
+		kbTenant, err := resolveKBTenant(kbID)
+		if err != nil {
+			return nil, err
+		}
 		if kbTenant == 0 {
 			continue
 		}

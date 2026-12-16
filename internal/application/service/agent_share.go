@@ -432,7 +432,7 @@ func (s *agentShareService) ListSharedAgentsInOrganization(ctx context.Context, 
 			}
 		}
 	}
-	return result, nil
+	return filterMineOrganizationAgents(ctx, result)
 }
 
 // ListSharedAgentsInOrganizations returns per-org agent lists (batch); only
@@ -485,7 +485,11 @@ func (s *agentShareService) ListSharedAgentsInOrganizations(ctx context.Context,
 			}
 			result = append(result, item)
 		}
-		out[orgID] = result
+		filtered, err := filterMineOrganizationAgents(ctx, result)
+		if err != nil {
+			return nil, err
+		}
+		out[orgID] = filtered
 	}
 	return out, nil
 }

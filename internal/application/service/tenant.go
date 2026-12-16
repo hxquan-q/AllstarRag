@@ -300,6 +300,33 @@ func (s *tenantService) SearchTenants(ctx context.Context, keyword string, tenan
 	return tenants, total, nil
 }
 
+// tenantSearchExcluderRepo 是仓储「搜索时排除指定空间」的可选窄接口。
+// 不扩进 TenantRepository 主接口，避免破坏既有逐方法测试替身。
+type tenantSearchExcluderRepo interface {
+	SearchTenantsExcluding(
+		ctx context.Context,
+		keyword string,
+		tenantID, excludeID uint64,
+		page, pageSize int,
+	) ([]*types.Tenant, int64, error)
+}
+
+// SearchTenantsExcluding 在查询层（COUNT + 分页）排除指定空间。
+// 单租户用户侧搜索用它隐藏平台资源空间，避免先统计后过滤导致 total 偏移。
+func (s *tenantService) SearchTenantsExcluding(
+	ctx context.Context,
+	keyword string,
+	tenantID, excludeID uint64,
+	page, pageSize int,
+) ([]*types.Tenant, int64, error) {
+	if excluder, ok := s.repo.(tenantSearchExcluderRepo); ok {
+		return excluder.SearchTenantsExcluding(ctx, keyword, tenantID, excludeID, page, pageSize)
+	}
+	// M7：仓储不支持查询层排除时直接报错。静默回退会把待排除的空间
+	// （平台资源空间）带进结果，且 COUNT 与分页口径不一致。
+	return nil, 0, errors.New("tenant repository does not support query-level exclusion")
+}
+
 // GetTenantByIDForUser gets a tenant by ID with permission check
 // This method verifies that the user has permission to access the tenant
 func (s *tenantService) GetTenantByIDForUser(ctx context.Context, tenantID uint64, userID string) (*types.Tenant, error) {

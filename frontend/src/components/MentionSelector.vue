@@ -146,13 +146,15 @@
                         </span>
                         <span v-if="detailCache[item.id].data.org_name || item.orgName" class="detail-org">
                           <img src="@/assets/img/organization-green.svg" class="detail-icon-img" alt="" aria-hidden="true" />
-                          <span class="detail-label">{{ $t('mentionDetail.belongsToOrg') }}</span>
+                          <span class="detail-label">{{ $t(orgLabelKey) }}</span>
                           <span
+                            v-if="!authStore.singleTenant"
                             class="detail-value clickable"
                             @click.stop="handleOrgClick(detailCache[item.id].data.org_name || item.orgName)"
                           >
                             {{ detailCache[item.id].data.org_name || item.orgName }}
                           </span>
+                          <span v-else class="detail-value">{{ detailCache[item.id].data.org_name || item.orgName }}</span>
                         </span>
                         <span v-if="agentIdForDetail && (detailCache[item.id].data.org_name || item.orgName)" class="detail-readonly-hint">
                           {{ $t('mentionDetail.readOnlyFromAgent') }}
@@ -187,13 +189,15 @@
                         </span>
                         <span v-if="item.orgName" class="detail-org">
                           <img src="@/assets/img/organization-green.svg" class="detail-icon-img" alt="" aria-hidden="true" />
-                          <span class="detail-label">{{ $t('mentionDetail.belongsToOrg') }}</span>
+                          <span class="detail-label">{{ $t(orgLabelKey) }}</span>
                           <span
+                            v-if="!authStore.singleTenant"
                             class="detail-value clickable"
                             @click.stop="handleOrgClick(item.orgName)"
                           >
                             {{ item.orgName }}
                           </span>
+                          <span v-else class="detail-value">{{ item.orgName }}</span>
                         </span>
                       </div>
                     </template>
@@ -261,9 +265,15 @@ import { useI18n } from 'vue-i18n';
 import { getKnowledgeBaseById } from '@/api/knowledge-base';
 import { getKnowledgeDetails } from '@/api/knowledge-base';
 import { useSettingsStore } from '@/stores/settings';
+import { useAuthStore } from '@/stores/auth';
 import { SKILL_ICON, type MentionItem, type MentionItemType } from '@/types/mention';
 
 type DetailState = { loading: boolean; error?: string; data?: any };
+const authStore = useAuthStore();
+// T09 口径：单租户主界面用「系统」；关闭外壳时仍用旧的多空间文案。
+const orgLabelKey = computed(() =>
+  authStore.singleTenant ? 'singleTenant.mention.belongsToOrg' : 'mentionDetail.belongsToOrg',
+);
 
 const props = defineProps<{
   visible: boolean;
@@ -575,6 +585,8 @@ function handleKbClick(kbId: string | undefined) {
 
 function handleOrgClick(orgName: string | undefined) {
   if (!orgName) return;
+  // 单租户下组织入口已隐藏；模板已把提及降级为普通文本，这里再兜底。
+  if (authStore.singleTenant) return;
   // 目前组织详情页可能不存在，统一跳转到组织列表页
   router.push('/platform/organizations');
 }

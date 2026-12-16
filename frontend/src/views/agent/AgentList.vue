@@ -838,6 +838,7 @@ const defaultScope: 'all' | 'mine' = authStore.hasRole('contributor') ? 'mine' :
 const { scope: spaceSelection, creator: creatorFilter, query: keyword } = useListUrlState({
   defaultScope,
   defaultCreator: 'all',
+  singleTenant: computed(() => authStore.singleTenant),
 })
 
 // Per-user favorites + recents (localStorage-backed). See useResourcePins.
@@ -1361,11 +1362,14 @@ function isSharedAgentEditable(perm: string | undefined): boolean {
 // contributor / viewer 在本空间里对这些 Agent 没有写权限，所以打"仅查看"；
 // admin / owner 对整个空间都有编辑权限，"仅查看"反而误导，统一改成
 // "本空间 · 其他成员"——按所有权而非权限来标注。
-const tenantSectionLabelKey = computed(() =>
-  authStore.hasRole('admin')
+const tenantSectionLabelKey = computed(() => {
+  if (authStore.singleTenant) {
+    return authStore.hasRole('admin') ? 'common.otherMembers' : 'common.viewOnly'
+  }
+  return authStore.hasRole('admin')
     ? 'agent.sections.tenantOthers'
     : 'agent.sections.tenantReadonly'
-)
+})
 
 // 与 KB 列表 .tenantSectionIconName 同理：admin/owner 看到"其他成员"配
 // usergroup（多人）；contributor/viewer 看到"仅查看"配 browse（眼睛）。

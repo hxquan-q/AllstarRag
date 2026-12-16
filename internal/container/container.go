@@ -39,6 +39,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/agent/approval"
 	"github.com/Tencent/WeKnora/internal/agent/hitl"
 	"github.com/Tencent/WeKnora/internal/agent/operations"
+	"github.com/Tencent/WeKnora/internal/application/access"
 	"github.com/Tencent/WeKnora/internal/application/repository"
 	dorisRepo "github.com/Tencent/WeKnora/internal/application/repository/retriever/doris"
 	elasticsearchRepoV7 "github.com/Tencent/WeKnora/internal/application/repository/retriever/elasticsearch/v7"
@@ -181,6 +182,12 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(repository.NewAuthTokenRepository))
 	must(container.Provide(repository.NewYunzhijiaEmployeeRepository))
 	must(container.Provide(repository.NewYunzhijiaSyncRunRepository))
+	// T03/T04：权限组仓储是 PermissionGroupService 的构造依赖（KB/agent 读 ACL）。
+	// 漏注册会让 BuildContainer 解析失败，应用无法启动。
+	must(container.Provide(repository.NewPermissionGroupRepository))
+	// T05：管理端使用同一实现的宽接口（第二个构造器）。单独注册是为了
+	// 不扩展 T02 的基础接口，避免既有服务层测试 fake 编译失败。
+	must(container.Provide(repository.NewPermissionGroupAdminRepository))
 	must(container.Provide(repository.NewSystemSettingRepository))
 	must(container.Provide(repository.NewModelCatalogRepository))
 	must(container.Provide(neo4jRepo.NewNeo4jRepository))
@@ -261,6 +268,8 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(service.NewTenantService))
 	must(container.Provide(service.NewTenantAPIKeyService))
 	must(container.Provide(service.NewTenantMemberService))
+	// T07：单租户外壳开关的唯一读取入口（能力投影与后续 T08 外壳拦截共用）。
+	must(container.Provide(service.NewSingleTenantService))
 	// 用户管理服务构造时已会自动探测 AuditLogService 是否实现
 	// interfaces.LatestBanAuditLookup；这里再通过可选 setter 显式接线一次，
 	// 让"最近一次 ban"查询的依赖在容器层可见。
@@ -302,10 +311,41 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		}).WithYunzhijiaEmployeeState(yzjLifecycle)
 		return svc
 	}))
-	must(container.Provide(service.NewTenantInvitationService))
+	// A6：邀请接受按单租户开关收口（只升不降），用可选 setter 注入外壳。
+	must(container.Provide(func(
+		repo interfaces.TenantInvitationRepository,
+		memberService interfaces.TenantMemberService,
+		audit interfaces.AuditLogService,
+		singleTenant interfaces.SingleTenantService,
+	) interfaces.TenantInvitationService {
+		svc := service.NewTenantInvitationService(repo, memberService, audit)
+		svc.(interface {
+			WithSingleTenantService(interfaces.SingleTenantService)
+		}).WithSingleTenantService(singleTenant)
+		return svc
+	}))
 	must(container.Provide(service.NewAuditLogService))
 	must(container.Provide(service.NewAuditLogRetentionRunner))
 	must(container.Provide(service.NewKnowledgeBaseService))
+	// T03：权限组服务作为 KB 读 ACL 解析器。创建者查询器必须非 nil，
+	// 否则 EffectiveAccess 会 fail-closed 导致全站读不可用（接线红线）。
+	// A3：注入单租户外壳只为取 default_tenant_id——ACL 只对该空间生效，
+	// 其它租户恢复 P2 前读行为；外壳关闭时默认空间仍按 ACL（D41）。
+	must(container.Provide(service.NewPermissionCreatedResourceLister))
+	must(container.Provide(func(
+		repo interfaces.PermissionGroupRepository,
+		created interfaces.PermissionCreatedResourceLister,
+		singleTenant interfaces.SingleTenantService,
+	) *service.PermissionGroupService {
+		svc := service.NewPermissionGroupService(repo, created)
+		svc.WithSingleTenantService(singleTenant)
+		return svc
+	}))
+	// T05：管理端权限组服务（CRUD + 批量覆盖 + 审计）。
+	must(container.Provide(service.NewPermissionGroupAdminService))
+	must(container.Provide(func(svc *service.PermissionGroupService) access.KBReadACL {
+		return svc
+	}))
 	must(container.Provide(service.NewGraphSearchService))
 	must(container.Provide(service.NewOrganizationService))
 	must(
@@ -365,8 +405,20 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(service.NewEvaluationService))
 	must(container.Provide(provideUserService))
 	must(container.Provide(service.NewYunzhijiaUserRemover))
-	must(container.Provide(service.NewYunzhijiaProvisioner))
-	must(container.Provide(service.NewYunzhijiaLifecycle))
+	// C4：登录路径的默认空间受限判断需要外壳开关；同步/手工路径不读取。
+	must(container.Provide(func(
+		cfg *config.YunzhijiaSSOConfig,
+		userRepo interfaces.UserRepository,
+		memberService interfaces.TenantMemberService,
+		employeeRepo interfaces.YunzhijiaEmployeeRepository,
+		remover interfaces.NewlyCreatedUserRemover,
+		singleTenant interfaces.SingleTenantService,
+	) *service.YunzhijiaProvisioner {
+		return service.NewYunzhijiaProvisioner(
+			cfg, userRepo, memberService, employeeRepo, remover,
+		).WithSingleTenantService(singleTenant)
+	}))
+	must(container.Provide(provideYunzhijiaLifecycle))
 	must(container.Provide(provideYunzhijiaAccountLifecycle))
 	must(container.Provide(provideYunzhijiaSyncService))
 	must(container.Provide(service.NewYunzhijiaAdminService))
@@ -784,9 +836,38 @@ func BuildContainer(container *dig.Container) *dig.Container {
 
 	// HTTP handlers layer
 	logger.Debugf(ctx, "[Container] Registering HTTP handlers...")
-	must(container.Provide(handler.NewTenantHandler))
+	// T08：TenantHandler 通过可选 setter 注入外壳开关，保持构造函数不变。
+	must(container.Provide(func(
+		tenantService interfaces.TenantService,
+		apiKeyService interfaces.TenantAPIKeyService,
+		userService interfaces.UserService,
+		memberService interfaces.TenantMemberService,
+		kbService interfaces.KnowledgeBaseService,
+		cfg *config.Config,
+		systemSettingSvc interfaces.SystemSettingService,
+		modelService interfaces.ModelService,
+		singleTenant interfaces.SingleTenantService,
+	) *handler.TenantHandler {
+		return handler.NewTenantHandler(
+			tenantService, apiKeyService, userService, memberService,
+			kbService, cfg, systemSettingSvc, modelService,
+		).WithSingleTenantService(singleTenant)
+	}))
 	must(container.Provide(handler.NewTenantMemberHandler))
-	must(container.Provide(handler.NewTenantInvitationHandler))
+	// A11/A5：收件箱列表与 pending 计数按单租户默认空间收窄，setter 注入。
+	must(container.Provide(func(
+		invitationService interfaces.TenantInvitationService,
+		userService interfaces.UserService,
+		tenantService interfaces.TenantService,
+		memberService interfaces.TenantMemberService,
+		systemSettingSvc interfaces.SystemSettingService,
+		cfg *config.Config,
+		singleTenant interfaces.SingleTenantService,
+	) *handler.TenantInvitationHandler {
+		return handler.NewTenantInvitationHandler(
+			invitationService, userService, tenantService, memberService, systemSettingSvc, cfg,
+		).WithSingleTenantService(singleTenant)
+	}))
 	must(container.Provide(handler.NewAuditLogHandler))
 	must(container.Provide(handler.NewUserManagementHandler))
 	// 超管 owner 管理 handler：constructor 保持单参，配置通过 WithConfig
@@ -794,8 +875,11 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(func(
 		svc interfaces.UserManagementService,
 		cfg *config.Config,
+		singleTenant interfaces.SingleTenantService,
 	) *handler.OwnerManagementHandler {
-		return handler.NewOwnerManagementHandler(svc).WithConfig(cfg)
+		return handler.NewOwnerManagementHandler(svc).
+			WithConfig(cfg).
+			WithSingleTenantService(singleTenant)
 	}))
 	must(container.Provide(handler.NewKnowledgeBaseHandler))
 	must(container.Provide(handler.NewGraphSearchHandler))
@@ -835,9 +919,33 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(handler.NewMeEnvVarHandler))
 	must(container.Provide(handler.NewEvaluationHandler))
 	must(container.Provide(handler.NewInitializationHandler))
-	must(container.Provide(handler.NewAuthHandler))
-	must(container.Provide(handler.NewYunzhijiaAuthHandler))
+	must(container.Provide(func(
+		cfg *config.Config,
+		userService interfaces.UserService,
+		tenantService interfaces.TenantService,
+		systemSettingSvc interfaces.SystemSettingService,
+		invitationSvc interfaces.TenantInvitationService,
+		customAgentService interfaces.CustomAgentService,
+		disabledAgentRepo interfaces.TenantDisabledSharedAgentRepository,
+		memberService interfaces.TenantMemberService,
+		singleTenant interfaces.SingleTenantService,
+	) *handler.AuthHandler {
+		return handler.NewAuthHandler(
+			cfg, userService, tenantService, systemSettingSvc,
+			invitationSvc, customAgentService, disabledAgentRepo, memberService,
+		).WithSingleTenantService(singleTenant)
+	}))
+	must(container.Provide(func(
+		cfg *config.YunzhijiaSSOConfig,
+		loginSvc interfaces.YunzhijiaLoginService,
+		agents interfaces.CustomAgentService,
+		disabled interfaces.TenantDisabledSharedAgentRepository,
+	) *handler.YunzhijiaAuthHandler {
+		return handler.NewYunzhijiaAuthHandlerWithBoundAgentDeps(
+			cfg, loginSvc, agents, disabled)
+	}))
 	must(container.Provide(handler.NewYunzhijiaAdminHandler))
+	must(container.Provide(handler.NewPermissionGroupHandler))
 	must(container.Provide(handler.NewSystemHandler))
 	// Dig resolves exact types; adapt the registered service to the handler's
 	// narrower SharedAgentLookup interface at the composition boundary.
@@ -857,6 +965,7 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		collaboration *service.AgentCollaboration, automations *service.AutomationService,
 		sessionService interfaces.SessionService,
 		messages *handler.MessageHandler, gate *approval.Gate, streams interfaces.StreamManager,
+		kbReadACL access.KBReadACL,
 	) {
 		rewind.SetSuspendedRuns(runs)
 		sessions.SetSuspendedRuns(broker, runs)
@@ -887,8 +996,14 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		}
 		mcp.SetRunResumer(sessions)
 		mcp.SetScheduledPromptRouter(automations.HandlesPrompt)
-		collaboration.Runtime.Start(context.Background())
-		automations.Start(context.Background())
+		// T22/AC-29：后台调度器不经过 HTTP 中间件，必须在这里把 KB 读解析器
+		// 挂到基 ctx；automation/agent 协作派生上下文会继承该解析器，
+		// 缺失时后台读路径 fail-closed。
+		// A1/H-1：派生点（ownerContext/workerContext）每轮换新的记忆化 holder，
+		// 基 ctx 只承载解析器，不再成为跨轮缓存的来源。
+		bgCtx := access.WithKBReadACL(context.Background(), kbReadACL)
+		collaboration.Runtime.Start(bgCtx)
+		automations.Start(bgCtx)
 	}))
 	// Start only after the delegation close hook is installed.
 	must(container.Invoke(startAgentPromptReaper))
@@ -908,7 +1023,25 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	) *handler.SkillHandler {
 		return handler.NewSkillHandler(s, s, agents)
 	}))
-	must(container.Provide(handler.NewOrganizationHandler))
+	// C8：组织邀请候选需要隐藏平台资源空间，外壳开关通过可选 setter 注入；
+	// 构造函数签名保持不变。
+	must(container.Provide(func(
+		orgService interfaces.OrganizationService,
+		shareService interfaces.KBShareService,
+		agentShareService interfaces.AgentShareService,
+		customAgentService interfaces.CustomAgentService,
+		userService interfaces.UserService,
+		tenantService interfaces.TenantService,
+		kbService interfaces.KnowledgeBaseService,
+		knowledgeRepo interfaces.KnowledgeRepository,
+		chunkRepo interfaces.ChunkRepository,
+		singleTenant interfaces.SingleTenantService,
+	) *handler.OrganizationHandler {
+		return handler.NewOrganizationHandler(
+			orgService, shareService, agentShareService, customAgentService,
+			userService, tenantService, kbService, knowledgeRepo, chunkRepo,
+		).WithSingleTenantService(singleTenant)
+	}))
 	must(container.Provide(handler.NewMemoryHandler))
 	must(container.Provide(handler.NewAutomationHandler))
 

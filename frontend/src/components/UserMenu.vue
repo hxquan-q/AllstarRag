@@ -72,7 +72,7 @@
           </div>
         </div>
 
-        <div v-if="userName && !authStore.isLiteMode && !isCustomer" ref="tenantMenuItemRef" class="dropdown-tenant-panel" :class="{
+        <div v-if="userName && !authStore.isLiteMode && !isCustomer && !singleTenant" ref="tenantMenuItemRef" class="dropdown-tenant-panel" :class="{
           'is-open': tenantSubmenuOpen,
           'is-clickable': showTenantSwitcher,
         }" :role="showTenantSwitcher ? 'button' : undefined" :tabindex="showTenantSwitcher ? 0 : undefined"
@@ -104,7 +104,7 @@
           <t-icon name="control-platform" class="menu-icon" />
           <span>{{ $t('agentLineSettings.menuLabel') }}</span>
         </div>
-        <div v-if="!authStore.isLiteMode && !isCustomer" class="menu-item" @click="handleQuickNav('tenant')">
+        <div v-if="!authStore.isLiteMode && !isCustomer && !singleTenant" class="menu-item" @click="handleQuickNav('tenant')">
           <t-icon name="user-circle" class="menu-icon" />
           <span>{{ $t('settings.workspaceSettings') }}</span>
         </div>
@@ -197,11 +197,14 @@ const currentRoleIcon = computed(() => roleIcon(authStore.currentTenantRole))
 // 管理员保持原有菜单；这里只影响入口可见性（C4）。
 const isCustomer = computed(() => isCustomerViewer(authStore))
 
+// 单租户外壳开启时不展示任何空间身份/切换/入口（AC-2/AC-3）。
+const singleTenant = computed(() => authStore.singleTenant === true)
+
 // 单空间用户（memberships <= 1 且非 superuser）= 永远 home + owner，第三
 // 行就是 user-email 信息的重复，没必要占视觉空间；只对多空间 / superuser
 // 渲染。Lite 模式下没有 RBAC 概念，统一隐藏。
 const showTenantIdentityLine = computed(() => {
-  if (authStore.isLiteMode) return false
+  if (authStore.isLiteMode || singleTenant.value) return false
   if (authStore.canAccessAllTenants) return true
   return (authStore.memberships ?? []).length > 1
 })
@@ -277,6 +280,7 @@ const handleSystemAdmin = () => {
 // 空间切换仅超管可用（AC-29）：普通用户单空间无切换语义；超管即使没有
 // tenant_members 记录（memberships 为空）也能打开面板（AC-32）。
 const showTenantSwitcher = computed(() => {
+  if (singleTenant.value) return false
   return authStore.canAccessAllTenants || authStore.isSystemAdmin
 })
 

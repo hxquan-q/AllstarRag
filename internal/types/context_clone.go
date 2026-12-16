@@ -30,10 +30,13 @@ var contextCloneAcrossDetach = map[ContextKey]bool{
 	KBGrantsContextKey:         true,
 	KBTransferContextKey:       true,
 	SharedAgentGrantContextKey: true,
-	TenantInfoContextKey:       true,
-	UserContextKey:             true,
-	UserIDContextKey:           true,
-	PrincipalContextKey:        true,
+	// 知识库读权限解析器：detached 的后台检索仍以同一 caller 判定，
+	// 丢掉它只会让读路径 fail-closed，但会把正常的会话后台任务误杀。
+	KBReadACLContextKey:  true,
+	TenantInfoContextKey: true,
+	UserContextKey:       true,
+	UserIDContextKey:     true,
+	PrincipalContextKey:  true,
 	// How the principal was authenticated. Background work that creates a
 	// session (SSE clone) must stamp the same source the request had.
 	PrincipalAuthSourceContextKey: true,

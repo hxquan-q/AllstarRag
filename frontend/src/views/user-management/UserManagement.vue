@@ -9,7 +9,9 @@
     <t-alert
       v-else-if="!canView"
       theme="warning"
-      :message="t('userManagement.states.noPermission')"
+      :message="singleTenant
+        ? t('singleTenant.userManagement.noPermission')
+        : t('userManagement.states.noPermission')"
     />
 
     <template v-else>
@@ -24,6 +26,12 @@
             v-if="isSystemAdmin"
             value="sync"
             :label="t('system.globalSettings.yunzhijiaSync.title')"
+          />
+          <!-- 权限组：仅系统管理员可见；后端逐接口校验（C4）。 -->
+          <t-tab-panel
+            v-if="isSystemAdmin"
+            value="permission-groups"
+            :label="t('userManagement.permissionGroups.tab')"
           />
         </t-tabs>
 
@@ -49,7 +57,7 @@
         :title="t('userManagement.directory.title')"
         :entries="directoryEntries"
         :selected="selectedRole"
-        :show-scope-filter="isSystemAdmin"
+        :show-scope-filter="isSystemAdmin && !singleTenant"
         :scope="scope"
         @select="selectRole"
         @scope-change="selectScope"
@@ -69,6 +77,7 @@
           :owner-count="ownerCount"
           :scope="scope"
           :can-reset-password="canResetPassword"
+          :single-tenant="singleTenant"
           @change="onPageChange"
           @retry="load"
           @change-role="onChangeRole"
@@ -88,6 +97,7 @@
         <InviteManagement
           v-if="canSeeInvites && activeTab === 'invites'"
           :tenant-id="tenantId"
+          :single-tenant="singleTenant"
         />
       </KeepAlive>
 
@@ -96,6 +106,7 @@
         <OperationLog
           v-if="canSeeOperations && activeTab === 'operations'"
           :tenant-id="tenantId"
+          :single-tenant="singleTenant"
         />
       </KeepAlive>
 
@@ -103,7 +114,15 @@
       <YunzhijiaSyncPanel
         v-if="isSystemAdmin && activeTab === 'sync'"
         :tenant-id="tenantId"
+        :single-tenant="singleTenant"
         class="user-management__sync"
+      />
+
+      <!-- 权限组 Tab：仅系统管理员；每次进入重新拉取列表，变更后由面板自行刷新。 -->
+      <PermissionGroupsTab
+        v-if="isSystemAdmin && activeTab === 'permission-groups'"
+        :tenant-id="tenantId"
+        class="user-management__permission-groups"
       />
     </template>
 
@@ -113,6 +132,7 @@
       :mode="actionMode"
       :candidates="transferCandidates"
       :use-platform-api="platformAccountActions"
+      :single-tenant="singleTenant"
       @close="closeAction"
       @completed="onActionCompleted"
     />
@@ -124,6 +144,7 @@
       :is-system-admin="isSystemAdmin"
       :can-create="canCreateUser"
       :can-invite="canInviteUser"
+      :single-tenant="singleTenant"
       @completed="reload"
     />
 
@@ -152,6 +173,7 @@ import ResetPasswordDialog from './ResetPasswordDialog.vue'
 import InviteManagement from './InviteManagement.vue'
 import OperationLog from './OperationLog.vue'
 import YunzhijiaSyncPanel from '@/views/system/YunzhijiaSyncPanel.vue'
+import PermissionGroupsTab from './permission-groups/PermissionGroupsTab.vue'
 import { useUserManagement } from './useUserManagement'
 import {
   usesPlatformAccountActions,
@@ -168,6 +190,7 @@ const {
   capabilitiesPending,
   currentUserId,
   isSystemAdmin,
+  singleTenant,
   actorRole,
   ownerCount,
   directoryEntries,
@@ -209,7 +232,7 @@ const canAddUser = computed(() => canCreateUser.value || canInviteUser.value)
 const canSeeInvites = computed(() => can('user.invite'))
 // 操作记录 Tab 与用户管理同门槛（user.view 能力）；数据仍由后端按空间过滤。
 const canSeeOperations = computed(() => can('user.view'))
-type ManagementTab = 'members' | 'invites' | 'operations' | 'sync'
+type ManagementTab = 'members' | 'invites' | 'operations' | 'sync' | 'permission-groups'
 const activeTab = ref<ManagementTab>('members')
 
 const actionMode = ref<UserActionMode | null>(null)
@@ -349,6 +372,11 @@ async function onRevokeSystemAdmin(row: UserRow) {
 .user-management__sync {
   flex: 0 0 auto;
   padding-bottom: 8px;
+}
+
+// 权限组面板同样按自然高度展开，由面板内部自行滚动/换行。
+.user-management__permission-groups {
+  flex: 0 0 auto;
 }
 
 .user-management__tabs {

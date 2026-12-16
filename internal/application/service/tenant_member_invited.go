@@ -1,0 +1,64 @@
+package service
+
+// P2 CP3（A4/A11）：默认空间成员行的任意状态读取与 invited 行激活。
+//
+// 这两个能力用可选窄接口 + 类型断言暴露给同一包内的登录/邀请逻辑，
+// 不扩进 TenantMemberRepository / TenantMemberService 主接口，避免破坏
+// 既有逐方法测试替身（PITFALLS D-7）。
+
+import (
+	"context"
+
+	"github.com/Tencent/WeKnora/internal/types"
+)
+
+// archivedMembershipReader 是仓储「含软删行」读取能力的可选窄接口。
+type archivedMembershipReader interface {
+	GetIncludingDeleted(
+		ctx context.Context,
+		userID string,
+		tenantID uint64,
+	) (*types.TenantMember, error)
+}
+
+// getMembershipIncludingDeleted 优先用含软删行的读取；测试替身没有该能力
+// 时回落到普通 Get（保持既有行为）。
+func (s *tenantMemberService) getMembershipIncludingDeleted(
+	ctx context.Context,
+	userID string,
+	tenantID uint64,
+) (*types.TenantMember, error) {
+	if reader, ok := s.repo.(archivedMembershipReader); ok {
+		return reader.GetIncludingDeleted(ctx, userID, tenantID)
+	}
+	return s.repo.Get(ctx, userID, tenantID)
+}
+
+// invitedMemberActivator 是邀请接受路径「激活 invited 行」的可选窄接口。
+// 调用方必须已持有该用户的用户级锁。
+type invitedMemberActivator interface {
+	activateInvited(
+		ctx context.Context,
+		userID string,
+		tenantID uint64,
+		role types.TenantRole,
+		invitedBy *string,
+	) (*types.TenantMember, error)
+}
+
+// activateInvited 保留旧签名：条件更新与结果判断在
+// activateInvitedWithResult（A1）。仓储不支持该能力时退回「已是成员」语义，
+// 由调用方幂等处理。
+func (s *tenantMemberService) activateInvited(
+	ctx context.Context,
+	userID string,
+	tenantID uint64,
+	role types.TenantRole,
+	invitedBy *string,
+) (*types.TenantMember, error) {
+	result, err := s.activateInvitedWithResult(ctx, 0, userID, tenantID, role, invitedBy)
+	if err != nil {
+		return nil, err
+	}
+	return resultMember(result), nil
+}

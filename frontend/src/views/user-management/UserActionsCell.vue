@@ -61,7 +61,7 @@
               :disabled="!gate('transfer', row).allowed"
               @click="emit('transfer', row)"
             >
-              {{ t('userManagement.actions.transfer') }}
+              {{ transferActionLabel }}
             </t-dropdown-item>
             <t-dropdown-item
               v-if="row.role === 'owner' && isSystemAdmin"
@@ -97,6 +97,7 @@ import type { UserManagementListScope } from '@/api/user-management'
 import {
   canManageMembershipInScope,
   gateUserAction,
+  localizeGateKey,
   type ActionGate,
   type UserActionKind,
   type UserActionPermissions,
@@ -115,6 +116,8 @@ const props = defineProps<{
   scope?: UserManagementListScope
   /** 由 UserTable 注入的 i18n 函数，避免子组件各自 useI18n。 */
   t: (key: string) => string
+  /** 单租户外壳：owner 交接文案切到「所有权」。 */
+  singleTenant?: boolean
 }>()
 
 const canManageMembership = computed(() =>
@@ -152,11 +155,16 @@ const statusActionLabel = computed(() =>
     : props.t('userManagement.actions.ban'),
 )
 
-const statusTooltip = computed(() =>
-  statusGate.value.reasonKey
-    ? props.t(statusGate.value.reasonKey)
-    : statusActionLabel.value,
+const transferActionLabel = computed(() =>
+  props.singleTenant
+    ? props.t('singleTenant.userManagement.transferAction')
+    : props.t('userManagement.actions.transfer'),
 )
+
+const statusTooltip = computed(() => {
+  const reasonKey = localizeGateKey(statusGate.value.reasonKey, props.singleTenant === true)
+  return reasonKey ? props.t(reasonKey) : statusActionLabel.value
+})
 
 /** 不能重置自己；owner 操作者不能重置其他普通管理员（与后端特权目标保护一致）。 */
 const resetPasswordAllowed = computed(() => {

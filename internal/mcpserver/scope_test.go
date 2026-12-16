@@ -50,11 +50,22 @@ func (s *stubAgentService) GetAgentByID(_ context.Context, id string) (*types.Cu
 	return agent, nil
 }
 
+// mcpTestReadACL 复现生产 MCP 路由在 handler 之前挂载的 KB 读 ACL。
+// 本包用例验证的是端点文档范围与协议，不是 ACL 判定；不注入会让 viewer
+// 在 ResolveKB 处 fail-closed，掩盖原有用例意图。ACL 由 router 的
+// t06_mcp_acl_test.go 单独验证。只补夹具，不改任何断言。
+type mcpTestReadACL struct{}
+
+func (mcpTestReadACL) EffectiveAccess(context.Context, types.Caller) (types.EffectiveAccess, error) {
+	return types.EffectiveAccess{AllowAll: true}, nil
+}
+
 func mcpCallContext(tenantID uint64, ep *types.MCPEndpoint) context.Context {
 	ctx := context.WithValue(context.Background(), types.TenantIDContextKey, tenantID)
 	ctx = context.WithValue(ctx, types.MCPEndpointContextKey, ep)
 	ctx = types.WithTenantAPIKeyScope(ctx, types.MCPEndpointScope(ep))
-	return types.WithCaller(ctx, types.Caller{TenantID: tenantID, UserID: "mcp-" + ep.ID, Role: types.TenantRoleViewer})
+	ctx = types.WithCaller(ctx, types.Caller{TenantID: tenantID, UserID: "mcp-" + ep.ID, Role: types.TenantRoleViewer})
+	return access.WithKBReadACL(ctx, mcpTestReadACL{})
 }
 
 func newScopeTestServer(kbs ...*types.KnowledgeBase) *Server {

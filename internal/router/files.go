@@ -182,22 +182,16 @@ func newFileServeHandler(
 			c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized: workspace context missing"})
 			return
 		}
-		filePath, resourceResolved, ok := resolveCatalogResource(c, resourceCatalog, filePath, tenant.ID)
+		// A13/M1：先规范化引用，再反查资源与 KB 绑定；否则 local:///、//、/./ 等
+		// 编码变体会让 location hash 落空，绕过 KB 读 ACL。
+		reference := secutils.NormalizeStorageReference(filePath)
+		filePath, resourceResolved, ok := resolveCatalogResource(c, resourceCatalog, reference, tenant.ID)
 		if !ok {
 			return
 		}
-
-		// A registered resource's tenant is authoritative. Physical provider
-		// paths remain an internal locator and are not required to encode access
-		// control metadata (some cloud layouts contain other numeric segments).
-		if !resourceResolved {
-			if err := secutils.ValidateStoragePathTenant(filePath, tenant.ID); err != nil {
-				logger.Warnf(c.Request.Context(),
-					"[Router] /files denied cross-tenant or invalid path: tenant_id=%d file_path=%q err=%v",
-					tenant.ID, filePath, err)
-				c.JSON(http.StatusForbidden, gin.H{"error": "forbidden: file path not accessible"})
-				return
-			}
+		// A17/B-L1：ACL 判定整段收进 file_kb_acl.go，此处只保留调用。
+		if !authorizeFileServeACL(c, resourceCatalog, reference, filePath, tenant.ID, resourceResolved) {
+			return
 		}
 
 		backendID, provider := parseStorageTarget(filePath)
@@ -217,7 +211,9 @@ func newFileServeHandler(
 		}
 
 		contentType, inline := secutils.SafeContentTypeByFilename(filePath)
-		streamStoredFile(c, reader, contentType, inline, "public, max-age=86400", "/files", filePath)
+		// A6/M-4：响应按调用者身份判定，禁止 CDN/网关把它当公共缓存复用给
+		// 其他用户（private 仍允许浏览器端缓存）。
+		streamStoredFile(c, reader, contentType, inline, "private, max-age=86400", "/files", filePath)
 	}
 }
 

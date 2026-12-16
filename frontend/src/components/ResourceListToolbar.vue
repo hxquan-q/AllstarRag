@@ -8,7 +8,7 @@
           <span v-if="item.count !== undefined" class="scope-count">{{ item.count }}</span>
         </button>
       </div>
-      <t-select v-if="mode === 'resource' && spaceOptions.length" class="space-filter"
+      <t-select v-if="mode === 'resource' && !authStore.singleTenant && spaceOptions.length" class="space-filter"
         :value="selectedSpace" :options="spaceOptions" :placeholder="$t('listSpaceSidebar.spaces')"
         :aria-label="$t('listSpaceSidebar.spaces')" filterable clearable
         @change="(value: unknown) => $emit('update:modelValue', String(value || 'all'))">
@@ -28,6 +28,7 @@
 import { computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useOrganizationStore } from '@/stores/organization'
+import { useAuthStore } from '@/stores/auth'
 import ResourceIcon from '@/components/icons/ResourceIcon.vue'
 
 const props = withDefaults(defineProps<{
@@ -49,6 +50,7 @@ defineEmits<{
 }>()
 const { t } = useI18n()
 const orgStore = useOrganizationStore()
+const authStore = useAuthStore()
 const scopes = computed(() => props.mode === 'organization' ? [
   { value: 'all', label: t('listSpaceSidebar.all'), count: props.countAll },
   { value: 'created', label: t('organization.createdByMe'), count: props.countCreated },
@@ -57,13 +59,19 @@ const scopes = computed(() => props.mode === 'organization' ? [
   { value: 'all', label: t('listSpaceSidebar.all'), count: props.countAll },
   { value: 'favorites', label: t('listSpaceSidebar.favorites'), count: props.countFavorites },
   { value: 'recents', label: t('listSpaceSidebar.recents'), count: props.countRecents },
-  { value: 'mine', label: t('listSpaceSidebar.workspace'), count: props.countMine },
+  {
+    value: 'mine',
+    // C12：单租户下这个 scope 表示「本系统」，与列表实际口径一致；
+    // 关闭外壳时仍是多空间的「当前空间」文案。
+    label: authStore.singleTenant ? t('singleTenant.listScopeMine') : t('listSpaceSidebar.workspace'),
+    count: props.countMine,
+  },
 ])
 const selectedSpace = computed(() => scopes.value.some(s => s.value === props.modelValue) ? '' : props.modelValue)
 const spaceOptions = computed(() => (orgStore.organizations || [])
   .filter(org => (props.countByOrg[org.id] ?? 0) > 0 || org.id === selectedSpace.value)
   .map(org => ({ label: org.name, value: org.id })))
-onMounted(() => { if (!props.hideScopes) orgStore.fetchOrganizations() })
+onMounted(() => { if (!props.hideScopes && !authStore.singleTenant) orgStore.fetchOrganizations() })
 </script>
 
 <style scoped lang="less">

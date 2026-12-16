@@ -137,9 +137,10 @@ func TestCP3Fix3SuspendedRecoveryRejectedWhenUserInAnotherSpace(t *testing.T) {
 	}
 }
 
-// C1-3：软删（deleted_at）行 + 重新邀请 → 走新建路径（新行 active），
-// 与「恢复旧行」区分。旧行保持软删。
-func TestCP3Fix3SoftDeletedMembershipRejoinCreatesNewRow(t *testing.T) {
+// C1-3：软删（deleted_at）行 + 重新邀请 → 按用户 2026-12-02 E1 裁决
+// 「复活旧行、保留旧 ID」：同一行 ID 被清空 deleted_at 复活为 active，
+// 不新增行。角色/状态/邀请状态仍需按邀请结果校验。
+func TestCP3Fix3SoftDeletedMembershipRejoinsInPlace(t *testing.T) {
 	env := newOMOwnerEnv(t)
 	omOwnerSeedUser(t, env, "rejoiner", nil)
 	omOwnerSeedUser(t, env, "actor-admin", nil)
@@ -156,10 +157,11 @@ func TestCP3Fix3SoftDeletedMembershipRejoinCreatesNewRow(t *testing.T) {
 	member, err := env.inviteSvc.Accept(
 		umCallerCtx("rejoiner", cp3Fix3TenantA, "", false), inv.ID, "rejoiner")
 	require.NoError(t, err)
-	require.NotEqualValues(t, oldMember.ID, member.ID,
-		"软删行不能被恢复，重新加入必须新建一行")
+	require.EqualValues(t, oldMember.ID, member.ID,
+		"2026-12-02 E1 裁决：预存软删行按旧行 ID 复活，不新建行")
 	require.Equal(t, types.TenantMemberStatusActive, member.Status)
 	require.Equal(t, types.TenantRoleAdmin, member.Role)
+	require.False(t, member.DeletedAt.Valid, "复活行必须清空 deleted_at")
 
 	freshInv, err := env.inviteRepo.GetByID(context.Background(), inv.ID)
 	require.NoError(t, err)
@@ -170,10 +172,11 @@ func TestCP3Fix3SoftDeletedMembershipRejoinCreatesNewRow(t *testing.T) {
 	require.NoError(t, env.db.Unscoped().
 		Where("user_id = ? AND tenant_id = ?", "rejoiner", cp3Fix3TenantA).
 		Order("id ASC").Find(&all).Error)
-	require.Len(t, all, 2, "软删旧行 + 新建 active 行应同时存在")
-	require.True(t, all[0].DeletedAt.Valid, "旧行必须保持软删")
-	require.False(t, all[1].DeletedAt.Valid, "新行必须是未删除的 active 行")
-	require.EqualValues(t, member.ID, all[1].ID)
+	require.Len(t, all, 1, "复活旧行后该 (user, tenant) 只应剩一行")
+	require.EqualValues(t, member.ID, all[0].ID, "唯一行必须就是复活的旧行")
+	require.False(t, all[0].DeletedAt.Valid, "复活行必须清空 deleted_at")
+	require.Equal(t, types.TenantMemberStatusActive, all[0].Status)
+	require.Equal(t, types.TenantRoleAdmin, all[0].Role)
 }
 
 // C1-4：active / invited 旧行 → 仍返回 ErrMembershipAlreadyExists，

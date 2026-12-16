@@ -71,6 +71,10 @@ type AuthHandler struct {
 	// nil(部分单测/局部 DI)时按未撤销处理,不影响登录;
 	// POST /tenants 的硬拦截在 TenantHandler 里独立执行。
 	memberService interfaces.TenantMemberService
+	// singleTenant 是单租户外壳的唯一读取入口；生产路径由容器注入。
+	// 未接线时能力投影按 D47 默认 true，但注册/登录/切换等外壳行为保持
+	// 上游多空间语义（见 tenantShellEnabled）。
+	singleTenant interfaces.SingleTenantService
 }
 
 // NewAuthHandler creates a new auth handler instance with the provided services
@@ -113,6 +117,15 @@ func NewAuthHandler(configInfo *config.Config,
 		disabledAgentRepo:  disabledAgentRepo,
 		memberService:      memberService,
 	}
+}
+
+// WithSingleTenantService 注入外壳开关服务。
+//
+// 用可选 setter 而不是扩展构造函数签名，保持既有调用方与测试夹具不变；
+// 容器装配时统一调用，保证外壳开关只有一个读取入口（T07-5 / T08）。
+func (h *AuthHandler) WithSingleTenantService(svc interfaces.SingleTenantService) *AuthHandler {
+	h.singleTenant = svc
+	return h
 }
 
 // resolveRegistrationMode returns the currently active registration mode.
@@ -198,6 +211,8 @@ func (h *SystemHandler) complexPasswordEnabled(ctx context.Context) bool {
 // Register godoc
 // @Summary      用户注册
 // @Description  注册新用户账号
+// @Description  单租户外壳开启时注册直接加入默认空间（viewer），不创建个人空间；
+// @Description  auth.registration_mode 原有限制不变。
 // @Tags         认证
 // @Accept       json
 // @Produce      json
@@ -257,6 +272,11 @@ func (h *AuthHandler) Register(c *gin.Context) {
 	req.Username = secutils.SanitizeForLog(req.Username)
 	req.Email = secutils.SanitizeForLog(req.Email)
 	req.TenantProvisioning = h.resolveDefaultTenantMode(ctx)
+	// 单租户外壳开启时，自助注册固定加入默认空间，覆盖
+	// auth.default_tenant_mode 的 create_personal / tenantless（T08 / AC-5）。
+	if h.tenantShellEnabled() {
+		req.TenantProvisioning = types.TenantProvisioningJoinDefault
+	}
 	// Call service to register user
 	user, err := h.userService.Register(ctx, &req)
 	if err != nil {
@@ -341,6 +361,15 @@ func (h *AuthHandler) Login(c *gin.Context) {
 
 	// User is already in the correct format from service
 
+	// F4：登录也是用户序列化出口，绑定过滤与 /auth/me 走同一套规则。
+	// 登录请求尚未挂认证中间件，需显式补活动租户与 Caller。
+	if response.User != nil && response.ActiveTenant != nil {
+		filterCtx := boundAgentFilterContext(ctx, response.User,
+			response.ActiveTenant.ID, response.Memberships)
+		response.User.Preferences = h.filterActiveTenantBoundAgents(
+			filterCtx, response.User.Preferences, response.ActiveTenant.ID)
+	}
+
 	// 能力投影(T11 / AC-44):只有平台级管理员能建空间,与 POST /tenants 的
 	// 硬门禁一致。上游 tenant.self_service_creation_enabled 不再给普通用户
 	// 放行创建能力;被移出所有空间的账号始终为 false。
@@ -348,6 +377,10 @@ func (h *AuthHandler) Login(c *gin.Context) {
 	canCreateTenant := response.User != nil &&
 		(response.User.IsSystemAdmin || response.User.CanAccessAllTenants)
 	if accessRevoked {
+		canCreateTenant = false
+	}
+	// 单租户外壳开启时禁止建空间（AC-1），系统管理员也不例外。
+	if h.tenantShellEnabled() {
 		canCreateTenant = false
 	}
 	response.Capabilities = &types.LoginCapabilities{
@@ -557,6 +590,14 @@ func (h *AuthHandler) OIDCRedirectCallback(c *gin.Context) {
 		return
 	}
 
+	// R2-M5：OIDC 回调同样是用户序列化出口，绑定过滤与密码登录一致。
+	if resp.User != nil && resp.Tenant != nil {
+		filterCtx := boundAgentFilterContext(ctx, resp.User,
+			resp.Tenant.ID, resp.Memberships)
+		resp.User.Preferences = h.filterActiveTenantBoundAgents(
+			filterCtx, resp.User.Preferences, resp.Tenant.ID)
+	}
+
 	payload, err := encodeOIDCCallbackPayload(resp)
 	if err != nil {
 		logger.Errorf(ctx, "Failed to encode OIDC callback payload: %v", err)
@@ -666,6 +707,10 @@ func (h *AuthHandler) Logout(c *gin.Context) {
 // RefreshToken godoc
 // @Summary      刷新令牌
 // @Description  使用刷新令牌获取新的访问令牌
+// @Description  单租户外壳开启时，refresh 只延续用户已有的默认空间 active 成员行：
+// @Description  该行仍 active 时按默认空间签发；已移除、停用、软删或仅有待接受邀请
+// @Description  （没有 active 行）时保持受限会话（tenant_id=0），且不会补建成员行。
+// @Description  接受邀请且成员已激活后，可用仍有效的刷新令牌换发默认空间身份。
 // @Tags         认证
 // @Accept       json
 // @Produce      json
@@ -710,6 +755,7 @@ func (h *AuthHandler) RefreshToken(c *gin.Context) {
 // GetCurrentUser godoc
 // @Summary      获取当前用户信息
 // @Description  获取当前登录用户的详细信息
+// @Description  单租户外壳开启且为受限会话（未接受邀请/无可用空间）时 tenant=null。
 // @Tags         认证
 // @Accept       json
 // @Produce      json
@@ -740,7 +786,10 @@ func (h *AuthHandler) GetCurrentUser(c *gin.Context) {
 	// the wrong role. Pull the active tenant id from context instead.
 	var tenant *types.Tenant
 	activeTenantID, _ := types.TenantIDFromContext(ctx)
-	if activeTenantID == 0 {
+	// 单租户外壳开启时，受限会话（tenantless / 未接受邀请）不得回退
+	// users.tenant_id：受限会话没有可用空间，回退会让前端把 home 空间误判为
+	// 有效空间并跳过后面的邀请引导（A12）。关闭外壳时保留旧的多空间回退。
+	if activeTenantID == 0 && !h.tenantShellEnabled() {
 		activeTenantID = user.TenantID
 	}
 	if activeTenantID > 0 {
@@ -752,6 +801,11 @@ func (h *AuthHandler) GetCurrentUser(c *gin.Context) {
 	}
 	userInfo := user.ToUserInfo()
 	userInfo.CanAccessAllTenants = user.CanAccessAllTenants && h.configInfo.Tenant.EnableCrossTenantAccess
+	// 只过滤当前活动工作区的历史 agent 绑定，其他工作区的键原样返回；
+	// 解析器缺失/报错时当前工作区不回显，但页面仍可打开（AC-29/D41）。
+	// 认证中间件总会同时写入租户上下文和 Caller.TenantID，这里不再做回退。
+	userInfo.Preferences = h.filterActiveTenantBoundAgents(
+		ctx, userInfo.Preferences, activeTenantID)
 	// 同步返回当前用户的 memberships，让前端在页面刷新（仅命中 /auth/me）
 	// 后也能恢复 currentTenantRole，避免角色信息只在 login 那一刻可用。
 	memberships := h.userService.BuildLoginMemberships(ctx, user, tenant)
@@ -763,7 +817,14 @@ func (h *AuthHandler) GetCurrentUser(c *gin.Context) {
 	if accessRevoked {
 		canCreateTenant = false
 	}
-	autoAcceptInvitation := h.systemSettingSvc != nil &&
+	// 单租户外壳开启时禁止建空间（AC-1），系统管理员也不例外。
+	if h.tenantShellEnabled() {
+		canCreateTenant = false
+	}
+	// E5：投影必须是真实生效值。单租户外壳开启时邀请一律保持待接受，
+	// auto_accept 开关不生效；开关判断与 tenant_invitation.go 的 C5 同口径。
+	autoAcceptInvitation := !h.tenantShellEnabled() &&
+		h.systemSettingSvc != nil &&
 		h.systemSettingSvc.GetBool(ctx, "tenant.auto_accept_invitation", "WEKNORA_TENANT_AUTO_ACCEPT_INVITATION", false)
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
@@ -773,6 +834,10 @@ func (h *AuthHandler) GetCurrentUser(c *gin.Context) {
 			"tenant":              dto.NewTenantResponse(ctx, tenant),
 			"memberships":         memberships,
 			"tenant_required":     tenant == nil,
+			// A16：单租户外壳投影。前端用它判定遗留用户（旧空间 active +
+			// 默认空间 pending）是否仍停留在邀请引导页；与 /auth/capabilities
+			// 同源（未接线时按 D47 默认 true）。
+			"single_tenant": h.singleTenantEnabled(),
 			"capabilities": gin.H{
 				"can_create_tenant":      canCreateTenant,
 				"auto_accept_invitation": autoAcceptInvitation,
@@ -982,6 +1047,7 @@ func (h *AuthHandler) GetAuthConfig(c *gin.Context) {
 // @Description  为当前用户在目标空间重新签发访问令牌；要求该用户在目标空间存在 active 成员关系（跨租户超级用户和系统管理员除外）。
 // @Description  成功换签会把目标空间写入「最近活跃租户」偏好，下次登录与 refresh 都落在该空间（refresh JWT 不含 tenant_id）。
 // @Description  该偏好是账号级的：一次换签会改变该用户所有设备的下次登录/refresh 落点。偏好写入失败则整次换签失败，不会发出新 token。
+// @Description  单租户外壳开启时只允许切换到默认空间，其他空间一律 403。
 // @Tags         认证
 // @Accept       json
 // @Produce      json
@@ -1015,12 +1081,28 @@ func (h *AuthHandler) SwitchTenant(c *gin.Context) {
 		return
 	}
 
+	// 单租户外壳开启时只允许停留在默认空间，切换到其他空间一律 403（AC-4）。
+	if h.tenantShellEnabled() && req.TenantID != h.singleTenant.DefaultTenantID() {
+		logger.Warnf(ctx, "Workspace switch denied by single-tenant mode: user=%s target=%d", user.ID, req.TenantID)
+		_ = c.Error(errors.NewForbiddenError("workspace switching is disabled in single-tenant mode").
+			WithDetails("single_tenant.switch_disabled"))
+		return
+	}
+
 	resp, err := h.userService.SwitchTenant(ctx, user, req.TenantID, req.RefreshToken)
 	if err != nil {
 		logger.Errorf(ctx, "SwitchTenant failed user=%s target=%d: %v", user.ID, req.TenantID, err)
 		appErr := errors.NewForbiddenError("workspace switch failed").WithDetails(err.Error())
 		c.Error(appErr)
 		return
+	}
+
+	// F4：切换工作区后返回的绑定同样要按新活动工作区过滤。
+	if resp != nil && resp.User != nil && resp.ActiveTenant != nil {
+		filterCtx := boundAgentFilterContext(ctx, resp.User,
+			resp.ActiveTenant.ID, resp.Memberships)
+		resp.User.Preferences = h.filterActiveTenantBoundAgents(
+			filterCtx, resp.User.Preferences, resp.ActiveTenant.ID)
 	}
 
 	c.JSON(http.StatusOK, dto.NewAuthLoginResponse(resp))
@@ -1092,6 +1174,17 @@ func (h *AuthHandler) AutoSetup(c *gin.Context) {
 	}
 
 	tenant, _ := h.tenantService.GetTenantByID(ctx, user.TenantID)
+	memberships := []types.Membership{{
+		TenantID:   user.TenantID,
+		TenantName: tenantNameOrEmpty(tenant),
+		Role:       types.TenantRoleOwner,
+	}}
+
+	// T21：登录/序列化出口统一过滤历史 agent 绑定（与 /auth/me、云之家同一口径）。
+	// 过滤失败只清当前工作区键，不影响自动登录成功返回。
+	filterCtx := boundAgentFilterContext(ctx, user, user.TenantID, memberships)
+	user.Preferences = h.filterActiveTenantBoundAgents(
+		filterCtx, user.Preferences, user.TenantID)
 
 	logger.Info(ctx, "Auto-setup: completed successfully")
 	c.JSON(http.StatusOK, dto.NewAuthLoginResponse(&types.LoginResponse{
@@ -1099,11 +1192,7 @@ func (h *AuthHandler) AutoSetup(c *gin.Context) {
 		Message:      "Auto-setup successful",
 		User:         user,
 		ActiveTenant: tenant,
-		Memberships: []types.Membership{{
-			TenantID:   user.TenantID,
-			TenantName: tenantNameOrEmpty(tenant),
-			Role:       types.TenantRoleOwner,
-		}},
+		Memberships:  memberships,
 		Token:        accessToken,
 		RefreshToken: refreshToken,
 	}))
@@ -1121,7 +1210,7 @@ func tenantNameOrEmpty(t *types.Tenant) string {
 
 // ValidateToken godoc
 // @Summary      验证令牌
-// @Description  验证访问令牌是否有效
+// @Description  验证访问令牌是否有效并返回用户信息；响应不含顶层 tenant 字段（受限会话同样如此）。
 // @Tags         认证
 // @Accept       json
 // @Produce      json
@@ -1155,7 +1244,7 @@ func (h *AuthHandler) ValidateToken(c *gin.Context) {
 	token := tokenParts[1]
 
 	// Validate token
-	user, _, err := h.userService.ValidateToken(ctx, token)
+	user, activeTenantID, err := h.userService.ValidateToken(ctx, token)
 	if err != nil {
 		logger.Errorf(ctx, "Failed to validate token: %v", err)
 		appErr := errors.NewUnauthorizedError("Token validation failed").WithDetails(err.Error())
@@ -1163,10 +1252,38 @@ func (h *AuthHandler) ValidateToken(c *gin.Context) {
 		return
 	}
 
+	// F4/R4：校验 token 出口同样过滤活动工作区的历史绑定。该路由不挂认证
+	// 中间件，需要显式补租户上下文；成员关系用于还原真实角色。
+	//
+	// 过滤始终执行（D41），单租户外壳只决定目标工作区：
+	//   - 活动工作区 > 0：按该工作区过滤（不变）；
+	//   - 显式 tenant_id=0 且外壳开启：受限会话没有活动工作区，不携带
+	//     任何工作区的历史绑定；
+	//   - 显式 tenant_id=0 且外壳关闭：沿用旧语义回落 home 工作区再过滤。
+	userInfo := user.ToUserInfo()
+	filterTenantID := activeTenantID
+	if filterTenantID == 0 && !h.tenantShellEnabled() {
+		filterTenantID = user.TenantID
+	}
+	if filterTenantID > 0 {
+		// 该路由不挂认证中间件，没有 Caller 角色；成员关系用于还原真实角色，
+		// 否则管理员会被当成受限 viewer 而误删绑定。查询失败按 viewer 兜底。
+		var memberships []types.Membership
+		if tenant, terr := h.tenantService.GetTenantByID(ctx, filterTenantID); terr == nil {
+			memberships = h.userService.BuildLoginMemberships(ctx, user, tenant)
+		}
+		filterCtx := boundAgentFilterContext(ctx, user, filterTenantID, memberships)
+		userInfo.Preferences = h.filterActiveTenantBoundAgents(
+			filterCtx, userInfo.Preferences, filterTenantID)
+	} else if activeTenantID == 0 && h.tenantShellEnabled() {
+		// 受限会话：没有可过滤的活动工作区，直接清空绑定回显。
+		userInfo.Preferences.BoundAgentIDsByTenant = map[string][]string{}
+	}
+
 	logger.Infof(ctx, "Token validated successfully for user: %s", user.Email)
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"message": "Token is valid",
-		"user":    user.ToUserInfo(),
+		"user":    userInfo,
 	})
 }

@@ -12,10 +12,10 @@ import (
 
 func TestTransferAdmissionRequiresIndependentGrants(t *testing.T) {
 	source, target := &types.KnowledgeBase{ID: "source", TenantID: 1}, &types.KnowledgeBase{ID: "target", TenantID: 1}
-	ctx := types.WithCaller(
+	ctx := WithKBReadACL(types.WithCaller(
 		context.Background(),
 		types.Caller{TenantID: 1, UserID: "user", Role: types.TenantRoleAdmin},
-	)
+	), allowAllTestACL{})
 	_, err := WithKBTransfer(ctx, source, target, KBTransferMove, "task", false)
 	require.ErrorIs(t, err, ErrForbidden)
 	request := KBRequest{Caller: types.CallerFromContext(ctx)}

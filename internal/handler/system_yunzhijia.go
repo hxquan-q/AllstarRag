@@ -6,6 +6,11 @@ package handler
 // handler 再独立校验一次，避免只靠前端或单层中间件。
 // 响应不包含 ticket、token、密码、手机号；blocked 清单只给
 // open_id/姓名/部门/时间/操作人。
+//
+// 范围登记（F5）：本文件原先使用专用守卫 requireYunzhijiaSystemAdmin，
+// 已等价改为共享的 requireSystemAdmin。该重命名属于 P3 范围，行为逐字
+// 等价（同样校验系统管理员身份），不在 P1a 继续改动；如需恢复专用守卫
+// 由 P3 统一评估。
 
 import (
 	"errors"
@@ -46,7 +51,7 @@ func NewYunzhijiaAdminHandler(
 // @Failure      500  {object}  map[string]interface{}  "内部错误"
 // @Router       /system/admin/yunzhijia/sync [get]
 func (h *YunzhijiaAdminHandler) GetSyncStatus(c *gin.Context) {
-	if !requireYunzhijiaSystemAdmin(c) {
+	if !requireSystemAdmin(c) {
 		return
 	}
 	status, err := h.svc.Status(c.Request.Context())
@@ -69,7 +74,7 @@ func (h *YunzhijiaAdminHandler) GetSyncStatus(c *gin.Context) {
 // @Failure      500  {object}  map[string]interface{}  "内部错误"
 // @Router       /system/admin/yunzhijia/sync/preview [post]
 func (h *YunzhijiaAdminHandler) PreviewSync(c *gin.Context) {
-	if !requireYunzhijiaSystemAdmin(c) {
+	if !requireSystemAdmin(c) {
 		return
 	}
 	result, err := h.svc.Preview(c.Request.Context())
@@ -91,7 +96,7 @@ func (h *YunzhijiaAdminHandler) PreviewSync(c *gin.Context) {
 // @Failure      500  {object}  map[string]interface{}  "内部错误"
 // @Router       /system/admin/yunzhijia/sync [post]
 func (h *YunzhijiaAdminHandler) TriggerSync(c *gin.Context) {
-	if !requireYunzhijiaSystemAdmin(c) {
+	if !requireSystemAdmin(c) {
 		return
 	}
 	run, err := h.svc.ManualSync(c.Request.Context())
@@ -115,7 +120,7 @@ func (h *YunzhijiaAdminHandler) TriggerSync(c *gin.Context) {
 // @Failure      500      {object}  map[string]interface{}  "内部错误"
 // @Router       /system/admin/yunzhijia/employees/{open_id}/unblock [post]
 func (h *YunzhijiaAdminHandler) UnblockEmployee(c *gin.Context) {
-	if !requireYunzhijiaSystemAdmin(c) {
+	if !requireSystemAdmin(c) {
 		return
 	}
 	openID := strings.TrimSpace(c.Param("open_id"))
@@ -137,15 +142,6 @@ func (h *YunzhijiaAdminHandler) UnblockEmployee(c *gin.Context) {
 		"success": true,
 		"message": "已解除，账号将由下一轮同步重建",
 	})
-}
-
-// requireYunzhijiaSystemAdmin 在 handler 内再校验一次系统管理员身份。
-func requireYunzhijiaSystemAdmin(c *gin.Context) bool {
-	if types.IsSystemAdminFromContext(c.Request.Context()) {
-		return true
-	}
-	c.JSON(http.StatusForbidden, gin.H{"error": "需要系统管理员权限"})
-	return false
 }
 
 // respondSyncError 把单运行互斥映射为 409，其余错误按 500 处理。

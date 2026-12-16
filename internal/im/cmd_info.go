@@ -58,9 +58,11 @@ func (c *InfoCommand) Execute(ctx context.Context, cmdCtx *CommandContext, _ []s
 	// ── Knowledge bases ──
 	// KBSelectionMode: "all" uses every KB under the tenant (IDs list is empty),
 	// "selected" uses the explicit KnowledgeBases list, "none"/empty means disabled.
+	// T22/AC-29：/info 属 KB 读路径，只能展示机器主体有效集合内的知识库；
+	// ListKnowledgeBases 已按 ACL 过滤，解析器缺失/报错时返回空而不是全量。
 	sb.WriteString("\n📚 **知识库**\n")
 	if cfg.KBSelectionMode == "all" {
-		kbs, err := c.kbService.ListKnowledgeBasesByTenantID(ctx, cmdCtx.TenantID)
+		kbs, err := c.kbService.ListKnowledgeBases(ctx)
 		if err == nil && len(kbs) > 0 {
 			for _, kb := range kbs {
 				sb.WriteString(fmt.Sprintf("  · %s\n", kb.Name))
@@ -70,22 +72,8 @@ func (c *InfoCommand) Execute(ctx context.Context, cmdCtx *CommandContext, _ []s
 			sb.WriteString("  全部启用\n")
 		}
 	} else if len(cfg.KnowledgeBases) > 0 {
-		kbs, err := c.kbService.ListKnowledgeBasesByTenantID(ctx, cmdCtx.TenantID)
-		if err == nil {
-			nameMap := make(map[string]string, len(kbs))
-			for _, kb := range kbs {
-				nameMap[kb.ID] = kb.Name
-			}
-			for _, id := range cfg.KnowledgeBases {
-				label := id
-				if n, ok := nameMap[id]; ok {
-					label = n
-				}
-				sb.WriteString(fmt.Sprintf("  · %s\n", label))
-			}
-		} else {
-			sb.WriteString(fmt.Sprintf("  已选择 %d 个\n", len(cfg.KnowledgeBases)))
-		}
+		// fail-closed：取不到有效集合时不回显任何库名（含配置 ID）。
+		writeSelectedKBNames(ctx, &sb, c.kbService, cfg.KnowledgeBases)
 	} else {
 		sb.WriteString("  未配置\n")
 	}
@@ -129,4 +117,26 @@ func (c *InfoCommand) Execute(ctx context.Context, cmdCtx *CommandContext, _ []s
 	sb.WriteString("\n---\n发送 `/help` 查看所有可用指令")
 
 	return &CommandResult{Content: sb.String()}, nil
+}
+
+// writeSelectedKBNames 回显 agent 显式选择的知识库名称，只认机器主体有效
+// 集合内的条目（ListKnowledgeBases 已按 ACL 过滤）。取不到集合时什么都
+// 不写，fail-closed。
+func writeSelectedKBNames(
+	ctx context.Context, sb *strings.Builder, kbService interfaces.KnowledgeBaseService,
+	ids []string,
+) {
+	kbs, err := kbService.ListKnowledgeBases(ctx)
+	if err != nil {
+		return
+	}
+	nameMap := make(map[string]string, len(kbs))
+	for _, kb := range kbs {
+		nameMap[kb.ID] = kb.Name
+	}
+	for _, id := range ids {
+		if name, ok := nameMap[id]; ok {
+			fmt.Fprintf(sb, "  · %s\n", name)
+		}
+	}
 }

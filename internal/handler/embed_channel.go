@@ -387,6 +387,12 @@ func (h *EmbedChannelHandler) GetEmbedSuggestedQuestions(c *gin.Context) {
 	}
 	questions, err := h.embedSvc.SuggestedQuestions(c.Request.Context(), ch, limit)
 	if err != nil {
+		// A8/M-7：agent 被 ACL 拒绝时按不可见返回 404，与 web 入口同口径；
+		// 其他故障（模型/后端）仍如实 500，不得被 404 掩盖。
+		if errors.Is(err, service.ErrAgentNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "agent not found"})
+			return
+		}
 		logger.Error(c.Request.Context(), "embed suggested questions failed", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to load suggested questions"})
 		return

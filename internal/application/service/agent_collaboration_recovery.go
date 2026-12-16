@@ -12,6 +12,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/agent/approval"
 	"github.com/Tencent/WeKnora/internal/agent/collaboration"
 	"github.com/Tencent/WeKnora/internal/agent/hitl"
+	"github.com/Tencent/WeKnora/internal/application/access"
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/event"
 	"github.com/Tencent/WeKnora/internal/logger"
@@ -266,6 +267,14 @@ func (s *AgentCollaboration) resumeParent(ctx context.Context, b *collaboration.
 	}
 	if custom == nil || custom.ID != saved.AgentID || custom.TenantID != b.Scope.TenantID || !custom.IsAgentMode() {
 		return errors.New("parent agent is no longer available in this workspace")
+	}
+	// R7-3：恢复路径同样复核 agent 读 ACL；解析器缺失/撤权 fail-closed。
+	allowed, aclErr := access.CheckAgentRead(ctx, custom.ID, custom.TenantID)
+	if aclErr != nil {
+		return aclErr
+	}
+	if !allowed {
+		return errors.New("parent agent is no longer readable by the delegating user")
 	}
 	if s.streams == nil || s.ParentEvents == nil {
 		return errors.New("parent stream executor unavailable")

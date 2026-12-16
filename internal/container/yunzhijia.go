@@ -21,6 +21,8 @@ func provideUserService(
 	memberService interfaces.TenantMemberService,
 	systemSettingSvc interfaces.SystemSettingService,
 	yzjLifecycle *service.YunzhijiaLifecycle,
+	singleTenant interfaces.SingleTenantService,
+	invitationRepo interfaces.TenantInvitationRepository,
 ) interfaces.UserService {
 	svc := service.NewUserService(
 		configInfo, userRepo, tokenRepo, tenantService, memberService, systemSettingSvc,
@@ -29,6 +31,54 @@ func provideUserService(
 	svc.(interface {
 		WithYunzhijiaEmployeeState(interfaces.YunzhijiaEmployeeState)
 	}).WithYunzhijiaEmployeeState(yzjLifecycle)
+	// T08：外壳开关只注入一次；漏接会被类型断言拦下，避免单租户行为静默失效。
+	svc.(interface {
+		WithSingleTenantService(interfaces.SingleTenantService)
+	}).WithSingleTenantService(singleTenant)
+	// A6：登录自动加入默认空间前先看是否有待接受邀请，避免抢在邀请前写 viewer。
+	svc.(interface {
+		WithInvitationRepository(interfaces.TenantInvitationRepository)
+	}).WithInvitationRepository(invitationRepo)
+	return svc
+}
+
+// provideYunzhijiaLifecycle 构造生命周期服务并注入权限组仓储（T10）。
+// 部门组写入随同步进行，与单租户外壳开关无关（D41）。
+func provideYunzhijiaLifecycle(
+	cfg *config.YunzhijiaSSOConfig,
+	provisioner *service.YunzhijiaProvisioner,
+	userRepo interfaces.UserRepository,
+	memberService interfaces.TenantMemberService,
+	employeeRepo interfaces.YunzhijiaEmployeeRepository,
+	groups interfaces.PermissionGroupRepository,
+) *service.YunzhijiaLifecycle {
+	return service.NewYunzhijiaLifecycle(
+		cfg, provisioner, userRepo, memberService, employeeRepo,
+	).WithPermissionGroups(groups)
+}
+
+// provideYunzhijiaSyncService 构造同步服务并注入单租户外壳开关、权限组
+// 只读统计仓储（T10/T11），以及跨域依赖：目标空间校验防止配置指向不存在的
+// 空间时员工创建系统性失败却被记为成功；Redis 锁防止多实例下 startup/cron/
+// manual 并发变更同一批账号。外壳只影响员工目标租户映射；权限组写入不随它停写。
+func provideYunzhijiaSyncService(
+	cfg *config.YunzhijiaSSOConfig,
+	client ssoyunzhijia.Client,
+	employeeRepo interfaces.YunzhijiaEmployeeRepository,
+	runRepo interfaces.YunzhijiaSyncRunRepository,
+	lifecycle interfaces.YunzhijiaAccountLifecycle,
+	singleTenant interfaces.SingleTenantService,
+	groups interfaces.PermissionGroupAdminRepository,
+	tenantService interfaces.TenantService,
+	redisClient *redis.Client,
+) *service.YunzhijiaSyncService {
+	svc := service.NewYunzhijiaSyncService(
+		cfg, client, employeeRepo, runRepo, lifecycle,
+	).WithSingleTenantService(singleTenant).WithPermissionGroups(groups)
+	svc.WithTenantService(tenantService)
+	if redisClient != nil {
+		svc.WithRedisClient(redisClient)
+	}
 	return svc
 }
 
@@ -39,26 +89,6 @@ func provideYunzhijiaAccountLifecycle(
 	lifecycle *service.YunzhijiaLifecycle,
 ) interfaces.YunzhijiaAccountLifecycle {
 	return lifecycle
-}
-
-// provideYunzhijiaSyncService 接线同步服务的跨域依赖。目标空间校验防止
-// 配置指向不存在的空间时员工创建系统性失败却被记为成功；Redis 锁防止
-// 多实例下 startup/cron/manual 并发变更同一批账号。
-func provideYunzhijiaSyncService(
-	cfg *config.YunzhijiaSSOConfig,
-	client ssoyunzhijia.Client,
-	employeeRepo interfaces.YunzhijiaEmployeeRepository,
-	runRepo interfaces.YunzhijiaSyncRunRepository,
-	lifecycle interfaces.YunzhijiaAccountLifecycle,
-	tenantService interfaces.TenantService,
-	redisClient *redis.Client,
-) *service.YunzhijiaSyncService {
-	svc := service.NewYunzhijiaSyncService(cfg, client, employeeRepo, runRepo, lifecycle)
-	svc.WithTenantService(tenantService)
-	if redisClient != nil {
-		svc.WithRedisClient(redisClient)
-	}
-	return svc
 }
 
 // initYunzhijiaSSOConfig 暴露 config.Config 里的云之家配置段。

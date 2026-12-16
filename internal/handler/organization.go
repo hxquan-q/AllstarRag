@@ -32,6 +32,9 @@ type OrganizationHandler struct {
 	kbService     interfaces.KnowledgeBaseService
 	knowledgeRepo interfaces.KnowledgeRepository
 	chunkRepo     interfaces.ChunkRepository
+	// singleTenant 是单租户外壳开关的只读入口（C8）：开启时组织邀请候选
+	// 不得暴露平台资源空间。nil/关闭时保持上游行为。
+	singleTenant interfaces.SingleTenantService
 }
 
 // NewOrganizationHandler creates a new organization handler
@@ -57,6 +60,23 @@ func NewOrganizationHandler(
 		knowledgeRepo:      knowledgeRepo,
 		chunkRepo:          chunkRepo,
 	}
+}
+
+// WithSingleTenantService 注入单租户外壳开关（C8）。保持构造函数签名
+// 不变；未接线时按关闭处理。
+func (h *OrganizationHandler) WithSingleTenantService(
+	svc interfaces.SingleTenantService,
+) *OrganizationHandler {
+	h.singleTenant = svc
+	return h
+}
+
+// hiddenPlatformTenantID 返回需要从邀请候选里隐藏的平台空间 ID；0 表示不过滤。
+func (h *OrganizationHandler) hiddenPlatformTenantID() uint64 {
+	if h.singleTenant == nil || !h.singleTenant.IsEnabled() {
+		return 0
+	}
+	return h.singleTenant.PlatformTenantID()
 }
 
 // CreateOrganization creates a new organization
@@ -203,11 +223,6 @@ func (h *OrganizationHandler) buildResourceCountsByOrg(ctx context.Context, orgs
 	for _, o := range orgs {
 		orgIDs = append(orgIDs, o.ID)
 	}
-	agentCounts, err := h.agentShareService.CountByOrganizations(ctx, orgIDs)
-	if err != nil {
-		logger.Warnf(ctx, "buildResourceCountsByOrg CountByOrganizations: %v", err)
-		return nil
-	}
 	directKBIDsByOrg, err := h.shareService.ListSharedKnowledgeBaseIDsByOrganizations(ctx, orgIDs, tenantID)
 	if err != nil {
 		logger.Warnf(ctx, "buildResourceCountsByOrg ListSharedKnowledgeBaseIDsByOrganizations: %v", err)
@@ -221,16 +236,28 @@ func (h *OrganizationHandler) buildResourceCountsByOrg(ctx context.Context, orgs
 	}
 	_ = userID
 	byOrgKB := make(map[string]int)
+	byOrgAgent := make(map[string]int)
 	tenantKBCache := make(map[uint64][]string) // cache ListKnowledgeBasesByTenantID by tenantID
 	for _, o := range orgs {
 		oid := o.ID
-		directIDs := directKBIDsByOrg[oid]
+		// F2：侧栏计数与列表同口径，IsMine 未授权项先剔除再计数。
+		directIDs, err := filterOrgOwnKBIDs(ctx, tenantID, directKBIDsByOrg[oid])
+		if err != nil {
+			logger.Warnf(ctx, "buildResourceCountsByOrg filter KB IDs: %v", err)
+			return nil
+		}
+		agentItems, err := filterOrgMineAgentItems(ctx, agentListByOrg[oid])
+		if err != nil {
+			logger.Warnf(ctx, "buildResourceCountsByOrg filter agent items: %v", err)
+			return nil
+		}
+		byOrgAgent[oid] = len(agentItems)
 		directSet := make(map[string]bool)
 		for _, id := range directIDs {
 			directSet[id] = true
 		}
 		count := len(directIDs)
-		for _, item := range agentListByOrg[oid] {
+		for _, item := range agentItems {
 			if item.Agent == nil {
 				continue
 			}
@@ -269,6 +296,14 @@ func (h *OrganizationHandler) buildResourceCountsByOrg(ctx context.Context, orgs
 					kbIDs = agent.Config.KnowledgeBases
 				}
 			}
+			// R2-M1：本租户 agent 携带的 KB 先过 ACL 再计数；跨租户 agent
+			// 的 KB 由共享授权表达，不走本租户 ACL。过滤细节见 carriedKBIDs。
+			filteredIDs, filterErr := h.carriedKBIDs(ctx, tenantID, agent, kbIDs)
+			if filterErr != nil {
+				logger.Warnf(ctx, "buildResourceCountsByOrg filter carried KBs: %v", filterErr)
+				return nil
+			}
+			kbIDs = filteredIDs
 			for _, kbID := range kbIDs {
 				if kbID != "" && !directSet[kbID] {
 					directSet[kbID] = true
@@ -277,13 +312,6 @@ func (h *OrganizationHandler) buildResourceCountsByOrg(ctx context.Context, orgs
 			}
 		}
 		byOrgKB[oid] = count
-	}
-	byOrgAgent := make(map[string]int)
-	for _, o := range orgs {
-		byOrgAgent[o.ID] = 0
-	}
-	for id, n := range agentCounts {
-		byOrgAgent[id] = int(n)
 	}
 	return &types.ResourceCountsByOrgResponse{
 		KnowledgeBases: struct {
@@ -583,12 +611,19 @@ func (h *OrganizationHandler) PreviewByInviteCode(c *gin.Context) {
 	members, _ := h.orgService.ListTenantMembers(ctx, org.ID)
 	memberCount := len(members)
 
-	// Get shared knowledge bases count
-	shares, _ := h.shareService.ListSharesByOrganization(ctx, org.ID)
-	shareCount := len(shares)
-	// Get shared agents count
-	agentShares, _ := h.agentShareService.ListSharesByOrganization(ctx, org.ID)
-	agentShareCount := len(agentShares)
+	// R2-L4：共享计数同样剔除 IsMine 未授权项；解析器缺失按 0 fail-closed。
+	shareCount := 0
+	if shares, err := h.shareService.ListSharesByOrganization(ctx, org.ID); err == nil {
+		if filtered, filterErr := filterOrgMineKBShares(ctx, tenantID, shares); filterErr == nil {
+			shareCount = len(filtered)
+		}
+	}
+	agentShareCount := 0
+	if agentShares, err := h.agentShareService.ListSharesByOrganization(ctx, org.ID); err == nil {
+		if filtered, filterErr := filterOrgMineAgentShares(ctx, tenantID, agentShares); filterErr == nil {
+			agentShareCount = len(filtered)
+		}
+	}
 
 	// Check if caller's tenant is already a member
 	_, memberErr := h.orgService.GetTenantMember(ctx, org.ID, tenantID)
@@ -1290,6 +1325,14 @@ func (h *OrganizationHandler) ListOrgShares(c *gin.Context) {
 		c.Error(apperrors.NewInternalServerError("Failed to list shares"))
 		return
 	}
+	// F2：本租户 IsMine 的共享 KB 必须走有效集合 ACL；解析器缺失/故障
+	// 按 5xx fail-closed。
+	shares, err = filterOrgMineKBShares(ctx, tenantID, shares)
+	if err != nil {
+		logger.Errorf(ctx, "Failed to filter organization shares by ACL: %v", err)
+		_ = c.Error(apperrors.NewInternalServerError("Failed to list shares"))
+		return
+	}
 
 	response := make([]types.KnowledgeBaseShareResponse, 0, len(shares))
 	for _, s := range shares {
@@ -1519,6 +1562,13 @@ func (h *OrganizationHandler) ListOrgAgentShares(c *gin.Context) {
 		c.Error(apperrors.NewInternalServerError("Failed to list shares"))
 		return
 	}
+	// F2：本租户 IsMine 的共享 agent 必须走有效集合 ACL。
+	shares, err = filterOrgMineAgentShares(ctx, tenantID, shares)
+	if err != nil {
+		logger.Errorf(ctx, "Failed to filter organization agent shares by ACL: %v", err)
+		_ = c.Error(apperrors.NewInternalServerError("Failed to list shares"))
+		return
+	}
 	response := make([]types.AgentShareResponse, 0, len(shares))
 	for _, s := range shares {
 		effectivePerm := s.Permission
@@ -1711,7 +1761,9 @@ func (h *OrganizationHandler) listSpaceKnowledgeBasesInOrganization(ctx context.
 		}
 	}
 
-	return merged, nil
+	// R2-M1：本租户 agent 携带的 KB（all / selected 两种模式）再走一次
+	// 知识库 ACL；直接共享项已由 service 层过滤，这里只处理携带项。
+	return filterOrgMineCarriedKBItems(ctx, merged)
 }
 
 // ListOrganizationSharedKnowledgeBases lists all knowledge bases in the given organization (including those shared by the current tenant and those from shared agents), for the list page when a space is selected.
@@ -1868,13 +1920,17 @@ func (h *OrganizationHandler) toOrgResponse(ctx context.Context, org *types.Orga
 		resp.MemberCount = len(members)
 	}
 
-	// Get shared knowledge base count for this organization
+	// R2-L4：共享计数剔除 IsMine 未授权项；解析器缺失保持 0（fail-closed）。
 	if shares, err := h.shareService.ListSharesByOrganization(ctx, org.ID); err == nil {
-		resp.ShareCount = len(shares)
+		if filtered, filterErr := filterOrgMineKBShares(ctx, currentTenantID, shares); filterErr == nil {
+			resp.ShareCount = len(filtered)
+		}
 	}
-	// Get shared agent count for this organization
 	if agentShares, err := h.agentShareService.ListSharesByOrganization(ctx, org.ID); err == nil {
-		resp.AgentShareCount = len(agentShares)
+		if filtered, filterErr := filterOrgMineAgentShares(
+			ctx, currentTenantID, agentShares); filterErr == nil {
+			resp.AgentShareCount = len(filtered)
+		}
 	}
 
 	// Get current tenant's role in this organization
@@ -1907,6 +1963,7 @@ func (h *OrganizationHandler) toOrgResponse(ctx context.Context, org *types.Orga
 // SearchTenantsForInvite resolves one exact workspace ID for an organization
 // administrator. Workspace names are never searched across tenants.
 // @Summary Resolve a workspace ID for invitation
+// @Description 单租户外壳开启时组织邀请候选不含平台资源空间 10000；关闭外壳时保持全量。
 // @Tags 组织管理
 // @Produce json
 // @Param id path string true "组织ID"
@@ -1937,6 +1994,13 @@ func (h *OrganizationHandler) SearchTenantsForInvite(c *gin.Context) {
 	}
 
 	candidates := []types.TenantInviteCandidate{}
+	// C8：平台资源空间不参与组织邀请（用户侧不可见）；显式搜索其 ID 返回空。
+	if platformID := h.hiddenPlatformTenantID(); platformID != 0 {
+		if rawID, err := strconv.ParseUint(strings.TrimSpace(query), 10, 64); err == nil && rawID == platformID {
+			c.JSON(http.StatusOK, gin.H{"success": true, "data": candidates})
+			return
+		}
+	}
 	targetID, parseErr := strconv.ParseUint(strings.TrimSpace(query), 10, 64)
 	if parseErr != nil || targetID == 0 {
 		c.JSON(http.StatusOK, gin.H{"success": true, "data": candidates})

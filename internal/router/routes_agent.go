@@ -8,6 +8,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/redis/go-redis/v9"
 
+	"github.com/Tencent/WeKnora/internal/application/access"
 	"github.com/Tencent/WeKnora/internal/embedpolicy"
 	"github.com/Tencent/WeKnora/internal/handler"
 	"github.com/Tencent/WeKnora/internal/middleware"
@@ -239,6 +240,7 @@ func RegisterEmbedPublicRoutes(
 	redisClient *redis.Client,
 	fileService interfaces.FileService,
 	storageResolver interfaces.StorageBackendResolver,
+	acl access.KBReadACL,
 	resourceCatalogs ...interfaces.ResourceCatalog,
 ) {
 	if embedHandler == nil || embedService == nil {
@@ -248,6 +250,10 @@ func RegisterEmbedPublicRoutes(
 	// No token is required: framing policy must be available before JS bootstrap.
 	r.GET("/api/v1/embed-frame-policy", embedFramePolicyHandler(embedService))
 	embed := r.Group("/api/v1/embed/:channel_id", middleware.EmbedAuth(embedService, tenantService, redisClient))
+	// 这条公开路由组注册在全局 KBReadACL 之前，gin 不会补挂后注册的中间件；
+	// 组内路径（config/建议问题/片段/问答/files）都要按知识库读权限过滤，
+	// 因此在 EmbedAuth 之后单独挂解析器。
+	embed.Use(middleware.KBReadACL(acl))
 	{
 		embed.POST("/exchange", embedHandler.ExchangeEmbedSession)
 		embed.GET("/config", embedHandler.GetEmbedConfig)

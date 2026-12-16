@@ -39,6 +39,16 @@ type invitationLookupResponse struct {
 	TenantName string           `json:"tenant_name,omitempty"`
 	Role       types.TenantRole `json:"role"`
 	ExpiresAt  string           `json:"expires_at"`
+	// SingleTenant 是匿名落地页唯一能拿到的外壳模式（此时 /auth/me 尚未
+	// 投影）。外壳开启时为 true，前端据此显示「本系统」邀请 banner。
+	SingleTenant bool `json:"single_tenant,omitempty"`
+}
+
+// invitationLookupEnvelope is the JSON body written by the lookup handler
+// ({success, data}); Swagger 200 must point here, not at the flat data model.
+type invitationLookupEnvelope struct {
+	Success bool                     `json:"success" example:"true"`
+	Data    invitationLookupResponse `json:"data"`
 }
 
 // invitationLookupRequest carries the token in the request body
@@ -70,8 +80,8 @@ func replyInvitationGone(c *gin.Context) {
 // @Accept       json
 // @Produce      json
 // @Param        request  body      invitationLookupRequest  true  "邀请 token"
-// @Success      200      {object}  invitationLookupResponse
-// @Failure      410      {object}  apperrors.AppError  "链接无效或已撤销"
+// @Success      200      {object}  invitationLookupEnvelope
+// @Failure      410      {object}  apperrors.AppError  "链接无效、已撤销或跨空间（单租户）"
 // @Router       /auth/invitations/lookup [post]
 func (h *AuthHandler) LookupInvitationByToken(c *gin.Context) {
 	ctx := c.Request.Context()
@@ -106,23 +116,27 @@ func (h *AuthHandler) LookupInvitationByToken(c *gin.Context) {
 	}
 
 	resp := invitationLookupResponse{
-		TenantID:  inv.TenantID,
-		Role:      inv.Role,
-		ExpiresAt: inv.ExpiresAt.UTC().Format("2006-01-02T15:04:05Z07:00"),
+		TenantID:     inv.TenantID,
+		Role:         inv.Role,
+		ExpiresAt:    inv.ExpiresAt.UTC().Format("2006-01-02T15:04:05Z07:00"),
+		SingleTenant: h.tenantShellEnabled(),
 	}
 	if tenant, terr := h.tenantService.GetTenantByID(ctx, inv.TenantID); terr == nil && tenant != nil {
 		resp.TenantName = tenant.Name
 	}
-	c.JSON(http.StatusOK, gin.H{
-		"success": true,
-		"data":    resp,
-	})
+	// 运行时 JSON 与 envelope 模型一致（success + data），使用具名类型让
+	// Swagger 200 注解与实现同源，避免再次出现「文档扁平、实际 envelope」。
+	c.JSON(http.StatusOK, invitationLookupEnvelope{Success: true, Data: resp})
 }
 
 // RegisterByInvite godoc
 // @Summary      使用共享链接注册
 // @Description  通过共享邀请链接 token 完成注册，仅 self_serve / invite_register 模式允许。
 // @Description  注册者自填邮箱（与 token 不绑定）；注册成功后自动加入对应空间。
+// @Description  单租户外壳开启时跨空间邀请链接统一按失效处理（410），不写其他空间成员行。
+// @Description  注册或入组失败时会物理删除刚创建的新账号并解除空间绑定，确保失败账号不可登录。
+// @Description  分享链接注册成功后即已加入对应空间；实名邀请仍需登录后到收件箱接受邀请，两者状态不同。
+// @Description  邀请链接在注册完成前失效或被撤销时拒绝完成注册与入组，不创建可登录账号（410）。
 // @Tags         认证
 // @Accept       json
 // @Produce      json
@@ -173,6 +187,11 @@ func (h *AuthHandler) RegisterByInvite(c *gin.Context) {
 		return
 	}
 
+	// 单租户外壳：forcedDefault 分支（T08 的「改投默认空间并降 viewer」）已
+	// 被 B3b 的 LookupByToken 统一 410 收口，真实入口不可达；按 R6-2 裁决
+	// 只登记 P5、不删代码，这里保留原调用以减小改动面。
+	targetTenantID, targetRole, forcedDefault := h.singleTenantInviteTarget(inv)
+
 	// If the email already has an account we shouldn't quietly succeed
 	// here: register would fail with a duplicate-email error, but the
 	// share-link flow is "create new account + join tenant", not "join
@@ -213,6 +232,17 @@ func (h *AuthHandler) RegisterByInvite(c *gin.Context) {
 		}
 	}()
 
+	if forcedDefault {
+		// D6：预占名额与建号之间链接可能被撤销/过期。改投默认空间前再复核
+		// 一次邀请有效性；失效时直接 410，不建号、不写成员（defer 释放名额）。
+		if _, recheckErr := h.invitationSvc.LookupByToken(ctx, req.Token); recheckErr != nil {
+			logger.Errorf(ctx,
+				"register-by-invite: invitation %d invalidated before registration: %v", inv.ID, recheckErr)
+			replyInvitationGone(c)
+			return
+		}
+	}
+
 	user, err := h.userService.Register(ctx, &types.RegisterRequest{
 		Username:           req.Username,
 		Email:              req.Email,
@@ -227,34 +257,62 @@ func (h *AuthHandler) RegisterByInvite(c *gin.Context) {
 	}
 
 	// The invited tenant becomes the user's initial/default tenant. No
-	user.TenantID = inv.TenantID
+	user.TenantID = targetTenantID
 	if err := h.userService.UpdateUser(ctx, user); err != nil {
 		logger.Errorf(ctx, "register-by-invite: failed to set home tenant for user %s: %v", user.ID, err)
-		_ = h.userService.DeleteUser(ctx, user.ID)
+		rollbackNewlyCreatedUser(ctx, h.userService, user.ID)
 		c.Error(apperrors.NewInternalServerError("failed to finalise invited account").WithDetails(err.Error()))
 		return
 	}
 
-	if _, err := h.invitationSvc.AcceptByToken(ctx, req.Token, user.ID); err != nil {
-		// Race: link was revoked between Lookup and Accept. Keep the new
-		// account, but restore it to tenantless so it does not point at a
-		// tenant for which no membership was created. If even that repair
-		// fails, remove the half-provisioned identity.
+	if forcedDefault {
+		// 改投默认空间：不写邀请租户的成员关系，避免把账号带进其他空间。
+		if h.memberService == nil {
+			rollbackNewlyCreatedUser(ctx, h.userService, user.ID)
+			_ = c.Error(apperrors.NewInternalServerError("membership service unavailable"))
+			return
+		}
+		// R8c（E2）：建号/写 home 与入组之间还有窗口，链接可能已被撤销或
+		// 过期。入组提交点做最终复核；失效则物理删号并统一 410（defer 释放名额）。
+		finalInv, finalErr := h.invitationSvc.LookupByToken(ctx, req.Token)
+		if finalErr != nil || !invitationStillJoinable(finalInv, inv) {
+			logger.Errorf(ctx,
+				"register-by-invite: invitation %d invalidated before membership commit: %v",
+				inv.ID, finalErr)
+			rollbackNewlyCreatedUser(ctx, h.userService, user.ID)
+			replyInvitationGone(c)
+			return
+		}
+		if _, joinErr := h.memberService.AddMember(
+			ctx, user.ID, targetTenantID, targetRole, nil,
+		); joinErr != nil {
+			logger.Errorf(ctx, "register-by-invite: join default workspace failed for user %s: %v",
+				user.ID, joinErr)
+			rollbackNewlyCreatedUser(ctx, h.userService, user.ID)
+			_ = c.Error(apperrors.NewInternalServerError("failed to finalise invited account").
+				WithDetails(joinErr.Error()))
+			return
+		}
+	} else if _, err := h.invitationSvc.AcceptByToken(ctx, req.Token, user.ID); err != nil {
+		// 竞态：链接在 Lookup 与 Accept 之间被撤销。账号不能保留可登录状态：
+		// 无租户账号会在下次单租户登录时被自动补进默认空间。先把 home 绑定
+		// 归零（即使物理删除失败也不留下租户指针），再物理删除这个未完成的
+		// 身份。
 		logger.Errorf(ctx, "register-by-invite: accept failed for user %s: %v", user.ID, err)
 		user.TenantID = 0
 		if rollbackErr := h.userService.UpdateUser(ctx, user); rollbackErr != nil {
 			logger.Errorf(ctx, "register-by-invite: failed to restore tenantless user %s: %v", user.ID, rollbackErr)
-			_ = h.userService.DeleteUser(ctx, user.ID)
 		}
+		rollbackNewlyCreatedUser(ctx, h.userService, user.ID)
 		c.Error(&apperrors.AppError{
 			Code:     apperrors.ErrNotFound,
-			Message:  "invitation link is no longer valid; please log in to your new account",
+			Message:  "invitation link is no longer valid; please register again with a new link",
 			HTTPCode: http.StatusGone,
 		})
 		return
 	}
 	// owner 邀请创建的 pending 空间在第一个成员接受后激活（T04-2）。
-	activatePendingTenant(ctx, h.tenantService, inv.TenantID)
+	activatePendingTenant(ctx, h.tenantService, targetTenantID)
 
 	// 账号与成员关系都已建立，视为一次成功注册：后续签发 token
 	// 失败不再释放名额。
@@ -267,17 +325,25 @@ func (h *AuthHandler) RegisterByInvite(c *gin.Context) {
 		return
 	}
 
-	tenant, _ := h.tenantService.GetTenantByID(ctx, inv.TenantID)
+	tenant, _ := h.tenantService.GetTenantByID(ctx, targetTenantID)
+	memberships := []types.Membership{{
+		TenantID:   targetTenantID,
+		TenantName: tenantNameOrEmpty(tenant),
+		Role:       targetRole,
+	}}
+
+	// T21：注册也是序列化出口，过滤邀请空间的历史 agent 绑定；其他工作区
+	// 的键原样保留。过滤失败只回显空集，不得阻断注册成功返回。
+	filterCtx := boundAgentFilterContext(ctx, user, targetTenantID, memberships)
+	user.Preferences = h.filterActiveTenantBoundAgents(
+		filterCtx, user.Preferences, targetTenantID)
+
 	c.JSON(http.StatusCreated, dto.NewAuthLoginResponse(&types.LoginResponse{
 		Success:      true,
 		Message:      "Registration successful",
 		User:         user,
 		ActiveTenant: tenant,
-		Memberships: []types.Membership{{
-			TenantID:   inv.TenantID,
-			TenantName: tenantNameOrEmpty(tenant),
-			Role:       inv.Role,
-		}},
+		Memberships:  memberships,
 		Token:        accessToken,
 		RefreshToken: refreshToken,
 	}))

@@ -302,6 +302,8 @@ func TestDocumentAndChunkWritesRequireOperationGrant(t *testing.T) {
 		types.WithCaller(context.Background(), types.Caller{TenantID: 7, Role: types.TenantRoleAdmin}),
 		7,
 	)
+	// 本用例只验证写操作需要 grant；同租户读权限用同租户放行解析器满足。
+	ctx = access.WithKBReadACL(ctx, sameTenantAllowACL{})
 	// Even an owner read resolution projects Admin without authorizing writes.
 	grant, err := access.ResolveKB(
 		ctx,

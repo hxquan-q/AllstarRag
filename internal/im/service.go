@@ -21,6 +21,7 @@ import (
 	"unicode/utf8"
 
 	agenttools "github.com/Tencent/WeKnora/internal/agent/tools"
+	"github.com/Tencent/WeKnora/internal/application/access"
 	"github.com/Tencent/WeKnora/internal/config"
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/event"
@@ -314,6 +315,10 @@ type Service struct {
 	// kbService is used by slash-commands (/info) to list and inspect knowledge bases.
 	kbService      interfaces.KnowledgeBaseService
 	kbShareService interfaces.KBShareService
+	// kbReadACL 是 IM 机器主体的知识库读权限解析器（T22/AC-29）。
+	// IM 回调及长连接都不经过全局 KBReadACL 中间件，必须由服务自行挂到
+	// 每次 HandleMessage 的上下文；为 nil 时读路径 fail-closed。
+	kbReadACL access.KBReadACL
 
 	// oauthManager builds MCP OAuth authorization URLs so IM users can authorize
 	// OAuth-enabled MCP services out-of-band (IM cannot resolve the in-conversation
@@ -438,8 +443,17 @@ func formatQuotedContext(quote *QuotedMessage) string {
 // channels without an explicit locale use the deployment default.
 func withIMIdentity(ctx context.Context, channel *IMChannel, msg *IncomingMessage) context.Context {
 	tenantID := channel.TenantID
+	syntheticUserID := fmt.Sprintf("system-%d", tenantID)
 	ctx = context.WithValue(ctx, types.TenantIDContextKey, tenantID)
-	ctx = context.WithValue(ctx, types.UserIDContextKey, fmt.Sprintf("system-%d", tenantID))
+	ctx = context.WithValue(ctx, types.UserIDContextKey, syntheticUserID)
+	// A12/D43：IM 回调没有 HTTP 认证中间件，必须显式写入机器 Caller，
+	// 否则读路径无法区分「已认证的机器主体」与「仅有租户的碎片上下文」，
+	// 同租户 KB 元数据会被整体丢弃。外部用户身份由 Principal 承载。
+	ctx = types.WithCaller(ctx, types.Caller{
+		TenantID: tenantID,
+		UserID:   syntheticUserID,
+		Role:     types.TenantRoleViewer,
+	})
 	locale := channel.Locale
 	if locale == "" {
 		locale = types.DefaultLanguage()
@@ -876,6 +890,7 @@ func NewService(
 	storageResolver interfaces.StorageBackendResolver,
 	resourceCatalog interfaces.ResourceCatalog,
 	kbShareService interfaces.KBShareService,
+	kbReadACL access.KBReadACL,
 ) *Service {
 	// Resolve IM configuration with defaults.
 	workers, maxQueue, maxPerUser, globalMaxWorkers, rlWindow, rlMax := resolveIMConfig(appCfg)
@@ -903,6 +918,7 @@ func NewService(
 		storageResolver:  storageResolver,
 		resourceCatalog:  resourceCatalog,
 		kbShareService:   kbShareService,
+		kbReadACL:        kbReadACL,
 		oauthManager:     oauthManager,
 		cmdRegistry:      registry,
 		channels:         make(map[string]*channelState),
@@ -1698,6 +1714,11 @@ func (s *Service) isDuplicate(ctx context.Context, messageID string) bool {
 
 // HandleMessage processes an incoming IM message end-to-end using channel config.
 func (s *Service) HandleMessage(ctx context.Context, msg *IncomingMessage, channelID string) error {
+	// T22/AC-29：IM 回调/longconn 不经过全局 KBReadACL 中间件。在消息入口
+	// 统一挂解析器，让 /info、/search、出站文件等读路径按机器主体取有效集合；
+	// 解析器缺失时 WithKBReadACL 不注入，读路径 fail-closed。
+	ctx = access.WithKBReadACL(ctx, s.kbReadACL)
+
 	// Dedup: skip if this message was already processed (IM platforms may retry)
 	if msg.MessageID != "" {
 		if s.isDuplicate(ctx, msg.MessageID) {
@@ -1795,21 +1816,16 @@ func (s *Service) HandleMessage(ctx context.Context, msg *IncomingMessage, chann
 	sessionCtx := context.WithValue(ctx, types.TenantInfoContextKey, tenant)
 	sessionCtx = withIMIdentity(sessionCtx, channel, msg)
 
-	// 2. Resolve or create a WeKnora session
+	// 2. 解析渠道绑定的 agent（可选）。A11/L16：机器主体也必须
+	// 过 agent 读 ACL；显式拒绝按「未绑定 agent」处理，该 agent 不得进入
+	// 会话映射、命令输出或 QA。
+	var customAgent *types.CustomAgent
+	customAgent, agentID = s.channelAgent(sessionCtx, agentID)
+
+	// 3. Resolve or create a WeKnora session
 	channelSession, err := s.resolveSession(sessionCtx, msg, tenantID, agentID, channelID, channel.SessionMode)
 	if err != nil {
 		return fmt.Errorf("resolve session: %w", err)
-	}
-
-	// 3. Resolve custom agent (optional)
-	var customAgent *types.CustomAgent
-	if agentID != "" {
-		agent, err := s.agentService.GetAgentByID(sessionCtx, agentID)
-		if err != nil {
-			logger.Warnf(ctx, "[IM] Failed to get agent %s: %v, using default", agentID, err)
-		} else {
-			customAgent = agent
-		}
 	}
 
 	// ── Slash-command dispatch ──

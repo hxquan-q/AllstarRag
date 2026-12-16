@@ -36,7 +36,7 @@
           <template #role="{ row }">
             <t-tooltip
               v-if="roleGate(row).reasonKey"
-              :content="t(roleGate(row).reasonKey ?? '')"
+              :content="t(localizeGateKey(roleGate(row).reasonKey, singleTenant === true) ?? '')"
               placement="top"
             >
               <span class="user-table__role-text">{{ roleLabelOf(row.role) }}</span>
@@ -68,6 +68,7 @@
               :can-reset-password="canResetPassword"
               :scope="scope"
               :t="t"
+              :single-tenant="singleTenant"
               @ban="emit('ban', $event)"
               @unban="emit('unban', $event)"
               @purge="emit('purge', $event)"
@@ -104,6 +105,7 @@ import type { TenantRole } from '@/api/tenant/members'
 import type { UserManagementListScope } from '@/api/user-management'
 import {
   gateUserAction,
+  localizeGateKey,
   roleChangeOptions,
   type ActionGate,
   type UserActionPermissions,
@@ -145,8 +147,10 @@ const props = withDefaults(
     scope?: UserManagementListScope
     /** 是否显示「重置密码」行操作（owner/系统管理员）；后端仍逐接口校验（C4）。 */
     canResetPassword?: boolean
+    /** 单租户外壳：owner 角色显示「拥有者」；由页面壳按能力投影传入。 */
+    singleTenant?: boolean
   }>(),
-  { scope: 'current', canResetPassword: false },
+  { scope: 'current', canResetPassword: false, singleTenant: false },
 )
 
 const emit = defineEmits<{
@@ -165,7 +169,7 @@ const emit = defineEmits<{
 }>()
 
 const { t, locale } = useI18n()
-const roleLabelOf = (role: string) => roleLabel(role, t)
+const roleLabelOf = (role: string) => roleLabel(role, t, props.singleTenant === true)
 const statusLabelOf = (status: UserRow['status']) => statusLabel(status, t)
 const formatCreatedAt = (value: string) => formatDateTime(value, locale.value)
 

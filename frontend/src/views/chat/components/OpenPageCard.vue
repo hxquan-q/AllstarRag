@@ -1,5 +1,5 @@
 <template>
-  <button type="button" class="open-page-card" :disabled="!location" :title="actionLabel" @click.stop="activate" @keydown.stop>
+  <button v-if="location" type="button" class="open-page-card" :title="actionLabel" @click.stop="activate" @keydown.stop>
     <span class="open-page-card__main">
       <span class="open-page-card__icon" aria-hidden="true"><t-icon :name="icon" size="18px" /></span>
       <span class="open-page-card__body">
@@ -38,17 +38,22 @@ import {
   type AssistantPageLink,
 } from '@/utils/assistantPageLink'
 
-const props = defineProps<{ link: AssistantPageLink }>()
+const props = withDefaults(defineProps<{
+  link: AssistantPageLink
+  /** 单租户模式：组织链接已停用，不再渲染。 */
+  singleTenant?: boolean
+}>(), { singleTenant: false })
 
 const { t } = useI18n()
 const router = useRouter()
 const assistant = useAssistantStore()
 
-const location = computed(() => pageLinkLocation(props.link))
+const location = computed(() => pageLinkLocation(props.link, { singleTenant: props.singleTenant }))
 const draft = computed(() => pageLinkDraft(props.link))
 const endpoint = computed(() => pageLinkEndpoint(props.link))
 const openedFrom = ref('')
-const returnPath = computed(() => openedFrom.value || pageLinkReturnPath(props.link))
+const returnPath = computed(() => openedFrom.value
+  || pageLinkReturnPath(props.link, { singleTenant: props.singleTenant }))
 const atTarget = computed(() => {
   if (!location.value) return false
   const target = router.resolve(location.value)

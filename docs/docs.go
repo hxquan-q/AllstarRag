@@ -81,6 +81,12 @@ const docTemplate = `{
                         "schema": {
                             "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError"
                         }
+                    },
+                    "404": {
+                        "description": "会话或智能体不存在",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError"
+                        }
                     }
                 }
             }
@@ -689,7 +695,13 @@ const docTemplate = `{
                         }
                     },
                     "404": {
-                        "description": "智能体不存在",
+                        "description": "智能体不存在或不可见",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError"
+                        }
+                    },
+                    "503": {
+                        "description": "权限校验服务不可用",
                         "schema": {
                             "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError"
                         }
@@ -956,7 +968,13 @@ const docTemplate = `{
                         }
                     },
                     "404": {
-                        "description": "智能体不存在",
+                        "description": "智能体不存在或不可读",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError"
+                        }
+                    },
+                    "503": {
+                        "description": "权限校验服务不可用",
                         "schema": {
                             "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError"
                         }
@@ -1272,7 +1290,7 @@ const docTemplate = `{
                         "Bearer": []
                     }
                 ],
-                "description": "返回当前工作区角色、是否系统管理员，以及由唯一能力矩阵投影出的能力列表。前端据此门控菜单与按钮；真正的权限由后端逐接口校验。",
+                "description": "返回当前工作区角色、是否系统管理员、单租户外壳开关，以及由唯一能力矩阵投影出的能力列表。前端据此门控菜单与按钮；真正的权限由后端逐接口校验。",
                 "consumes": [
                     "application/json"
                 ],
@@ -1403,11 +1421,11 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/internal_handler.invitationLookupResponse"
+                            "$ref": "#/definitions/internal_handler.invitationLookupEnvelope"
                         }
                     },
                     "410": {
-                        "description": "链接无效或已撤销",
+                        "description": "链接无效、已撤销或跨空间（单租户）",
                         "schema": {
                             "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError"
                         }
@@ -1502,7 +1520,7 @@ const docTemplate = `{
                         "Bearer": []
                     }
                 ],
-                "description": "获取当前登录用户的详细信息",
+                "description": "获取当前登录用户的详细信息\n单租户外壳开启且为受限会话（未接受邀请/无可用空间）时 tenant=null。",
                 "consumes": [
                     "application/json"
                 ],
@@ -1727,7 +1745,7 @@ const docTemplate = `{
         },
         "/auth/refresh": {
             "post": {
-                "description": "使用刷新令牌获取新的访问令牌",
+                "description": "使用刷新令牌获取新的访问令牌\n单租户外壳开启时，refresh 只延续用户已有的默认空间 active 成员行：\n该行仍 active 时按默认空间签发；已移除、停用、软删或仅有待接受邀请\n（没有 active 行）时保持受限会话（tenant_id=0），且不会补建成员行。\n接受邀请且成员已激活后，可用仍有效的刷新令牌换发默认空间身份。",
                 "consumes": [
                     "application/json"
                 ],
@@ -1772,7 +1790,7 @@ const docTemplate = `{
         },
         "/auth/register": {
             "post": {
-                "description": "注册新用户账号",
+                "description": "注册新用户账号\n单租户外壳开启时注册直接加入默认空间（viewer），不创建个人空间；\nauth.registration_mode 原有限制不变。",
                 "consumes": [
                     "application/json"
                 ],
@@ -1824,7 +1842,7 @@ const docTemplate = `{
         },
         "/auth/register-by-invite": {
             "post": {
-                "description": "通过共享邀请链接 token 完成注册，仅 self_serve / invite_register 模式允许。\n注册者自填邮箱（与 token 不绑定）；注册成功后自动加入对应空间。",
+                "description": "通过共享邀请链接 token 完成注册，仅 self_serve / invite_register 模式允许。\n注册者自填邮箱（与 token 不绑定）；注册成功后自动加入对应空间。\n单租户外壳开启时跨空间邀请链接统一按失效处理（410），不写其他空间成员行。\n注册或入组失败时会物理删除刚创建的新账号并解除空间绑定，确保失败账号不可登录。\n分享链接注册成功后即已加入对应空间；实名邀请仍需登录后到收件箱接受邀请，两者状态不同。\n邀请链接在注册完成前失效或被撤销时拒绝完成注册与入组，不创建可登录账号（410）。",
                 "consumes": [
                     "application/json"
                 ],
@@ -1887,7 +1905,7 @@ const docTemplate = `{
                         "Bearer": []
                     }
                 ],
-                "description": "为当前用户在目标空间重新签发访问令牌；要求该用户在目标空间存在 active 成员关系（跨租户超级用户和系统管理员除外）。\n成功换签会把目标空间写入「最近活跃租户」偏好，下次登录与 refresh 都落在该空间（refresh JWT 不含 tenant_id）。\n该偏好是账号级的：一次换签会改变该用户所有设备的下次登录/refresh 落点。偏好写入失败则整次换签失败，不会发出新 token。",
+                "description": "为当前用户在目标空间重新签发访问令牌；要求该用户在目标空间存在 active 成员关系（跨租户超级用户和系统管理员除外）。\n成功换签会把目标空间写入「最近活跃租户」偏好，下次登录与 refresh 都落在该空间（refresh JWT 不含 tenant_id）。\n该偏好是账号级的：一次换签会改变该用户所有设备的下次登录/refresh 落点。偏好写入失败则整次换签失败，不会发出新 token。\n单租户外壳开启时只允许切换到默认空间，其他空间一律 403。",
                 "consumes": [
                     "application/json"
                 ],
@@ -1946,7 +1964,7 @@ const docTemplate = `{
                         "Bearer": []
                     }
                 ],
-                "description": "验证访问令牌是否有效",
+                "description": "验证访问令牌是否有效并返回用户信息；响应不含顶层 tenant 字段（受限会话同样如此）。",
                 "consumes": [
                     "application/json"
                 ],
@@ -9386,6 +9404,12 @@ const docTemplate = `{
                         "schema": {
                             "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError"
                         }
+                    },
+                    "404": {
+                        "description": "会话或智能体不存在",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError"
+                        }
                     }
                 }
             }
@@ -13567,7 +13591,7 @@ const docTemplate = `{
                         "Bearer": []
                     }
                 ],
-                "description": "返回当前登录用户的待接受邀请（默认仅 pending），用于头像入口和 /invitations 收件箱页。",
+                "description": "返回当前登录用户的待接受邀请（默认仅 pending），用于头像入口和 /invitations 收件箱页。\n单租户外壳开启时只返回默认空间的邀请；关闭外壳时返回全量多空间邀请。",
                 "produces": [
                     "application/json"
                 ],
@@ -13601,7 +13625,7 @@ const docTemplate = `{
                         "Bearer": []
                     }
                 ],
-                "description": "已登录用户用共享邀请链接 token 加入空间，不创建新账号；对已是成员的用户幂等。\n非超管账号已属于其他空间时返回 409（一号一空间）；链接角色为历史 owner/contributor 时返回 400。",
+                "description": "已登录用户用共享邀请链接 token 加入空间，不创建新账号；对已是成员的用户幂等（只升不降）。\n非超管账号已属于其他空间时返回 409（一号一空间）；单租户外壳开启且链接指向默认空间时豁免该限制，按邀请角色生效。\n单租户外壳开启时跨空间链接统一返回 410（链接失效），不写目标空间成员行；默认空间已有 suspended/软删成员行时同样 410，不复活。\n链接角色为历史 owner/contributor 时返回 400。",
                 "consumes": [
                     "application/json"
                 ],
@@ -13638,13 +13662,13 @@ const docTemplate = `{
                         }
                     },
                     "409": {
-                        "description": "已属于其他空间（一号一空间）",
+                        "description": "409 冲突：error.code=2400 表示账号已属于其他空间（一号一空间），链接仍有效；error.code=1005 表示成员角色并发变化，需刷新后重试",
                         "schema": {
                             "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError"
                         }
                     },
                     "410": {
-                        "description": "链接无效或已撤销",
+                        "description": "链接无效、已撤销、跨空间（单租户）或默认空间成员已 suspended/软删",
                         "schema": {
                             "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError"
                         }
@@ -13659,7 +13683,7 @@ const docTemplate = `{
                         "Bearer": []
                     }
                 ],
-                "description": "轻量级 endpoint，返回当前登录用户的 pending 邀请数，用于头像旁的角标轮询。",
+                "description": "轻量级 endpoint，返回当前登录用户的 pending 邀请数，用于头像旁的角标轮询。\n单租户外壳开启时只统计默认空间的待处理邀请；关闭外壳时统计全量多空间邀请。",
                 "produces": [
                     "application/json"
                 ],
@@ -13685,7 +13709,7 @@ const docTemplate = `{
                         "Bearer": []
                     }
                 ],
-                "description": "当前登录用户接受一条 pending 邀请；服务端会同时写入 tenant_members 行。\n非超管账号已属于其他空间时返回 409（一号一空间）；历史 owner/contributor 邀请角色不可分配时返回 400。",
+                "description": "当前登录用户接受一条 pending 邀请；服务端会同时写入 tenant_members 行。\n非超管账号已属于其他空间时返回 409（一号一空间）；单租户外壳开启且邀请指向默认空间时豁免该限制（保留旧空间关系）。\n单租户外壳开启时跨空间邀请按不存在处理（404），不写目标空间成员行。\n历史 owner/contributor 邀请角色不可分配时返回 400。",
                 "produces": [
                     "application/json"
                 ],
@@ -13725,14 +13749,14 @@ const docTemplate = `{
                         }
                     },
                     "404": {
-                        "description": "邀请不存在",
+                        "description": "邀请不存在（含单租户下的跨空间邀请）",
                         "schema": {
                             "type": "object",
                             "additionalProperties": true
                         }
                     },
                     "409": {
-                        "description": "已属于其他空间（一号一空间）或邀请已失效/已处理",
+                        "description": "已属于其他空间（一号一空间）、邀请已失效/已处理，或成员角色并发变化（刷新后重试）",
                         "schema": {
                             "type": "object",
                             "additionalProperties": true
@@ -16490,6 +16514,7 @@ const docTemplate = `{
                         "Bearer": []
                     }
                 ],
+                "description": "单租户外壳开启时组织邀请候选不含平台资源空间 10000；关闭外壳时保持全量。",
                 "produces": [
                     "application/json"
                 ],
@@ -20659,6 +20684,601 @@ const docTemplate = `{
                 }
             }
         },
+        "/system/admin/permission-groups": {
+            "get": {
+                "description": "返回组详情：成员/agent/知识库集合与成员数。全员组成员动态展开，\nmember_ids 恒为空，前端以 is_all_members 判断。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "系统管理-权限组"
+                ],
+                "summary": "列出当前租户的权限组",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_application_service.PermissionGroupDetail"
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "请求缺少租户信息",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "403": {
+                        "description": "非系统管理员",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "500": {
+                        "description": "内部错误",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                }
+            },
+            "post": {
+                "description": "department_key 非空创建部门组；is_all_members=true 创建全员组。\n两者不能同时提供，也不能都为空。同部门键/同租户全员组已存在返回 409。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "系统管理-权限组"
+                ],
+                "summary": "创建权限组",
+                "parameters": [
+                    {
+                        "description": "建组参数",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.createPermissionGroupRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_application_service.PermissionGroupDetail"
+                        }
+                    },
+                    "400": {
+                        "description": "参数不合法",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "403": {
+                        "description": "非系统管理员",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "409": {
+                        "description": "组已存在",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "500": {
+                        "description": "内部错误",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                }
+            }
+        },
+        "/system/admin/permission-groups/user-grants": {
+            "get": {
+                "description": "个人例外是用户级（不属于某个组），只读展示某用户在当前租户的 allow 集合。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "系统管理-权限组"
+                ],
+                "summary": "查询用户个人例外",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "用户 ID",
+                        "name": "user_id",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "400": {
+                        "description": "user_id 不合法",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "403": {
+                        "description": "非系统管理员",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "500": {
+                        "description": "内部错误",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                }
+            },
+            "put": {
+                "description": "grants 是生效后的完整 allow 集合（resource_type 只能是 kb/agent）；\n重复调用结果一致。个人例外是用户级，响应返回生效后的集合。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "系统管理-权限组"
+                ],
+                "summary": "批量覆盖用户个人例外",
+                "parameters": [
+                    {
+                        "description": "用户与例外集合",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.replaceUserGrantsRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "400": {
+                        "description": "参数不合法（含非法资源类型）",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "403": {
+                        "description": "非系统管理员",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "500": {
+                        "description": "内部错误",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                }
+            }
+        },
+        "/system/admin/permission-groups/{id}": {
+            "get": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "系统管理-权限组"
+                ],
+                "summary": "权限组详情",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "权限组 ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_application_service.PermissionGroupDetail"
+                        }
+                    },
+                    "401": {
+                        "description": "未登录",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "403": {
+                        "description": "非系统管理员",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "404": {
+                        "description": "组不存在或不属于当前租户",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "500": {
+                        "description": "内部错误",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "description": "删除部门组及其成员/agent/KB 绑定。全员组不允许删除，返回 400。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "系统管理-权限组"
+                ],
+                "summary": "删除权限组",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "权限组 ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "400": {
+                        "description": "试图删除全员组",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "403": {
+                        "description": "非系统管理员",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "404": {
+                        "description": "组不存在或不属于当前租户",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "500": {
+                        "description": "内部错误",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                }
+            },
+            "patch": {
+                "description": "只修改 name；department_key / is_all_members 不可变，出现即 400。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "系统管理-权限组"
+                ],
+                "summary": "重命名权限组",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "权限组 ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "新组名",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.renamePermissionGroupRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_application_service.PermissionGroupDetail"
+                        }
+                    },
+                    "400": {
+                        "description": "参数不合法或试图修改不可变字段",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "403": {
+                        "description": "非系统管理员",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "404": {
+                        "description": "组不存在或不属于当前租户",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "500": {
+                        "description": "内部错误",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                }
+            }
+        },
+        "/system/admin/permission-groups/{id}/agents": {
+            "put": {
+                "description": "agent_ids 是生效后的完整集合；重复调用结果一致（先清后设）。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "系统管理-权限组"
+                ],
+                "summary": "批量覆盖组绑定的 agent",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "权限组 ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "agent ID 集合",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.replaceAgentsRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_application_service.PermissionGroupDetail"
+                        }
+                    },
+                    "400": {
+                        "description": "参数不合法",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "403": {
+                        "description": "非系统管理员",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "404": {
+                        "description": "组不存在或不属于当前租户",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "500": {
+                        "description": "内部错误",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                }
+            }
+        },
+        "/system/admin/permission-groups/{id}/knowledge-bases": {
+            "put": {
+                "description": "knowledge_base_ids 是生效后的完整集合；重复调用结果一致（先清后设）。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "系统管理-权限组"
+                ],
+                "summary": "批量覆盖组绑定的知识库",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "权限组 ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "知识库 ID 集合",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.replaceKnowledgeBasesRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_application_service.PermissionGroupDetail"
+                        }
+                    },
+                    "400": {
+                        "description": "参数不合法",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "403": {
+                        "description": "非系统管理员",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "404": {
+                        "description": "组不存在或不属于当前租户",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "500": {
+                        "description": "内部错误",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                }
+            }
+        },
+        "/system/admin/permission-groups/{id}/members": {
+            "put": {
+                "description": "请求体 member_ids 是生效后的完整成员集合；重复调用结果一致（先清后设）。\n全员组不写显式成员，调用返回 400。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "系统管理-权限组"
+                ],
+                "summary": "批量覆盖组成员",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "权限组 ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "成员 ID 集合",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.replaceMembersRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_application_service.PermissionGroupDetail"
+                        }
+                    },
+                    "400": {
+                        "description": "参数不合法或全员组不可写成员",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "403": {
+                        "description": "非系统管理员",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "404": {
+                        "description": "组不存在或不属于当前租户",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "500": {
+                        "description": "内部错误",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                }
+            }
+        },
         "/system/admin/promote": {
             "post": {
                 "description": "Grant system administrator privileges to a user (SystemAdmin only).\nIdempotent: re-promoting an existing system admin returns 200 with no DB write.\nIdentify the user by email (preferred for human operators) or user_id (UUID, for API clients).",
@@ -21446,7 +22066,7 @@ const docTemplate = `{
         },
         "/system/admin/users/{user_id}/owner-space": {
             "post": {
-                "description": "系统管理员把已有账号设为 owner：已有独立空间则复用，否则新建空间并成为唯一 owner",
+                "description": "系统管理员把已有账号设为 owner：已有独立空间则复用，否则新建空间并成为唯一 owner\n单租户外壳开启时一律 403（不再产生新空间）。",
                 "produces": [
                     "application/json"
                 ],
@@ -22071,7 +22691,7 @@ const docTemplate = `{
                         "Bearer": []
                     }
                 ],
-                "description": "获取当前用户可访问的空间列表",
+                "description": "获取当前用户可访问的空间列表\n单租户外壳开启时隐藏平台资源空间 10000；关闭外壳时保持多空间行为。",
                 "consumes": [
                     "application/json"
                 ],
@@ -22115,7 +22735,7 @@ const docTemplate = `{
                         "Bearer": []
                     }
                 ],
-                "description": "创建新的空间。仅平台级管理员可调用：系统管理员、跨空间超管，\n或持有 system_tenants_manage 的平台 API Key。其余角色\n（owner/admin/contributor/viewer）一律返回 403，与上游\ntenant.self_service_creation_enabled 开关无关。\n调用方会被自动设为该空间的 Owner。\n当 tenant.auto_create_api_key（或 WEKNORA_TENANT_AUTO_CREATE_API_KEY）\n开启时，会自动创建一个 full_access API Key，并在响应体的 data.api_key 字段返回其明文 token。",
+                "description": "创建新的空间。仅平台级管理员可调用：系统管理员、跨空间超管，\n或持有 system_tenants_manage 的平台 API Key。其余角色\n（owner/admin/contributor/viewer）一律返回 403，与上游\ntenant.self_service_creation_enabled 开关无关。\n单租户外壳开启时一律 403，系统管理员也不例外。\n调用方会被自动设为该空间的 Owner。\n当 tenant.auto_create_api_key（或 WEKNORA_TENANT_AUTO_CREATE_API_KEY）\n开启时，会自动创建一个 full_access API Key，并在响应体的 data.api_key 字段返回其明文 token。",
                 "consumes": [
                     "application/json"
                 ],
@@ -22167,7 +22787,7 @@ const docTemplate = `{
                         "Bearer": []
                     }
                 ],
-                "description": "获取系统中所有空间（需要跨空间访问权限）",
+                "description": "获取系统中所有空间（需要跨空间访问权限）\n单租户外壳开启时隐藏平台资源空间 10000；关闭外壳时返回全部空间。",
                 "consumes": [
                     "application/json"
                 ],
@@ -22561,7 +23181,7 @@ const docTemplate = `{
                         "ApiKeyAuth": []
                     }
                 ],
-                "description": "分页搜索空间（需要跨空间访问权限）",
+                "description": "分页搜索空间（需要跨空间访问权限）\n单租户外壳开启时搜索结果不含平台资源空间 10000；关闭外壳时保持全量。",
                 "consumes": [
                     "application/json"
                 ],
@@ -22790,6 +23410,12 @@ const docTemplate = `{
                     },
                     "400": {
                         "description": "请求参数错误",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError"
+                        }
+                    },
+                    "403": {
+                        "description": "默认空间或平台资源空间不可删除",
                         "schema": {
                             "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError"
                         }
@@ -23153,7 +23779,7 @@ const docTemplate = `{
                         "Bearer": []
                     }
                 ],
-                "description": "Owner 或普通管理员通过邮箱邀请已注册用户加入空间；只能分配 admin / viewer（owner 走开通/交接，contributor 停止分配）。开启 tenant.auto_accept_invitation 后被邀请人立即自动加入（响应为成员结构），否则需在 /me/invitations 接受后成为成员。",
+                "description": "Owner 或普通管理员通过邮箱邀请已注册用户加入空间；只能分配 admin / viewer（owner 走开通/交接，contributor 停止分配）。\n单租户外壳开启时不自动加入：实名邀请一律保持待接受，由被邀请人在收件箱接受后成为成员（默认空间的邀请接受有已批准的一号一空间例外）。\n关闭外壳且开启 tenant.auto_accept_invitation 时被邀请人立即自动加入（响应为成员结构）。",
                 "consumes": [
                     "application/json"
                 ],
@@ -25757,6 +26383,50 @@ const docTemplate = `{
                 }
             }
         },
+        "github_com_Tencent_WeKnora_internal_application_service.PermissionGroupDetail": {
+            "type": "object",
+            "properties": {
+                "agent_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "department_key": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "is_all_members": {
+                    "type": "boolean"
+                },
+                "knowledge_base_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "member_count": {
+                    "type": "integer"
+                },
+                "member_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "name": {
+                    "type": "string"
+                },
+                "updated_at": {
+                    "type": "string"
+                }
+            }
+        },
         "github_com_Tencent_WeKnora_internal_application_service.SandboxInventory": {
             "type": "object",
             "properties": {
@@ -26085,10 +26755,16 @@ const docTemplate = `{
                 "inactive_count": {
                     "type": "integer"
                 },
+                "new_group_count": {
+                    "type": "integer"
+                },
                 "tenant_default_count": {
                     "type": "integer"
                 },
                 "tenant_hr_count": {
+                    "type": "integer"
+                },
+                "transferred_count": {
                     "type": "integer"
                 }
             }
@@ -26329,7 +27005,8 @@ const docTemplate = `{
                 2103,
                 2200,
                 2201,
-                2300
+                2300,
+                2400
             ],
             "x-enum-varnames": [
                 "ErrBadRequest",
@@ -26355,7 +27032,8 @@ const docTemplate = `{
                 "ErrAgentInvalidTemperature",
                 "ErrVectorStoreBindingInvalid",
                 "ErrVectorStoreUnavailable",
-                "ErrModelInUse"
+                "ErrModelInUse",
+                "ErrUserAlreadyInSpace"
             ]
         },
         "github_com_Tencent_WeKnora_internal_handler_dto.AuthLoginResponse": {
@@ -27919,6 +28597,13 @@ const docTemplate = `{
                 "system.setting_changed",
                 "system.yunzhijia_sync_triggered",
                 "system.yunzhijia_unblocked",
+                "permission.group_created",
+                "permission.group_renamed",
+                "permission.group_deleted",
+                "permission.members_replaced",
+                "permission.agents_replaced",
+                "permission.knowledge_bases_replaced",
+                "permission.user_grants_replaced",
                 "system.admin_promoted",
                 "system.admin_revoked",
                 "system.user_password_reset",
@@ -27992,6 +28677,13 @@ const docTemplate = `{
                 "AuditActionSystemSettingChanged",
                 "AuditActionSystemYunzhijiaSyncTriggered",
                 "AuditActionSystemYunzhijiaUnblocked",
+                "AuditActionPermissionGroupCreated",
+                "AuditActionPermissionGroupRenamed",
+                "AuditActionPermissionGroupDeleted",
+                "AuditActionPermissionGroupMembersReplaced",
+                "AuditActionPermissionGroupAgentsReplaced",
+                "AuditActionPermissionGroupKBsReplaced",
+                "AuditActionPermissionUserGrantsReplaced",
                 "AuditActionSystemAdminPromoted",
                 "AuditActionSystemAdminRevoked",
                 "AuditActionSystemUserPasswordReset",
@@ -34742,6 +35434,17 @@ const docTemplate = `{
                 }
             }
         },
+        "github_com_Tencent_WeKnora_internal_types.PermissionGrantRef": {
+            "type": "object",
+            "properties": {
+                "resource_id": {
+                    "type": "string"
+                },
+                "resource_type": {
+                    "type": "string"
+                }
+            }
+        },
         "github_com_Tencent_WeKnora_internal_types.PromptCacheStatus": {
             "type": "string",
             "enum": [
@@ -39137,6 +39840,10 @@ const docTemplate = `{
                     "description": "收敛计数",
                     "type": "integer"
                 },
+                "created_group_count": {
+                    "description": "CreatedGroupCount / TransferredCount 只在手动同步响应里即时展示，\n不落库（gorm:\"-\"）；状态页从数据库读回时为 0，不作为历史摘要。",
+                    "type": "integer"
+                },
                 "disabled_count": {
                     "type": "integer"
                 },
@@ -39162,6 +39869,9 @@ const docTemplate = `{
                 },
                 "status": {
                     "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_types.YunzhijiaSyncStatus"
+                },
+                "transferred_count": {
+                    "type": "integer"
                 },
                 "trigger": {
                     "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_types.YunzhijiaSyncTrigger"
@@ -39589,6 +40299,9 @@ const docTemplate = `{
                 },
                 "role": {
                     "type": "string"
+                },
+                "single_tenant": {
+                    "type": "boolean"
                 }
             }
         },
@@ -39982,6 +40695,9 @@ const docTemplate = `{
                 },
                 "preference_defaults": {
                     "$ref": "#/definitions/internal_handler.PreferenceDefaults"
+                },
+                "single_tenant": {
+                    "type": "boolean"
                 },
                 "tenant": {
                     "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_handler_dto.TenantResponse"
@@ -43959,6 +44675,20 @@ const docTemplate = `{
                 }
             }
         },
+        "internal_handler.createPermissionGroupRequest": {
+            "type": "object",
+            "properties": {
+                "department_key": {
+                    "type": "string"
+                },
+                "is_all_members": {
+                    "type": "boolean"
+                },
+                "name": {
+                    "type": "string"
+                }
+            }
+        },
         "internal_handler.createTenantRequest": {
             "type": "object",
             "required": [
@@ -44052,6 +44782,18 @@ const docTemplate = `{
                 }
             }
         },
+        "internal_handler.invitationLookupEnvelope": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/internal_handler.invitationLookupResponse"
+                },
+                "success": {
+                    "type": "boolean",
+                    "example": true
+                }
+            }
+        },
         "internal_handler.invitationLookupRequest": {
             "type": "object",
             "required": [
@@ -44071,6 +44813,10 @@ const docTemplate = `{
                 },
                 "role": {
                     "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_types.TenantRole"
+                },
+                "single_tenant": {
+                    "description": "SingleTenant 是匿名落地页唯一能拿到的外壳模式（此时 /auth/me 尚未\n投影）。外壳开启时为 true，前端据此显示「本系统」邀请 banner。",
+                    "type": "boolean"
                 },
                 "tenant_id": {
                     "type": "integer"
@@ -44163,6 +44909,67 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "username": {
+                    "type": "string"
+                }
+            }
+        },
+        "internal_handler.renamePermissionGroupRequest": {
+            "type": "object",
+            "properties": {
+                "department_key": {
+                    "type": "string"
+                },
+                "is_all_members": {
+                    "type": "boolean"
+                },
+                "name": {
+                    "type": "string"
+                }
+            }
+        },
+        "internal_handler.replaceAgentsRequest": {
+            "type": "object",
+            "properties": {
+                "agent_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "internal_handler.replaceKnowledgeBasesRequest": {
+            "type": "object",
+            "properties": {
+                "knowledge_base_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "internal_handler.replaceMembersRequest": {
+            "type": "object",
+            "properties": {
+                "member_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "internal_handler.replaceUserGrantsRequest": {
+            "type": "object",
+            "properties": {
+                "grants": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_types.PermissionGrantRef"
+                    }
+                },
+                "user_id": {
                     "type": "string"
                 }
             }

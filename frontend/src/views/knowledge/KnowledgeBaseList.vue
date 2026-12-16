@@ -773,6 +773,7 @@ const defaultScope: 'all' | 'mine' = authStore.hasRole('contributor') ? 'mine' :
 const { scope: spaceSelection, creator: creatorFilter, query: keyword } = useListUrlState({
   defaultScope,
   defaultCreator: 'all',
+  singleTenant: computed(() => authStore.singleTenant),
 })
 
 // Per-user favorites + recents (localStorage-backed). isFavorite & touchRecent
@@ -991,11 +992,14 @@ function isSharedKbEditable(perm: string | undefined): boolean {
 // admin / owner 反而对整个空间都有编辑权限，"仅查看"会反复误导他们以为
 // 自己改不了——这一段实际上是"工作空间里其他成员创建的 KB"，按所有权
 // 而非权限来标注更准确。
-const tenantSectionLabelKey = computed(() =>
-  authStore.hasRole('admin')
+const tenantSectionLabelKey = computed(() => {
+  if (authStore.singleTenant) {
+    return authStore.hasRole('admin') ? 'common.otherMembers' : 'common.viewOnly'
+  }
+  return authStore.hasRole('admin')
     ? 'knowledgeList.sections.tenantOthers'
     : 'knowledgeList.sections.tenantReadonly'
-)
+})
 
 // 图标和上面的文案对齐：admin/owner 看到的是"本空间 · 其他成员"，按所有权
 // 划分，配 usergroup（多人）更贴；contributor/viewer 看到的是"仅查看"，

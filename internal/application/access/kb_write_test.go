@@ -58,7 +58,9 @@ func TestKBWriteConsumesOperationGrant(t *testing.T) {
 
 func TestKBTaskWriteIsExplicitAndBounded(t *testing.T) {
 	kb := &types.KnowledgeBase{ID: "kb", TenantID: 7}
-	base := context.Background()
+	// 任务上下文没有用户；显式写任务 grant 控制可读 KB，其余同租户 KB
+	// 必须被 ACL 拒绝（denyAll 测试解析器验证 fail-closed 边界）。
+	base := WithKBReadACL(context.Background(), denyAllTestACL{})
 	ctx, err := WithKBTaskWrite(base, kb, 7)
 	require.NoError(t, err)
 	ctx = logger.CloneContext(ctx)

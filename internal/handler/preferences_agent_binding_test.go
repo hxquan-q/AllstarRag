@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Tencent/WeKnora/internal/application/access"
 	"github.com/Tencent/WeKnora/internal/application/service"
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/types"
@@ -97,6 +98,24 @@ func tenantContext(tenantID uint64) context.Context {
 	return context.WithValue(context.Background(), types.TenantIDContextKey, tenantID)
 }
 
+// bindingACLContext 补上生产请求一定有、而本组用例直接调 validateBoundAgentIDs
+// 时缺失的两样东西：显式 Caller 与 T03 注入的 KB/agent 读解析器。
+// 这些用例只验证绑定规则的顺序与错误码（去重/上限/停用/不存在），
+// 不验证 ACL 本身；同租户放行解析器不会放行跨租户（CheckAgentRead 先判租户）。
+func bindingACLContext(tenantID uint64) context.Context {
+	return bindingACLContextFor(tenantID, tenantID)
+}
+
+// bindingACLContextFor 允许 ctx 租户（用户 home）与调用方租户（活动工作区）
+// 分离，供「按活动工作区校验」用例使用。
+func bindingACLContextFor(ctxTenantID, callerTenantID uint64) context.Context {
+	ctx := tenantContext(ctxTenantID)
+	ctx = types.WithCaller(ctx, types.Caller{
+		TenantID: callerTenantID, UserID: "u-1", Role: types.TenantRoleViewer,
+	})
+	return access.WithKBReadACL(ctx, sameTenantAllowHandlerACL{})
+}
+
 func putPreferences(
 	t *testing.T, h *AuthHandler, tenantID *uint64, body string,
 ) (*gin.Context, *httptest.ResponseRecorder) {
@@ -107,7 +126,7 @@ func putPreferences(
 	req := httptest.NewRequest("PUT", "/auth/me/preferences", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	if tenantID != nil {
-		req = req.WithContext(tenantContext(*tenantID))
+		req = req.WithContext(bindingACLContext(*tenantID))
 	}
 	c.Request = req
 	h.UpdateMyPreferences(c)
@@ -119,7 +138,7 @@ func TestValidateBoundAgentIDsAcceptsBuiltinAndCustomAgents(t *testing.T) {
 		map[uint64][]string{7: {"builtin-quick-answer", "custom-a"}}, nil, types.UserPreferences{})
 
 	got, err := h.validateBoundAgentIDs(
-		tenantContext(7), 7, []string{"builtin-quick-answer", "custom-a"})
+		bindingACLContext(7), 7, []string{"builtin-quick-answer", "custom-a"})
 
 	require.NoError(t, err, "AC-2.1：内建 agent 必须允许绑定")
 	require.Equal(t, []string{"builtin-quick-answer", "custom-a"}, got)
@@ -131,7 +150,7 @@ func TestValidateBoundAgentIDsDedupesKeepingFirstOrder(t *testing.T) {
 	h, _, _ := newBindingHandler(
 		map[uint64][]string{7: {"a", "b"}}, nil, types.UserPreferences{})
 
-	got, err := h.validateBoundAgentIDs(tenantContext(7), 7, []string{"b", "a", "b", "a"})
+	got, err := h.validateBoundAgentIDs(bindingACLContext(7), 7, []string{"b", "a", "b", "a"})
 
 	require.NoError(t, err)
 	require.Equal(t, []string{"b", "a"}, got, "重复 id 去重且保留首次出现顺序")
@@ -181,7 +200,7 @@ func TestValidateBoundAgentIDsRejectsCrossTenantAndUnknown(t *testing.T) {
 	h, _, _ := newBindingHandler(
 		map[uint64][]string{8: {"other-tenant-agent"}}, nil, types.UserPreferences{})
 
-	_, err := h.validateBoundAgentIDs(tenantContext(7), 7, []string{"other-tenant-agent"})
+	_, err := h.validateBoundAgentIDs(bindingACLContext(7), 7, []string{"other-tenant-agent"})
 
 	require.Error(t, err)
 	// 不存在/跨工作区走 sentinel → 400 校验错误（F8：与内部错误的 500 区分开）。
@@ -237,7 +256,7 @@ func TestValidateBoundAgentIDsRejectsDisabledAgent(t *testing.T) {
 		map[uint64][]string{7: {"custom-a"}},
 		types.UserPreferences{})
 
-	_, err := h.validateBoundAgentIDs(tenantContext(7), 7, []string{"custom-a"})
+	_, err := h.validateBoundAgentIDs(bindingACLContext(7), 7, []string{"custom-a"})
 
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "is disabled")
@@ -249,7 +268,8 @@ func TestValidateBoundAgentIDsUsesActiveWorkspaceNotContextHome(t *testing.T) {
 	h, _, agents := newBindingHandler(
 		map[uint64][]string{8: {"workspace-8-agent"}}, nil, types.UserPreferences{})
 
-	got, err := h.validateBoundAgentIDs(tenantContext(7), 8, []string{"workspace-8-agent"})
+	got, err := h.validateBoundAgentIDs(
+		bindingACLContextFor(7, 8), 8, []string{"workspace-8-agent"})
 
 	require.NoError(t, err)
 	require.Equal(t, []string{"workspace-8-agent"}, got)

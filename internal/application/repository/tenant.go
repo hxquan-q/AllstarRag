@@ -75,6 +75,29 @@ func (r *tenantRepository) ListTenants(ctx context.Context) ([]*types.Tenant, er
 
 // SearchTenants searches tenants with pagination and filters
 func (r *tenantRepository) SearchTenants(ctx context.Context, keyword string, tenantID uint64, page, pageSize int) ([]*types.Tenant, int64, error) {
+	return r.searchTenants(ctx, keyword, tenantID, 0, page, pageSize)
+}
+
+// SearchTenantsExcluding 是带排除项的 SearchTenants：同一个租户 ID 会同时
+// 从 COUNT 和分页查询中剔除。单租户模式用它隐藏平台资源空间，避免「先统计、
+// 再事后过滤」造成的分页偏差。
+func (r *tenantRepository) SearchTenantsExcluding(
+	ctx context.Context,
+	keyword string,
+	tenantID, excludeID uint64,
+	page, pageSize int,
+) ([]*types.Tenant, int64, error) {
+	return r.searchTenants(ctx, keyword, tenantID, excludeID, page, pageSize)
+}
+
+// searchTenants 是共享实现。excludeID == 0 表示不排除；否则在 COUNT 之前
+// 就剔除该行，保证分页结果一致。
+func (r *tenantRepository) searchTenants(
+	ctx context.Context,
+	keyword string,
+	tenantID, excludeID uint64,
+	page, pageSize int,
+) ([]*types.Tenant, int64, error) {
 	var tenants []*types.Tenant
 	var total int64
 
@@ -93,6 +116,9 @@ func (r *tenantRepository) SearchTenants(ctx context.Context, keyword string, te
 		query = query.Where(
 			"name LIKE ? ESCAPE ? OR description LIKE ? ESCAPE ?",
 			"%"+escaped+"%", likeEscapeChar, "%"+escaped+"%", likeEscapeChar)
+	}
+	if excludeID != 0 {
+		query = query.Where("id <> ?", excludeID)
 	}
 
 	// Count total

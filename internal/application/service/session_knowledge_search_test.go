@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/Tencent/WeKnora/internal/application/access"
 	chatpipeline "github.com/Tencent/WeKnora/internal/application/service/chat_pipeline"
 	"github.com/Tencent/WeKnora/internal/config"
 	"github.com/Tencent/WeKnora/internal/types"
@@ -83,8 +84,10 @@ func newSearchKnowledgeService(
 }
 
 func searchKnowledgeCtx() context.Context {
-	return types.WithCaller(context.WithValue(context.Background(), types.TenantIDContextKey, uint64(1)),
+	ctx := types.WithCaller(context.WithValue(context.Background(), types.TenantIDContextKey, uint64(1)),
 		types.Caller{TenantID: 1, UserID: "u-1"})
+	// 本组用例验证 rerank/检索参数，不验证 ACL；同租户 KB 读用同租户放行解析器。
+	return access.WithKBReadACL(ctx, sameTenantAllowACL{})
 }
 
 func threeHits() []*types.SearchResult {

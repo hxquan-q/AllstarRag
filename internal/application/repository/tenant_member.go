@@ -405,9 +405,12 @@ func (r *tenantMemberRepository) DemoteOwnerAtomically(
 		if len(locked) == 0 {
 			return ErrLastOwner
 		}
+		// 只降级「仍是 active owner」的那一行：并发改角色/暂停后不再匹配，
+		// 避免误报 Changed 或对已不是 owner 的目标发出错误审计（R6）。
 		res := tx.
 			Model(&types.TenantMember{}).
-			Where("user_id = ? AND tenant_id = ?", userID, tenantID).
+			Where("user_id = ? AND tenant_id = ? AND role = ? AND status = ?",
+				userID, tenantID, types.TenantRoleOwner, types.TenantMemberStatusActive).
 			Updates(map[string]any{
 				"role":       newRole,
 				"updated_at": time.Now(),

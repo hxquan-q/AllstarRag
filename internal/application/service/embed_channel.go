@@ -293,6 +293,11 @@ func (s *embedChannelService) chunkAllowedForEmbed(
 	if ch == nil || chunk.TenantID != ch.TenantID {
 		return false
 	}
+	// T21/AC-28：父知识库必须过读 ACL；all 模式只是候选范围，不是授权。
+	// 解析器缺失/报错时 chunkParentKBReadable 返回 false（AC-29/D41）。
+	if !chunkParentKBReadable(ctx, chunk) {
+		return false
+	}
 	allowedKBs := s.resolveKnowledgeBaseIDs(ctx, ch)
 	if len(allowedKBs) > 0 {
 		for _, kbID := range allowedKBs {

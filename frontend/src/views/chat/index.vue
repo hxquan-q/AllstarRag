@@ -1198,6 +1198,7 @@ const {
         prompt,
         !props.embeddedMode ? 'unavailable' : assistant.pageAccess ? 'enabled' : 'disabled',
         { current: () => router.currentRoute.value.fullPath, push: (location) => router.push(location) },
+        { singleTenant: authStore.singleTenant },
     ),
     preserveIncompleteStreamReactive: true,
     isFirstEnter,

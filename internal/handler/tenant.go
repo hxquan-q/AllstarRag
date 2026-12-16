@@ -38,6 +38,9 @@ type TenantHandler struct {
 	systemSettingSvc interfaces.SystemSettingService
 	// modelService validates the models chosen as workspace defaults.
 	modelService interfaces.ModelService
+	// singleTenant 是单租户外壳开关；nil 时保持上游多空间行为，生产由
+	// 容器注入（T08）。
+	singleTenant interfaces.SingleTenantService
 }
 
 // NewTenantHandler creates a new tenant handler instance with the provided service
@@ -77,6 +80,18 @@ func NewTenantHandler(
 		systemSettingSvc: systemSettingSvc,
 		modelService:     modelService,
 	}
+}
+
+// WithSingleTenantService 注入单租户外壳开关（T08）。保持构造函数签名
+// 不变，容器装配时调用。
+func (h *TenantHandler) WithSingleTenantService(svc interfaces.SingleTenantService) *TenantHandler {
+	h.singleTenant = svc
+	return h
+}
+
+// tenantShellEnabled 判断外壳行为是否生效；未接线保持上游多空间语义。
+func (h *TenantHandler) tenantShellEnabled() bool {
+	return h.singleTenant != nil && h.singleTenant.IsEnabled()
 }
 
 // createTenantRequest is the JSON body for POST /tenants. Only fields a
@@ -220,6 +235,7 @@ func (h *TenantHandler) resolveMaxOwnedTenantsPerUser(ctx context.Context) int {
 // @Description  或持有 system_tenants_manage 的平台 API Key。其余角色
 // @Description  （owner/admin/contributor/viewer）一律返回 403，与上游
 // @Description  tenant.self_service_creation_enabled 开关无关。
+// @Description  单租户外壳开启时一律 403，系统管理员也不例外。
 // @Description  调用方会被自动设为该空间的 Owner。
 // @Description  当 tenant.auto_create_api_key（或 WEKNORA_TENANT_AUTO_CREATE_API_KEY）
 // @Description  开启时，会自动创建一个 full_access API Key，并在响应体的 data.api_key 字段返回其明文 token。
@@ -236,6 +252,15 @@ func (h *TenantHandler) CreateTenant(c *gin.Context) {
 	ctx := c.Request.Context()
 
 	logger.Info(ctx, "Start creating tenant")
+
+	// 单租户外壳开启时一律禁止建空间（AC-1），系统管理员也不例外；
+	// 维护走操作流程/审计，不靠关闭开关（D41）。
+	if h.tenantShellEnabled() {
+		logger.Warn(ctx, "Workspace creation denied by single-tenant mode")
+		_ = c.Error(errors.NewForbiddenError("workspace creation is disabled in single-tenant mode").
+			WithDetails("single_tenant.workspace_creation_disabled"))
+		return
+	}
 
 	// Resolve the caller; required so we can bootstrap the Owner
 	// membership and so we can branch on cross-tenant superuser status
@@ -1132,6 +1157,7 @@ func validateAPIPrincipalExternalUserID(id string) error {
 // @Param        id   path      int  true  "空间ID"
 // @Success      200  {object}  handler.MessageResponse  "删除成功"
 // @Failure      400  {object}  errors.AppError         "请求参数错误"
+// @Failure      403  {object}  errors.AppError         "默认空间或平台资源空间不可删除"
 // @Security     Bearer
 // @Router       /tenants/{id} [delete]
 func (h *TenantHandler) DeleteTenant(c *gin.Context) {
@@ -1147,6 +1173,21 @@ func (h *TenantHandler) DeleteTenant(c *gin.Context) {
 	}
 
 	logger.Infof(ctx, "Deleting tenant, ID: %d", id)
+
+	// A2/R6-3/INV-2：10024 与 10000 永不可删，必须在进入 service 前拦截。
+	// 删除保护与单租户外壳解耦——外壳关闭也不能删主空间/平台资源空间；
+	// 未注入外壳时回落到代码默认 ID。
+	defaultID := config.DefaultSingleTenantTenantID
+	platformID := config.DefaultSingleTenantPlatformTenantID
+	if h.singleTenant != nil {
+		defaultID = h.singleTenant.DefaultTenantID()
+		platformID = h.singleTenant.PlatformTenantID()
+	}
+	if id == defaultID || id == platformID {
+		_ = c.Error(errors.NewForbiddenError(
+			"default or platform workspace cannot be deleted"))
+		return
+	}
 
 	if err := h.service.DeleteTenant(ctx, id); err != nil {
 		if appErr, ok := errors.IsAppError(err); ok {
@@ -1169,6 +1210,7 @@ func (h *TenantHandler) DeleteTenant(c *gin.Context) {
 // ListTenants godoc
 // @Summary      获取空间列表
 // @Description  获取当前用户可访问的空间列表
+// @Description  单租户外壳开启时隐藏平台资源空间 10000；关闭外壳时保持多空间行为。
 // @Tags         空间管理
 // @Accept       json
 // @Produce      json
@@ -1185,10 +1227,17 @@ func (h *TenantHandler) ListTenants(c *gin.Context) {
 		return
 	}
 
+	// C8：单租户用户侧当前空间列表不得展示平台资源空间。ListAllTenants
+	// 在用户侧同样过滤；平台资源的维护走系统管理端接口，不在这里撤销。
+	items := make([]*dto.TenantResponse, 0, 1)
+	if platformID := h.platformTenantHidden(); platformID == 0 || tenant.ID != platformID {
+		items = append(items, dto.NewTenantResponse(ctx, tenant))
+	}
+
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"data": gin.H{
-			"items": []*dto.TenantResponse{dto.NewTenantResponse(ctx, tenant)},
+			"items": items,
 		},
 	})
 }
@@ -1196,6 +1245,7 @@ func (h *TenantHandler) ListTenants(c *gin.Context) {
 // ListAllTenants godoc
 // @Summary      获取所有空间列表
 // @Description  获取系统中所有空间（需要跨空间访问权限）
+// @Description  单租户外壳开启时隐藏平台资源空间 10000；关闭外壳时返回全部空间。
 // @Tags         空间管理
 // @Accept       json
 // @Produce      json
@@ -1221,6 +1271,7 @@ func (h *TenantHandler) ListAllTenants(c *gin.Context) {
 		}
 		return
 	}
+	tenants = h.filterPlatformTenant(tenants)
 
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
@@ -1233,6 +1284,7 @@ func (h *TenantHandler) ListAllTenants(c *gin.Context) {
 // SearchTenants godoc
 // @Summary      搜索空间
 // @Description  分页搜索空间（需要跨空间访问权限）
+// @Description  单租户外壳开启时搜索结果不含平台资源空间 10000；关闭外壳时保持全量。
 // @Tags         空间管理
 // @Accept       json
 // @Produce      json
@@ -1279,7 +1331,26 @@ func (h *TenantHandler) SearchTenants(c *gin.Context) {
 		pageSize = 100 // Limit max page size
 	}
 
-	tenants, total, err := h.service.SearchTenants(ctx, keyword, tenantID, page, pageSize)
+	platformID := h.platformTenantHidden()
+	var tenants []*types.Tenant
+	var total int64
+	switch {
+	case platformID != 0 && tenantID == platformID:
+		// 显式搜索平台空间：过滤后必为空，不泄露其存在。
+		tenants, total = []*types.Tenant{}, 0
+	case platformID != 0:
+		// M7：只走服务层查询层排除（COUNT + 分页同一口径）。不再保留
+		// handler 端「先统计后过滤再猜 total」的回退。
+		excluder, ok := h.service.(tenantSearchExcluder)
+		if !ok {
+			_ = c.Error(errors.NewInternalServerError("workspaces search requires query-level exclusion"))
+			return
+		}
+		tenants, total, err = excluder.SearchTenantsExcluding(
+			ctx, keyword, tenantID, platformID, page, pageSize)
+	default:
+		tenants, total, err = h.service.SearchTenants(ctx, keyword, tenantID, page, pageSize)
+	}
 	if err != nil {
 		// Check if this is an application-specific error
 		if appErr, ok := errors.IsAppError(err); ok {

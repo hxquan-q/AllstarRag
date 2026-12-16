@@ -91,6 +91,21 @@ func (r *knowledgeBaseRepository) ListKnowledgeBasesByTenantID(
 	return kbs, nil
 }
 
+// ListKnowledgeBaseIDsByCreator 按 (tenant_id, creator_id) 查创建的知识库 ID。
+// 用于 D13「创建者可见」的有效集合计算，必须带租户过滤。
+func (r *knowledgeBaseRepository) ListKnowledgeBaseIDsByCreator(
+	ctx context.Context, tenantID uint64, creatorID string,
+) ([]string, error) {
+	var ids []string
+	if err := r.db.WithContext(ctx).
+		Model(&types.KnowledgeBase{}).
+		Where("tenant_id = ? AND creator_id = ? AND is_temporary = ?", tenantID, creatorID, false).
+		Pluck("id", &ids).Error; err != nil {
+		return nil, err
+	}
+	return ids, nil
+}
+
 // userKBPinRow mirrors the user_kb_pins table. Kept local to the
 // repository because it never escapes the package; callers see the
 // higher-level map[kb_id]pinned_at returned by ListUserKBPinIDs.

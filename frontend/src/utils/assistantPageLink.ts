@@ -3,6 +3,7 @@ import type {
   AssistantModelDraft,
   AssistantPageDraft,
 } from '@/stores/assistant'
+import { isHiddenSingleTenantPath } from '../router/singleTenantHiddenRoutes'
 
 /** The open_page tool's result: a checked link, optionally with a form to fill in. */
 export interface AssistantPageLink {
@@ -31,14 +32,27 @@ export interface AssistantPageLink {
 }
 
 /** Where a navigated link's back button goes: an in-app path only. */
-export function pageLinkReturnPath(link: AssistantPageLink): string {
+export function pageLinkReturnPath(
+  link: AssistantPageLink,
+  options: PageLinkLocationOptions = {},
+): string {
   const path = link.navigated ? link.return_path || '' : ''
-  return path.startsWith('/') && !path.startsWith('//') && !path.includes('\\') ? path : ''
+  if (!(path.startsWith('/') && !path.startsWith('//') && !path.includes('\\'))) return ''
+  // C11：单租户下组织页与空间设置分区会被路由守卫弹回，不能当作有效
+  // 返回路径，否则「返回」按钮会跳到死链。
+  if (options.singleTenant === true && isHiddenSingleTenantPath(path)) return ''
+  return path
 }
 
 export interface PageLinkLocation {
   path: string
   query: Record<string, string>
+}
+
+/** 调用方传入的上下文：用于在当前部署中不产出不存在的链接。 */
+export interface PageLinkLocationOptions {
+  /** 单租户模式：组织页已停用，不产出死链。 */
+  singleTenant?: boolean
 }
 
 export function isAssistantPageLink(value: unknown): value is AssistantPageLink {
@@ -47,7 +61,25 @@ export function isAssistantPageLink(value: unknown): value is AssistantPageLink 
 }
 
 /** Where the link goes, using the deep links the pages already read. */
-export function pageLinkLocation(link: AssistantPageLink): PageLinkLocation | null {
+export function pageLinkLocation(
+  link: AssistantPageLink,
+  options?: PageLinkLocationOptions,
+): PageLinkLocation | null {
+  const opts = options ?? {}
+  const location = resolvePageLinkLocation(link, opts)
+  if (!location) return null
+  // F-M4：与单租户路由守卫共用同一隐藏判定，隐藏分区不产出会被重定向的死链。
+  if (opts.singleTenant === true
+    && isHiddenSingleTenantPath(location.path, location.query.section)) {
+    return null
+  }
+  return location
+}
+
+function resolvePageLinkLocation(
+  link: AssistantPageLink,
+  options: PageLinkLocationOptions,
+): PageLinkLocation | null {
   switch (link.page) {
     case 'knowledge_base':
       if (!link.knowledge_base_id) return null
@@ -63,6 +95,8 @@ export function pageLinkLocation(link: AssistantPageLink): PageLinkLocation | nu
       }
     case 'agent_editor':
       if (!link.agent_id) return null
+      // D5：单租户下智能体分享分区已隐藏，点击只会落到基础设置，不产出误导链接。
+      if (options.singleTenant === true && (link.section || '').trim().toLowerCase() === 'share') return null
       return {
         path: '/platform/agents',
         query: { edit: link.agent_id, ...(link.section ? { section: link.section } : {}) },

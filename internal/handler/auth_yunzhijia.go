@@ -25,13 +25,28 @@ var yunzhijiaTicketPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 type YunzhijiaAuthHandler struct {
 	cfg      *config.YunzhijiaSSOConfig
 	loginSvc interfaces.YunzhijiaLoginService
+	agents   interfaces.CustomAgentService
+	disabled interfaces.TenantDisabledSharedAgentRepository
 }
 
-// NewYunzhijiaAuthHandler 构造 handler。
+// NewYunzhijiaAuthHandler 构造仅需配置与登录服务的 handler（兼容旧装配）。
 func NewYunzhijiaAuthHandler(
 	cfg *config.YunzhijiaSSOConfig, loginSvc interfaces.YunzhijiaLoginService,
 ) *YunzhijiaAuthHandler {
 	return &YunzhijiaAuthHandler{cfg: cfg, loginSvc: loginSvc}
+}
+
+// NewYunzhijiaAuthHandlerWithBoundAgentDeps 构造带绑定过滤依赖的 handler。
+// 容器注入使用这个版本，保证免密登录返回的 bound_agent_ids 也走统一过滤。
+func NewYunzhijiaAuthHandlerWithBoundAgentDeps(
+	cfg *config.YunzhijiaSSOConfig,
+	loginSvc interfaces.YunzhijiaLoginService,
+	agents interfaces.CustomAgentService,
+	disabled interfaces.TenantDisabledSharedAgentRepository,
+) *YunzhijiaAuthHandler {
+	return &YunzhijiaAuthHandler{
+		cfg: cfg, loginSvc: loginSvc, agents: agents, disabled: disabled,
+	}
 }
 
 // Login godoc
@@ -80,6 +95,17 @@ func (h *YunzhijiaAuthHandler) Login(c *gin.Context) {
 		logger.Warnf(c.Request.Context(), "[Yunzhijia] 登录被拒绝: %s", resp.Message)
 		c.JSON(401, dto.NewAuthLoginResponse(resp))
 		return
+	}
+	// R2-M5：免密登录与密码登录共用同一套绑定过滤，重写返回的 Preferences。
+	if resp.User != nil && resp.ActiveTenant != nil {
+		ctx := c.Request.Context()
+		filterCtx := boundAgentFilterContext(ctx, resp.User,
+			resp.ActiveTenant.ID, resp.Memberships)
+		deps := boundAgentFilterDeps{
+			agents: h.agents, disabled: h.disabled,
+		}
+		resp.User.Preferences = filterBoundAgentPreferences(
+			filterCtx, resp.User.Preferences, resp.ActiveTenant.ID, deps)
 	}
 	c.JSON(200, dto.NewAuthLoginResponse(resp))
 }

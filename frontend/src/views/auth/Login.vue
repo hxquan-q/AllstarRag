@@ -154,10 +154,12 @@ import { persistLoginResponseToStore, useAuthStore } from '@/stores/auth'
             <t-icon name="link" class="invite-banner__icon" />
             <div class="invite-banner__text">
               <div class="invite-banner__title">
-                {{ $t('inviteRegister.bannerTitle', { tenant: inviteLookup.tenant_name || '' }) }}
+                {{ inviteLookup.single_tenant || authStore.singleTenant
+                  ? $t('inviteRegister.bannerTitleSingleTenant')
+                  : $t('inviteRegister.bannerTitle', { tenant: inviteLookup.tenant_name || '' }) }}
               </div>
               <div class="invite-banner__hint">
-                {{ $t('inviteRegister.bannerHintLogin') }}
+                {{ $t(inviteRegisterVisible ? 'inviteRegister.bannerHint' : 'inviteRegister.bannerHintAfterLogin') }}
               </div>
             </div>
           </div>
@@ -342,22 +344,38 @@ const persistLoginResponse = async (response: LoginResponse, skipRedirect = fals
   router.replace(authStore.hasValidTenant ? '/platform/knowledge-bases' : '/onboarding/workspace')
 }
 
+// F11：按兑换失败原因给出可操作的提示。链接/角色失效（含 410）仍用原
+// invalidBody；网络/5xx 用专用网络异常文案（链接仍有效）；已属其他空间与成员
+// 并发变化都要说明链接仍有效，避免用户误以为需要重新发送邀请。
+const invitationFailureMessage = (reason?: string) => {
+  if (reason === 'already_in_space') return t('inviteRegister.alreadyInSpace')
+  if (reason === 'membership_changed') return t('inviteRegister.membershipChanged')
+  if (reason === 'error') return t('inviteRegister.networkError')
+  return t('inviteRegister.invalidBody')
+}
+
 // 用 token 加入空间并进入应用。会话此时已有效，故即便 token 失效也照常进入（避免困在登录页）。
+// 失败时保留邀请 banner 与 token（不清理上下文），只提示原因。
+// F11b：membership_changed 是并发时序问题、error 是网络/5xx 可重试问题，两种都
+// 停留在邀请落地页保留 query token，让用户能再次提交登录触发兑换；其余失败
+// （已属其他空间/链接失效）按原契约进入平台。
 const acceptAndEnter = async (token: string) => {
   loading.value = true
+  let stayOnInvitePage = false
   try {
     const result = await authStore.acceptInvitationByTokenAndRefresh(token)
     if (result.ok) {
       MessagePlugin.success(t('inviteRegister.joined'))
     } else {
-      MessagePlugin.warning(t('inviteRegister.invalidBody'))
+      MessagePlugin.warning(invitationFailureMessage(result.reason))
+      stayOnInvitePage = result.reason === 'membership_changed' || result.reason === 'error'
     }
   } catch {
     MessagePlugin.warning(t('inviteRegister.invalidBody'))
   } finally {
     loading.value = false
     await nextTick()
-    router.replace('/platform/knowledge-bases')
+    if (!stayOnInvitePage) router.replace('/platform/knowledge-bases')
   }
 }
 
@@ -384,7 +402,20 @@ const handleInviteLookupFailure = async (token: string) => {
     router.replace('/platform/knowledge-bases')
     return
   }
-  // 有效会话下兑换仍失败：链接真失效（过期/撤销），服务端英文 message 不直出。
+  // 有效会话下兑换仍失败：按原因区分——已属其他空间/成员变化/网络异常说明链接
+  // 仍有效，其余（含 410）才显示「链接已失效」。服务端英文 message 不直出。
+  if (result.reason === 'already_in_space') {
+    inviteLookupError.value = t('inviteRegister.alreadyInSpace')
+    return
+  }
+  if (result.reason === 'membership_changed') {
+    inviteLookupError.value = t('inviteRegister.membershipChanged')
+    return
+  }
+  if (result.reason === 'error') {
+    inviteLookupError.value = t('inviteRegister.networkError')
+    return
+  }
   inviteLookupError.value = t('inviteRegister.invalidTitle')
 }
 

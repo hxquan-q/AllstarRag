@@ -99,6 +99,8 @@ const props = defineProps<{
   isSystemAdmin: boolean
   canCreate: boolean
   canInvite: boolean
+  /** 单租户外壳：主界面文案切到「系统」口径。 */
+  singleTenant?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -135,8 +137,12 @@ const roleOptions = computed(() =>
 
 const description = computed(() =>
   activeTab.value === 'create'
-    ? t('userManagement.addUser.createDesc')
-    : t('userManagement.addUser.inviteDesc'),
+    ? (props.singleTenant
+      ? t('singleTenant.userManagement.addUserCreateDesc')
+      : t('userManagement.addUser.createDesc'))
+    : (props.singleTenant
+      ? t('singleTenant.userManagement.addUserInviteDesc')
+      : t('userManagement.addUser.inviteDesc')),
 )
 
 function emailRules(): FormRule[] {
@@ -242,7 +248,9 @@ async function submitCreate(tenantId: number) {
   if (!response.success) throw new Error(response.message || 'create account failed')
   // 密码只用于本次请求，成功后立刻从内存清掉。
   form.password = ''
-  MessagePlugin.success(t('userManagement.addUser.toasts.created'))
+  MessagePlugin.success(props.singleTenant
+    ? t('singleTenant.userManagement.addUserCreated')
+    : t('userManagement.addUser.toasts.created'))
 }
 
 /** 邀请统一走 invitations，角色只可能是 admin/viewer。 */

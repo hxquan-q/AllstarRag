@@ -40,6 +40,7 @@ func newImagesRouter(chunks interfaces.ChunkService) *gin.Engine {
 	r.Use(func(c *gin.Context) {
 		c.Set(types.TenantIDContextKey.String(), uint64(1))
 		c.Set(types.UserIDContextKey.String(), "u-test")
+		withSameTenantAllowACL(c)
 		c.Next()
 	})
 	h := &KnowledgeHandler{kbService: &stubFolderKBService{}, chunkService: chunks}

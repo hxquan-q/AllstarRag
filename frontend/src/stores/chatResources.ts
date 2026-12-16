@@ -7,6 +7,7 @@ import { listModels, type ModelConfig } from '@/api/model'
 import { listWebSearchProviders, type WebSearchProviderEntity } from '@/api/web-search-provider'
 import { isNamedSandboxBackend, listSandboxConfigs, type SandboxConfigRecord } from '@/api/system'
 import { useOrganizationStore } from '@/stores/organization'
+import { useAuthStore } from '@/stores/auth'
 import { getCurrentLanguage } from '@/utils/request'
 import { isLocalizedSnapshotUsable, shouldForceLocalizedRefetch } from './localizedResourceCache'
 import { createCachedResource, createKeyedSnapshotCache } from './resourceCache'
@@ -254,13 +255,17 @@ export const useChatResourcesStore = defineStore('chatResources', () => {
   /** 并行预取对话输入栏及列表页常用的空间级资源 */
   async function prefetchChatInput(force = false): Promise<void> {
     const orgStore = useOrganizationStore()
-    await Promise.all([
+    const tasks: Array<Promise<unknown>> = [
       ensureKnowledgeBases(force),
       ensureAgents(force),
       ensureModels(force),
       ensureWebSearchProviders(force),
-      orgStore.fetchOrganizations({ force }),
-    ])
+    ]
+    // C11：单租户下组织选择器已隐藏，不再预取组织列表（无意义请求）。
+    if (useAuthStore().singleTenant !== true) {
+      tasks.push(orgStore.fetchOrganizations({ force }))
+    }
+    await Promise.all(tasks)
   }
 
   async function ensureAgentKnowledgeBases(agentId: string, sourceTenantId?: string, force = false): Promise<any[]> {

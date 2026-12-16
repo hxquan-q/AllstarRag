@@ -502,16 +502,10 @@ func (s *agentService) resolveKBAndDocInfos(
 	kbIDs, kbTenantMap := knowledgeBaseScopesForPrompt(config)
 	kbInfos, err := s.getKnowledgeBaseInfos(ctx, kbIDs, kbTenantMap)
 	if err != nil {
-		logger.Warnf(ctx, "Failed to get knowledge base details, using IDs only: %v", err)
-		kbInfos = make([]*agent.KnowledgeBaseInfo, 0, len(kbIDs))
-		for _, kbID := range kbIDs {
-			kbInfos = append(kbInfos, &agent.KnowledgeBaseInfo{
-				ID:          kbID,
-				Name:        kbID,
-				Description: "",
-				DocCount:    0,
-			})
-		}
+		// AC-29/D44：解析器缺失或报错时不得回退为仅 ID 列表，KB 元数据整体
+		// 为空；跨租户共享元数据已在 getKnowledgeBaseInfos 内按既有口径处理。
+		logger.Warnf(ctx, "Failed to get knowledge base details, dropping KB metadata: %v", err)
+		kbInfos = []*agent.KnowledgeBaseInfo{}
 	}
 
 	selectedDocs, err := s.getSelectedDocumentInfos(ctx, config.KnowledgeIDs)
@@ -1605,27 +1599,49 @@ func (s *agentService) getKnowledgeBaseInfos(ctx context.Context, kbIDs []string
 		return []*agent.KnowledgeBaseInfo{}, nil
 	}
 
+	// A12：只有显式写入且租户非零的 Caller 才是可信调用者。ctx 只带租户时
+	// 拼出的碎片身份（零租户同样）一律不产出元数据，避免把跨租户共享路径
+	// 当成可信来源。IM 回调由 withIMIdentity 写入机器 Caller。
+	caller, hasCaller := ctx.Value(types.CallerContextKey).(types.Caller)
+	if !hasCaller || caller.TenantID == 0 {
+		logger.Warnf(ctx, "Skipping knowledge base metadata from system prompt: no trusted caller in context")
+		return []*agent.KnowledgeBaseInfo{}, nil
+	}
+
 	kbInfos := make([]*agent.KnowledgeBaseInfo, 0, len(kbIDs))
 
 	for _, kbID := range kbIDs {
 		// Get knowledge base details
 		kb, err := s.knowledgeBaseService.GetKnowledgeBaseByID(ctx, kbID)
 		if err != nil {
-			logger.Warnf(ctx, "Failed to get knowledge base %s: %v", secutils.SanitizeForLog(kbID), err)
-			kbInfos = append(kbInfos, &agent.KnowledgeBaseInfo{
-				ID:          kbID,
-				Name:        kbID,
-				Type:        "document",
-				Description: "",
-				DocCount:    0,
-				RecentDocs:  []agent.RecentDocInfo{},
-			})
+			// A10/L12：单库查询失败直接跳过，不得以 ID-only 占位元数据进入
+			// system prompt（那是不可验证、也未经 ACL 的名称来源）。
+			logger.Warnf(ctx, "Skipping knowledge base %s after lookup failure: %v",
+				secutils.SanitizeForLog(kbID), err)
 			continue
 		}
 
 		// Skip hidden/system-managed knowledge bases (e.g., __chat_history__)
 		if kb.IsTemporary {
 			logger.Debugf(ctx, "Skipping temporary knowledge base %s (%s) from prompt", kb.ID, kb.Name)
+			continue
+		}
+
+		// T21/AC-32/D44：同租户知识库必须通过读 ACL 才能把名称与文档元数据
+		// 写进 system prompt；跨租户（共享 agent）元数据只认 buildSearchTargets
+		// 已授权的集合（kbTenantMap[kbID] == kb.TenantID），只凭 UUID 不得
+		// 把别租户 KB 的名称/描述带进 prompt（A16/A-L1）。
+		if kb.TenantID == caller.TenantID {
+			allowed, aclErr := access.CheckKBRead(ctx, kb.ID, kb.TenantID)
+			if aclErr != nil {
+				return nil, aclErr
+			}
+			if !allowed {
+				continue
+			}
+		} else if kbTenantMap[kbID] != kb.TenantID {
+			logger.Debugf(ctx, "Skipping cross-tenant knowledge base %s outside authorized set",
+				secutils.SanitizeForLog(kbID))
 			continue
 		}
 

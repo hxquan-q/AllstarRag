@@ -20,7 +20,11 @@ export function persistLoginResponseToStore(authStore: AuthStore, response: Logi
   }
   if (activeTenant) {
     authStore.setTenant({
-      id: String(activeTenant.id) || '',
+      // F-M6：TenantInfo.id 声明为 string。关闭外壳时保持原有 string 持久化格式；
+      // 单租户开启时沿用登录响应的数值形态（E4-1 锁定），两种口径不做跨写入方漂移。
+      id: authStore.singleTenant
+        ? (activeTenant.id as unknown as string)
+        : String(activeTenant.id ?? ''),
       name: activeTenant.name || '',
       owner_id: response.user.id || '',
       created_at: activeTenant.created_at || new Date().toISOString(),
@@ -29,11 +33,15 @@ export function persistLoginResponseToStore(authStore: AuthStore, response: Logi
   } else {
     authStore.setTenant(null)
   }
+  // 登录响应不投影单租户（LoginCapabilities 无该字段）：这里不猜、不按
+  // 登录响应造默认。store 里的 singleTenant 由 /auth/me 或 /auth/capabilities
+  // 的权威投影写入，`markSingleTenantProjected` 记录「已被确认」。
+  const capabilities = response.capabilities
   if (Array.isArray(response.memberships)) {
-    authStore.setMemberships(response.memberships)
+    // E4：active_tenant 是本次登录服务端确认的默认空间，归一优先选它。
+    authStore.setMemberships(response.memberships, activeTenant?.id)
   }
   // 登录响应携带能力投影，引导页在 /auth/me 返回前就能隐藏创建/邀请入口。
-  const capabilities = response.capabilities
   if (typeof capabilities?.can_create_tenant === 'boolean') {
     authStore.setCanCreateTenant(capabilities.can_create_tenant)
   }
@@ -41,9 +49,14 @@ export function persistLoginResponseToStore(authStore: AuthStore, response: Logi
     authStore.setAccessRevoked(capabilities.access_revoked)
   }
   // 后端若按上次活跃空间登录，设置覆盖；否则清掉上一个账号残留。
+  // F-M1：只有 singleTenant 已被权威投影确认（markSingleTenantProjected）时
+  // 才判定/写 selected 覆盖。未确认时（真实登录响应不带该字段）不写覆盖：
+  // 单租户下 JWT 已指向默认空间，写冗余 X-Tenant-ID 会在成员被移出后先 403；
+  // 多空间口径等后续 /auth/me 确认后再由对应路径处理。
   const activeIdNum = Number(activeTenant?.id)
   const homeIdNum = Number(homeTenantIdRaw)
-  if (Number.isFinite(activeIdNum) && Number.isFinite(homeIdNum) && activeIdNum !== homeIdNum) {
+  if (authStore.singleTenantProjected && !authStore.singleTenant
+    && Number.isFinite(activeIdNum) && Number.isFinite(homeIdNum) && activeIdNum !== homeIdNum) {
     authStore.setSelectedTenant(activeIdNum, activeTenant?.name || null)
   } else {
     authStore.setSelectedTenant(null, null)

@@ -12,6 +12,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/agent"
 	"github.com/Tencent/WeKnora/internal/agent/collaboration"
 	"github.com/Tencent/WeKnora/internal/agent/tools"
+	"github.com/Tencent/WeKnora/internal/application/access"
 	"github.com/Tencent/WeKnora/internal/event"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/stretchr/testify/require"
@@ -19,6 +20,8 @@ import (
 
 func TestInheritedChildSnapshotKeepsEffectiveScopeWithoutSecrets(t *testing.T) {
 	_, agents, _, ctx := collaborationService(t)
+	// 本用例验证快照字段，不验证 ACL；同租户 KB 解析用同租户放行解析器。
+	ctx = access.WithKBReadACL(ctx, sameTenantAllowACL{})
 	agents.agent.Config.ModelID = "template-model"
 	ctx = context.WithValue(ctx, childSourceKey{}, childSource{Agent: agents.agent, ModelID: "input-model"})
 	cfg := &types.AgentConfig{

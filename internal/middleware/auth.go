@@ -137,6 +137,17 @@ func isPlatformUserStatusAPI(path string) bool {
 	}
 }
 
+// singleTenantShellEnabled 判断单租户外壳是否开启（A13）。cfg 缺失时保持
+// 旧的多空间语义（false）；cfg 存在但未写 single_tenant 段时沿用 D47 的
+// 默认 true，与配置层 IsEnabled 口径一致。只有显式 enabled=false 才关闭
+// 身份级路由的 tenantless 回落。
+func singleTenantShellEnabled(cfg *config.Config) bool {
+	if cfg == nil {
+		return false
+	}
+	return cfg.SingleTenant.IsEnabled()
+}
+
 func attachTenantlessUserContext(c *gin.Context, user *types.User) {
 	applyAuthSession(c, authSession{
 		User:        user,
@@ -288,6 +299,14 @@ func authenticateJWTUser(
 			attachTenantlessUserContext(c, user)
 			return true
 		}
+		// P2 R8c（E3）：无成员的系统管理员在单租户外壳下仍要能读写平台
+		// 设置（方案 A 窄放行）。普通用户与外壳关闭时保持 409。
+		if user.IsSystemAdmin &&
+			singleTenantShellEnabled(cfg) &&
+			isSystemAdminSettingsAPI(c.Request.URL.Path, c.Request.Method) {
+			attachTenantlessUserContext(c, user)
+			return true
+		}
 		c.JSON(http.StatusConflict, gin.H{
 			"error": "Workspace required",
 			"code":  "TENANT_REQUIRED",
@@ -314,6 +333,20 @@ func authenticateJWTUser(
 	// 解析当前空间内的角色 (issue #1303)
 	role, ok := resolveTenantRole(ctx, memberService, user, targetTenantID, crossTenantSwitch, cfg)
 	if !ok {
+		// A11：身份级路由（/auth/me、/me/invitations* 等）在拿不到空间角色
+		// 时仍以 tenantless 会话放行——invited 用户正是靠它读取并接受邀请。
+		// 数据路由继续按 A9 fail-closed 拒绝，不放宽业务接口。
+		// A13：这条提前放行只在单租户外壳开启时生效；关闭外壳时恢复旧的
+		// fail-closed 403（非 active 成员的既有 JWT 不再拿到 identity 200）。
+		if isTenantOptionalAPI(c.Request.URL.Path, c.Request.Method) &&
+			singleTenantShellEnabled(cfg) {
+			logger.Warnf(ctx,
+				"[auth] identity route without active membership; "+
+					"attaching tenantless session: user=%s tenant=%d path=%s",
+				user.ID, targetTenantID, c.Request.URL.Path)
+			attachTenantlessUserContext(c, user)
+			return true
+		}
 		// 强制 RBAC 时，缺少 active membership 即拒绝；fail-open 路径已在
 		// resolveTenantRole 内部处理。
 		logger.Warnf(ctx, "User %s has no active membership in tenant %d", user.ID, targetTenantID)
@@ -347,6 +380,9 @@ func authenticateJWTUser(
 //     membership, see IsTenantAccessible) and the tenant must exist. The
 //     fetched tenant is returned so the caller doesn't refetch it.
 //  2. JWT tenant claim (falling back to user.TenantID when the claim is 0).
+//     例外（A17）：单租户外壳开启时，显式 tenant_id=0 只按默认空间的
+//     active 成员关系解析；没有 active 成员关系时会话保持无租户，
+//     不回退到用户旧的 home 空间。
 //  3. First active membership — lets a tenantless session become usable as
 //     soon as an invitation is accepted (see resolveFirstMembershipTarget).
 //
@@ -367,9 +403,6 @@ func resolveTargetTenant(
 	// 默认 target = JWT 里的 tenant_id（来自登录或 /auth/switch-tenant），
 	// 兼容 ValidateToken 的 fallback：claim 缺失时 jwtTenantID == user.TenantID。
 	targetTenantID = jwtTenantID
-	if targetTenantID == 0 {
-		targetTenantID = user.TenantID
-	}
 
 	if tenantHeader := c.GetHeader("X-Tenant-ID"); tenantHeader != "" {
 		// 解析目标空间ID。畸形 / 零值必须显式拒绝：静默忽略会让坏掉的
@@ -404,6 +437,17 @@ func resolveTargetTenant(
 		return parsedTenantID, targetTenant, parsedTenantID != user.TenantID, true
 	}
 
+	if targetTenantID == 0 {
+		// A17：单租户外壳开启时，token 的显式 tenant_id=0（受限会话）不回落
+		// users.tenant_id（旧 home），只认默认空间的 active 成员；没有就保持
+		// tenantless。关闭外壳时保留上游回退：先 home，再首个 active 成员空间。
+		if defaultTenantID := singleTenantDefaultTenantID(cfg); defaultTenantID > 0 {
+			targetTenantID, tenant = resolveDefaultSpaceTarget(
+				ctx, tenantService, memberService, user, defaultTenantID)
+			return targetTenantID, tenant, targetTenantID != user.TenantID, true
+		}
+		targetTenantID = user.TenantID
+	}
 	if targetTenantID == 0 {
 		targetTenantID = resolveFirstMembershipTarget(ctx, user, memberService, tenantService)
 	}
@@ -844,17 +888,20 @@ func tenantHasActiveOwner(
 //     EnableCrossTenantAccess 开关约束；
 //     - 跨空间超管（CanAccessAllTenants=true）只在实际切换目标空间
 //     （crossTenantSwitch）时授予临时 Admin。
-//     临时角色不写入 tenant_members：org admin / 系统管理员只做管理，
-//     不成为该空间的持久 Owner（租户删除、API key 轮换仍应由空间内
-//     真实 Owner 执行）。直通也不会触发下面的孤儿空间自动晋升。
+//     临时角色不写入 tenant_members：org admin / 系统管理员只做管理。
+//     例外：单租户外壳开启时，默认空间按 D56 由首个登录的系统管理员
+//     补成持久 owner（逻辑在 single_tenant_flow.go，不走这里的临时
+//     直通）；owner 专属操作（如 API key 轮换）随之可用。直通也不会
+//     触发下面的孤儿空间自动晋升。
 //  3. No membership but the tenant is a strict orphan AND the caller is
 //     authenticating into their own home tenant (i.e. targetTenantID ==
 //     user.TenantID and this is not a cross-tenant switch). This is the
 //     orphan-tenant self-heal path: the registrant becomes Owner of the
 //     tenant their own user record points to. 严格孤儿（B3）：只有空间没有
-//     任何 active 成员时才自愈；仍有 active 成员但零 owner 的降级空间
-//     不再自动补 owner，按 fail-closed 交给超管处理；已有 active owner
-//     的空间同样跳过。一号一空间（T04）：非超管已属于其他空间
+//     任何 active 成员时才自愈；仍有 active 成员但零 owner 的空间仍按
+//     fail-closed 交给超管处理（仅单租户默认空间在外壳开启时按 D56 补
+//     owner，不走这里）；已有 active owner 的空间同样跳过。一号一空间
+//     （T04）：非超管已属于其他空间
 //     （active/invited）时跳过自愈并 fail-closed，不能补成第二个空间的
 //     owner；超管豁免。Any other path (cross-tenant switch, JWT minted
 //     for a foreign tenant, etc.) is intentionally excluded to avoid
@@ -911,11 +958,30 @@ func resolveTenantRole(
 			user.ID, targetTenantID)
 		return types.TenantRoleAdmin, true
 	}
+	// 2.5 单租户默认空间成员校验（A20）：被移出默认空间但 home 仍指向它的
+	// 用户（无可见 active 成员行）不得借 RBAC=false 的 fail-open 拿到 Admin。
+	// 系统管理员已在上方直通；跨租户超管（属性 + 开关）继续走下一分支。
+	if singleTenantDefaultSpaceMemberRequired(cfg, user, targetTenantID) {
+		logger.Warnf(ctx,
+			"[auth] resolveTenantRole default workspace requires visible active membership: user=%s tenant=%d",
+			user.ID, targetTenantID)
+		return "", false
+	}
 	if crossTenantSwitch && user.CanAccessAllTenants {
 		logger.Infof(ctx,
 			"[auth] resolveTenantRole step2 (cross-tenant superuser) -> Admin: user=%s tenant=%d",
 			user.ID, targetTenantID)
 		return types.TenantRoleAdmin, true
+	}
+
+	// 1.5 成员行存在但非 active（suspended/invited）：这不是「没有成员行」，
+	// 既不能走孤儿空间自愈升 Owner，也不能在 RBAC=false 时 fail-open 成
+	// Admin（A9）。直接 fail-closed，由调用方返回 403。
+	if member != nil && member.Status != types.TenantMemberStatusActive {
+		logger.Warnf(ctx,
+			"[auth] resolveTenantRole non-active membership: user=%s tenant=%d status=%s role=%s",
+			user.ID, targetTenantID, member.Status, member.Role)
+		return "", false
 	}
 
 	// 3. 孤儿空间自愈：仅当用户登录的是自己的 home tenant、且该空间是

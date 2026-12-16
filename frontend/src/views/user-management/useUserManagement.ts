@@ -63,6 +63,8 @@ export function useUserManagement() {
   const currentUserId = computed(() => auth.currentUserId)
   const canView = computed(() => capabilities.can('user.view'))
   const isSystemAdmin = computed(() => capabilities.isSystemAdmin)
+  // 单租户外壳开启时不再提供跨空间筛选（空间范围选择器）。
+  const singleTenant = computed(() => capabilities.singleTenant === true)
   // 当前空间内的角色；系统管理员的能力由 isSystemAdmin 旁路，不依赖此值。
   const actorRole = computed<TenantRole | ''>(() => {
     const role = capabilities.role
@@ -106,7 +108,13 @@ export function useUserManagement() {
       })
     }
     entries.push(
-      { key: 'owner', label: t('userManagement.directory.owner'), count: directoryCount('owner') },
+      {
+        key: 'owner',
+        label: singleTenant.value
+          ? t('singleTenant.role.owner')
+          : t('userManagement.directory.owner'),
+        count: directoryCount('owner'),
+      },
       { key: 'admin', label: t('userManagement.directory.admin'), count: directoryCount('admin') },
       { key: 'viewer', label: t('userManagement.directory.viewer'), count: directoryCount('viewer') },
     )
@@ -353,6 +361,7 @@ export function useUserManagement() {
     capabilitiesPending,
     currentUserId,
     isSystemAdmin,
+    singleTenant,
     actorRole,
     ownerCount,
     directoryEntries,

@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/Tencent/WeKnora/internal/application/access"
 	"github.com/Tencent/WeKnora/internal/middleware"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
@@ -226,6 +227,8 @@ func TestExplicitKBBatchReadPropagatesRepositoryFailure(t *testing.T) {
 	r.Use(middleware.ErrorHandler(), func(c *gin.Context) {
 		ctx := types.WithExecutionTenant(c.Request.Context(), 1)
 		ctx = types.WithCaller(ctx, types.Caller{TenantID: 1, UserID: "user", Role: types.TenantRoleAdmin})
+		// 本用例验证批量读的仓储错误透传，不验证 KB 读 ACL；补请求解析器。
+		ctx = access.WithKBReadACL(ctx, sameTenantAllowHandlerACL{})
 		c.Request = c.Request.WithContext(ctx)
 		c.Next()
 	})

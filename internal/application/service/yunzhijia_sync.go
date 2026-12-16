@@ -33,46 +33,31 @@ var (
 )
 
 // YunzhijiaPreviewResult 是管理员预检的只读结果。
+// NewGroupCount / TransferredCount 是本次同步预计会新建的部门组数与调岗人数。
 type YunzhijiaPreviewResult struct {
 	ActiveCount        int                          `json:"active_count"`
 	InactiveCount      int                          `json:"inactive_count"`
 	TenantDefaultCount int                          `json:"tenant_default_count"`
 	TenantHRCount      int                          `json:"tenant_hr_count"`
+	NewGroupCount      int                          `json:"new_group_count"`
+	TransferredCount   int                          `json:"transferred_count"`
 	Anomalies          []types.YunzhijiaSyncAnomaly `json:"anomalies"`
-}
-
-// yzjRunCounters 累计一轮同步的账号动作计数（AC-14）。
-type yzjRunCounters struct {
-	created  int
-	updated  int
-	disabled int
-	migrated int
-}
-
-// add 按生命周期结果累加对应计数，none 不计。
-func (c *yzjRunCounters) add(result types.YunzhijiaAccountResult) {
-	switch result {
-	case types.YunzhijiaAccountResultCreated:
-		c.created++
-	case types.YunzhijiaAccountResultUpdated:
-		c.updated++
-	case types.YunzhijiaAccountResultDisabled:
-		c.disabled++
-	case types.YunzhijiaAccountResultMigrated:
-		c.migrated++
-	}
 }
 
 // YunzhijiaSyncService 编排一轮员工同步或预检。
 type YunzhijiaSyncService struct {
-	cfg           *config.YunzhijiaSSOConfig
-	client        yunzhijia.Client
-	employeeRepo  interfaces.YunzhijiaEmployeeRepository
-	runRepo       interfaces.YunzhijiaSyncRunRepository
-	lifecycle     interfaces.YunzhijiaAccountLifecycle
-	tenantService interfaces.TenantService
-	redis         redis.UniversalClient
-	running       atomic.Bool
+	cfg          *config.YunzhijiaSSOConfig
+	client       yunzhijia.Client
+	employeeRepo interfaces.YunzhijiaEmployeeRepository
+	runRepo      interfaces.YunzhijiaSyncRunRepository
+	lifecycle    interfaces.YunzhijiaAccountLifecycle
+	// singleTenant 只决定员工的目标租户映射（T10）；nil 时走旧映射。
+	singleTenant interfaces.SingleTenantService
+	// permissionGroups 用于只读统计新建组数；nil 时计数为 0（T11）。
+	permissionGroups interfaces.PermissionGroupAdminRepository
+	tenantService    interfaces.TenantService
+	redis            redis.UniversalClient
+	running          atomic.Bool
 }
 
 const (
@@ -96,6 +81,15 @@ func NewYunzhijiaSyncService(
 		runRepo:      runRepo,
 		lifecycle:    lifecycle,
 	}
+}
+
+// WithSingleTenantService 注入单租户外壳开关（T10）。只影响员工的目标租户
+// 映射；权限组写入与开关无关（D41）。
+func (s *YunzhijiaSyncService) WithSingleTenantService(
+	svc interfaces.SingleTenantService,
+) *YunzhijiaSyncService {
+	s.singleTenant = svc
+	return s
 }
 
 // WithTenantService 注入空间服务，供同步前校验配置目标空间存在。
@@ -147,6 +141,8 @@ func (s *YunzhijiaSyncService) run(
 	run.ActiveCount = len(fetched.active)
 	run.InactiveCount = len(fetched.inactive)
 
+	baseline := s.captureSummaryBaseline(ctx, plan.active)
+
 	counters := &yzjRunCounters{}
 	anomalies := append([]types.YunzhijiaSyncAnomaly(nil), plan.anomalies...)
 	for _, employee := range plan.active {
@@ -169,6 +165,7 @@ func (s *YunzhijiaSyncService) run(
 	if err := context.Cause(ctx); err != nil {
 		return s.failRun(ctx, run, err)
 	}
+	s.fillSummaryCounts(ctx, run, baseline, plan.active, counters)
 
 	encoded, err := marshalAnomalies(anomalies)
 	if err != nil {
@@ -232,6 +229,15 @@ func (s *YunzhijiaSyncService) preview(
 			result.TenantDefaultCount++
 		}
 	}
+	// 摘要计数只用于展示：读取失败时记警告、两计数保持 0，
+	// 与 Run 的 B8 同口径，不把整次预检改成失败。
+	newGroups, transferred, err := s.previewSummaryCounts(ctx, plan.active)
+	if err != nil {
+		logger.Warnf(ctx, "[Yunzhijia] 预检摘要计数读取失败，按 0 展示: %v", err)
+	} else {
+		result.NewGroupCount = newGroups
+		result.TransferredCount = transferred
+	}
 
 	encoded, err := marshalAnomalies(plan.anomalies)
 	if err != nil {
@@ -288,10 +294,18 @@ func (s *YunzhijiaSyncService) applyActive(
 		return []types.YunzhijiaSyncAnomaly{blockedSkippedAnomaly(persisted)}
 	}
 	result, err := s.lifecycle.ApplyEmployee(ctx, persisted)
+	// 先计数再记异常：账号已开但后续步骤失败时返回 Created+err，开号数
+	// 不能少算；返回 None 时 add 自然不计（L2）。
+	counters.add(result)
+	// 只有生命周期成功（err=nil）返回 Updated/Migrated 才算调岗候选；组写入
+	// 失败、封禁等不计（L4）。部门是否真的变化由 fillSummaryCounts 叠加判断。
+	if err == nil && (result == types.YunzhijiaAccountResultUpdated ||
+		result == types.YunzhijiaAccountResultMigrated) {
+		counters.markTransferred(employee.OpenID)
+	}
 	if err != nil {
 		return []types.YunzhijiaSyncAnomaly{lifecycleAnomaly(persisted, err)}
 	}
-	counters.add(result)
 	return nil
 }
 

@@ -42,12 +42,14 @@ func TestChunkAllowedForEmbedAllowedKB(t *testing.T) {
 		},
 	)
 	ch := &types.EmbedChannel{ID: "ch-1", TenantID: 5, AgentID: "agent-1"}
+	// T21 起父 KB 必须过读 ACL；本用例只验证结构范围，注入放行解析器。
+	ctx := t21EmbedACLContext(5, allowAllServiceTestACL{})
 
-	if !svc.chunkAllowedForEmbed(context.Background(), ch, &types.Chunk{TenantID: 5, KnowledgeBaseID: "kb-allowed"}) {
+	if !svc.chunkAllowedForEmbed(ctx, ch, &types.Chunk{TenantID: 5, KnowledgeBaseID: "kb-allowed"}) {
 		t.Fatal("chunk in allowed KB should be permitted")
 	}
 
-	chunk, err := svc.EmbedChunk(context.Background(), ch, "chunk-1")
+	chunk, err := svc.EmbedChunk(ctx, ch, "chunk-1")
 	if err != nil {
 		t.Fatalf("EmbedChunk() = %v", err)
 	}
@@ -116,8 +118,10 @@ func TestChunkAllowedForEmbedAllModePermitsInTenant(t *testing.T) {
 		},
 	)
 	ch := &types.EmbedChannel{ID: "ch-1", TenantID: 5, AgentID: "agent-1"}
+	// T21 起 all 模式也必须过父 KB 读 ACL；本用例只验证租户结构，注入放行解析器。
+	ctx := t21EmbedACLContext(5, allowAllServiceTestACL{})
 
-	if !svc.chunkAllowedForEmbed(context.Background(), ch, &types.Chunk{TenantID: 5, KnowledgeBaseID: "kb-any"}) {
-		t.Fatal("all-mode agent should permit in-tenant chunks")
+	if !svc.chunkAllowedForEmbed(ctx, ch, &types.Chunk{TenantID: 5, KnowledgeBaseID: "kb-any"}) {
+		t.Fatal("all-mode agent should permit in-tenant read-authorized chunks")
 	}
 }

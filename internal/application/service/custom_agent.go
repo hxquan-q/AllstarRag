@@ -203,6 +203,16 @@ func (s *customAgentService) ListAgents(ctx context.Context) ([]*types.CustomAge
 		return nil, err
 	}
 
+	// viewer 只保留有效集合内的 agent；admin/owner/系统管理员由 EffectiveAccess
+	// 返回全量。解析器缺失或报错一律上抛，绝不回退为未过滤列表（AC-29/D41）。
+	allAgents, err = access.FilterReadableAgents(ctx, allAgents)
+	if err != nil {
+		logger.ErrorWithFields(ctx, err, map[string]interface{}{
+			"tenant_id": tenantID,
+		})
+		return nil, err
+	}
+
 	// Track which built-in agents exist in database
 	builtinInDB := make(map[string]bool)
 	for _, agent := range allAgents {
@@ -589,6 +599,15 @@ func (s *customAgentService) getSuggestedQuestions(
 	agent, err := s.GetAgentByID(ctx, agentID)
 	if err != nil {
 		return nil, err
+	}
+	// T21/AC-27：建议问题属 agent 使用路径。未授权按不存在拒绝；
+	// 解析器缺失/报错同样拒绝（AC-29/D41）。
+	allowed, aclErr := access.CheckAgentRead(ctx, agent.ID, agent.TenantID)
+	if aclErr != nil {
+		return nil, aclErr
+	}
+	if !allowed {
+		return nil, ErrAgentNotFound
 	}
 
 	var curated []types.SuggestedQuestion

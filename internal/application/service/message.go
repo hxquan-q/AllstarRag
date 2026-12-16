@@ -732,7 +732,8 @@ func (s *messageService) vectorSearchViaKB(ctx context.Context, params *types.Me
 		DisableKeywordsMatch: true, // We handle keyword search separately on the messages table
 	}
 
-	kbResults, err := s.kbService.HybridSearch(ctx, cfg.KnowledgeBaseID, searchParams)
+	kbResults, err := s.kbService.HybridSearch(
+		withChatHistoryKBGrant(ctx, cfg), cfg.KnowledgeBaseID, searchParams)
 	if err != nil {
 		return nil, fmt.Errorf("KB hybrid search failed: %w", err)
 	}

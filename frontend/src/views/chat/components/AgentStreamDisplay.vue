@@ -253,7 +253,7 @@
                     <div class="results-summary-text" v-html="getKnowledgeChunksSummary(event.tool_data)"></div>
                   </div>
 
-                  <OpenPageCard v-if="showPageLinkInStep(event)" :link="event.tool_data" />
+                  <OpenPageCard v-if="showPageLinkInStep(event)" :link="event.tool_data" :single-tenant="authStore.singleTenant" />
                   <PageEditCard v-if="showPageEditInStep(event)" :fill="event.tool_data" :tool-call-id="event.tool_call_id" />
                   <div v-if="isPageReadEvent(event)" class="search-results-summary-fixed">
                     <div class="results-summary-text">{{ t('agentStream.pageAccess.viewed', { location: event.tool_data.location }) }}</div>
@@ -494,7 +494,7 @@
               </div>
               <div v-if="event === pinnedAnswerEvent && (pinnedPageLinks.length > 0 || pinnedPageEdits.length > 0)"
                 class="answer-page-links">
-                <OpenPageCard v-for="link in pinnedPageLinks" :key="link.tool_call_id" :link="link.tool_data" />
+                <OpenPageCard v-for="link in pinnedPageLinks" :key="link.tool_call_id" :link="link.tool_data" :single-tenant="authStore.singleTenant" />
                 <PageEditCard v-for="edit in pinnedPageEdits" :key="edit.tool_call_id" :fill="edit.tool_data"
                   :tool-call-id="edit.tool_call_id" />
               </div>
@@ -656,7 +656,7 @@
                   <div class="results-summary-text" v-html="getKnowledgeChunksSummary(event.tool_data)"></div>
                 </div>
 
-                <OpenPageCard v-if="showPageLinkInStep(event)" :link="event.tool_data" />
+                <OpenPageCard v-if="showPageLinkInStep(event)" :link="event.tool_data" :single-tenant="authStore.singleTenant" />
                 <PageEditCard v-if="showPageEditInStep(event)" :fill="event.tool_data" :tool-call-id="event.tool_call_id" />
                 <div v-if="isPageReadEvent(event)" class="search-results-summary-fixed">
                   <div class="results-summary-text">{{ t('agentStream.pageAccess.viewed', { location: event.tool_data.location }) }}</div>

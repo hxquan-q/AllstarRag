@@ -346,12 +346,16 @@ type CurrentUserCapabilities struct {
 }
 
 // CurrentUserData is the data object of GET /auth/me.
+//
+// single_tenant（A16）是单租户外壳的有效开关投影，前端据此判定受限会话
+// 是否停在邀请引导页；关闭外壳时为 false。
 type CurrentUserData struct {
 	User               types.UserInfo          `json:"user"`
 	PreferenceDefaults PreferenceDefaults      `json:"preference_defaults"`
 	Tenant             *dto.TenantResponse     `json:"tenant"`
 	Memberships        []types.Membership      `json:"memberships"`
 	TenantRequired     bool                    `json:"tenant_required"`
+	SingleTenant       bool                    `json:"single_tenant"`
 	Capabilities       CurrentUserCapabilities `json:"capabilities"`
 }
 
