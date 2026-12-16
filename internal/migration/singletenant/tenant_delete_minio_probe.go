@@ -46,12 +46,6 @@ type minioProbeOutcome struct {
 	Err    error
 }
 
-// probeMinioStoreReadOnly 对单个 store 做一次只读 ListObjects（maxKeys=1，
-// 前缀 <tenant>/）；认证失败、bucket 不存在、连接失败都返回带空间/bucket/来源的错误。
-func probeMinioStoreReadOnly(ctx context.Context, tenantID uint64, store objectStoreConfig) error {
-	return probeMinioStoreOutcome(ctx, tenantID, store).Err
-}
-
 // probeMinioStoreOutcome 执行只读探测并区分失败类别，供逐 store 结果行输出 reason。
 func probeMinioStoreOutcome(
 	ctx context.Context, tenantID uint64, store objectStoreConfig,
