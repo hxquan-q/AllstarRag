@@ -84,10 +84,13 @@ test('M1 保存绑定中切组：两个 PUT 都用 A 的 group id 与 A 的勾�
   vm.localKnowledgeBaseIds = ['kb1']
   await flush()
 
-  const save = renderFrom(EDITOR_RENDER, vm)
-    .filter((node) => node.type === 't-button')
-    .find((node) => texts(node).includes('userManagement.permissionGroups.bindings.save'))!
-  save.props!.onClick()
+  // 新弹窗把保存按钮改为 t-dialog 的 confirm-btn 属性，确认入口是 onConfirm。
+  const dialog = find(renderFrom(EDITOR_RENDER, vm), 't-dialog')
+  assert.ok(dialog, '编辑器根节点必须是 t-dialog 弹窗')
+  const confirmBtn = (dialog!.props!.confirmBtn ?? dialog!.props!['confirm-btn']) as any
+  assert.equal(confirmBtn?.content, 'userManagement.permissionGroups.bindings.save',
+    '保存按钮文案走 t-dialog confirm-btn')
+  dialog!.props!.onConfirm()
   await flush()
   assert.equal(vm.saving, true, '第一个 PUT 挂起时 saving=true')
 

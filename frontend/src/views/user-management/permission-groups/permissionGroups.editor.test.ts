@@ -309,9 +309,14 @@ test('agent/KB 绑定保存 PUT 改动类别；全员组同样可编辑绑定（
     await flush()
     assert.deepEqual([...vm.localAgentIds], ['a1', 'a2'])
 
-    const save = nodes.filter((node) => node.type === 't-button')
-      .find((node) => texts(node).includes('userManagement.permissionGroups.bindings.save'))!
-    save.props!.onClick()
+    // 新弹窗把保存按钮改为 t-dialog 的 confirm-btn 属性，确认入口是 onConfirm。
+    const dialog = find(nodes, 't-dialog')
+    assert.ok(dialog, '编辑器根节点必须是 t-dialog 弹窗')
+    const confirmBtn = (dialog!.props!.confirmBtn ?? dialog!.props!['confirm-btn']) as any
+    assert.equal(confirmBtn?.content, 'userManagement.permissionGroups.bindings.save',
+      '保存按钮文案走 t-dialog confirm-btn')
+    assert.ok(dialog!.props!.onConfirm, '保存必须挂到 t-dialog onConfirm')
+    dialog!.props!.onConfirm()
     await flush(); await flush()
     assert.deepEqual(plain(calls.agents), [[7, group.id, ['a1', 'a2']]], `${group.id} 保存 agent 全量`)
     assert.deepEqual(plain(calls.kbs), [[7, group.id, ['kb1', 'kb-new']]], `${group.id} 保存 KB 全量`)
@@ -324,6 +329,7 @@ test('部门组成员保存调用成员覆盖接口；无改动保存不提交�
   const memberCalls: any[] = []
   const agentCalls: any[] = []
   const kbCalls: any[] = []
+  const savedPayloads: any[] = []
   const api = {
     replacePermissionGroupMembers: async (...args: any[]) => { memberCalls.push(args); return {} },
     replacePermissionGroupAgents: async (...args: any[]) => { agentCalls.push(args); return {} },
@@ -336,6 +342,7 @@ test('部门组成员保存调用成员覆盖接口；无改动保存不提交�
     './permissionGroupErrors': { resolvePermissionGroupError: () => 'resolved' },
   }, {
     group: deptGroup, tenantId: 7, agentOptions: [], knowledgeBaseOptions: [],
+    onSaved: (payload: any) => savedPayloads.push(payload),
   })
 
   await vm.saveMembers(['u1', 'u3'])
@@ -343,12 +350,20 @@ test('部门组成员保存调用成员覆盖接口；无改动保存不提交�
 
   // C-L2：没有任何用户改动时点击保存，不得对 agent / KB 发任何 PUT。
   // 实现提示成功或静默 no-op 均可，这里只锁“零 PUT”，不锁 toast 文案。
+  // 新弹窗的保存入口是 t-dialog 的 confirm-btn / onConfirm。
   const nodes = renderFrom(EDITOR_RENDER, vm)
-  const save = nodes.filter((node) => node.type === 't-button')
-    .find((node) => texts(node).includes('userManagement.permissionGroups.bindings.save'))!
-  assert.ok(save, '保存按钮必须存在')
-  save.props!.onClick()
+  const dialog = find(nodes, 't-dialog')
+  assert.ok(dialog, '编辑器根节点必须是 t-dialog 弹窗')
+  const confirmBtn = (dialog!.props!.confirmBtn ?? dialog!.props!['confirm-btn']) as any
+  assert.equal(confirmBtn?.content, 'userManagement.permissionGroups.bindings.save',
+    '保存按钮文案走 t-dialog confirm-btn')
+  assert.ok(dialog!.props!.onConfirm, '保存必须挂到 t-dialog onConfirm')
+  dialog!.props!.onConfirm()
   await flush(); await flush()
   assert.deepEqual(agentCalls, [], '无改动保存不得 PUT agent')
   assert.deepEqual(kbCalls, [], '无改动保存不得 PUT KB')
+  assert.deepEqual(plain(savedPayloads), [
+    { ok: false, close: false },
+    { ok: true, close: true, remainingDirty: false },
+  ], '成员保存只刷新不关窗（ok:false）；无改动点保存通知父层可关闭并刷新（零 PUT）')
 })
