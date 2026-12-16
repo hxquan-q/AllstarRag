@@ -104,9 +104,11 @@ const props = withDefaults(defineProps<{
 })
 
 const emit = defineEmits<{
-  // ok=true 仅用于绑定保存成功（父层关闭弹窗）；ok=false 表示只刷新列表、
-  // 保持弹窗打开（绑定保存失败或成员保存成功）。
-  saved: [payload: { ok: boolean }]
+  // ok=true 表示绑定保存成功；ok=false 表示只刷新列表、保持弹窗打开
+  // （绑定保存失败或成员保存成功）。close 才是父层关闭弹窗的依据：
+  // 保存成功但保存期间又有新勾选（remainingDirty）或已切到别的组时
+  // close=false，父层刷新列表但保留弹窗与未保存草稿（UI-37C1）。
+  saved: [payload: { ok: boolean; close: boolean; remainingDirty?: boolean }]
   close: []
 }>()
 
@@ -202,7 +204,7 @@ async function saveBindings() {
   // 没有任何用户改动时直接返回，不对 agent / KB 发任何 PUT（C-L2）；
   // 弹窗内点保存视为完成，通知父层关闭并刷新。
   if (!agentDirty.value && !kbDirty.value) {
-    emit('saved', { ok: true })
+    emit('saved', { ok: true, close: true, remainingDirty: false })
     return
   }
   // 首个 await 前快照：保存中切组时，两次 PUT 都必须落在开始时选中的组与
@@ -239,12 +241,17 @@ async function saveBindings() {
       }
     }
     MessagePlugin.success(t('userManagement.permissionGroups.bindings.saveSuccess'))
-    emit('saved', { ok: true })
+    // 保存期间用户仍可继续编辑：只有仍是发起保存的同一组、且 agent/KB
+    // 两类都没有剩余未提交勾选时，才通知父层关闭弹窗；否则只刷新列表，
+    // 保持弹窗打开以保留保存期间新增的勾选（UI-37C1）。
+    const remainingDirty = agentDirty.value || kbDirty.value
+    const sameGroup = props.group.id === groupId
+    emit('saved', { ok: true, close: sameGroup && !remainingDirty, remainingDirty })
   } catch (error) {
     MessagePlugin.error(resolvePermissionGroupError(error))
     // 第一个请求可能已生效；本地勾选保留，方便用户核对后重试。
     // ok=false 让父层只刷新列表、保持弹窗与草稿（L4）。
-    emit('saved', { ok: false })
+    emit('saved', { ok: false, close: false })
   } finally {
     saving.value = false
   }
@@ -262,7 +269,7 @@ async function saveMembers(memberIds: string[]) {
     MessagePlugin.success(t('userManagement.permissionGroups.toasts.membersSaved'))
     memberDialogVisible.value = false
     // 成员保存成功只刷新列表，不关闭绑定弹窗（保留绑定未保存草稿）。
-    emit('saved', { ok: false })
+    emit('saved', { ok: false, close: false })
   } catch (error) {
     MessagePlugin.error(resolvePermissionGroupError(error))
   } finally {

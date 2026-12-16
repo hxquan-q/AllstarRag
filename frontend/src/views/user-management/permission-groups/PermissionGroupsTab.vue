@@ -194,10 +194,12 @@ function closeEditor() {
   selectedId.value = null
 }
 
-// 编辑器保存（绑定或成员）：总是刷新列表；仅绑定保存成功（ok=true）
-// 才关闭弹窗。失败或成员保存（ok=false）保持弹窗与本地草稿（L4/L5）。
-async function onEditorSaved(payload?: { ok: boolean }) {
-  if (payload?.ok === true) closeEditor()
+// 编辑器保存（绑定或成员）：总是刷新列表；仅绑定保存成功且允许关闭
+// （ok=true 且 close 不为 false）才关闭弹窗。保存期间又有新勾选或已切组时
+// 编辑器会传 close=false：刷新列表但保持弹窗与本地草稿（UI-37C1）；失败或
+// 成员保存（ok=false）同样保持弹窗（L4/L5）。
+async function onEditorSaved(payload?: { ok: boolean; close?: boolean }) {
+  if (payload?.ok === true && payload.close !== false) closeEditor()
   await load()
 }
 
