@@ -251,7 +251,7 @@
           {{ $t('tenantInvitation.pendingEmpty') }}
         </div>
         <div v-else class="data-table-shell data-table-shell--with-footer pending-invitations-table">
-          <div ref="invitationsScrollRef" class="data-table-shell__scroll">
+          <div class="data-table-shell__scroll">
             <t-table row-key="id" :data="invitations" :columns="invitationColumns" size="medium" hover>
               <template #invitee="{ row }">
                 <div class="member-cell">
@@ -359,7 +359,7 @@
             " />
         </div>
         <div v-else class="data-table-shell data-table-shell--with-footer">
-          <div ref="membersScrollRef" class="data-table-shell__scroll">
+          <div class="data-table-shell__scroll">
             <t-table row-key="user_id" :data="members" :columns="columns" size="medium" hover :loading="loading">
               <template #member="{ row }">
                 <div class="member-cell">
@@ -574,7 +574,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onUnmounted, reactive, ref, watch, type Ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onUnmounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { MessagePlugin } from 'tdesign-vue-next'
 import SettingDrawer from '@/components/settings/SettingDrawer.vue'
@@ -727,24 +727,6 @@ const membersPageSize = ref(DEFAULT_MEMBERS_PAGE_SIZE)
 const invitationsTotal = ref(0)
 const invitationsPage = ref(1)
 const invitationsPageSize = ref(20)
-
-/** 成员表/邀请表的滚动容器：翻页、改每页条数、搜索应用后滚回顶部。 */
-const membersScrollRef = ref<HTMLElement | null>(null)
-const invitationsScrollRef = ref<HTMLElement | null>(null)
-const membersScrollKey = ref('')
-const invitationsScrollKey = ref('')
-
-function resetTableScrollTop(
-  scrollRef: Ref<HTMLElement | null>,
-  renderedKey: Ref<string>,
-  nextKey: string,
-) {
-  if (renderedKey.value === nextKey) return
-  renderedKey.value = nextKey
-  void nextTick(() => {
-    if (scrollRef.value) scrollRef.value.scrollTop = 0
-  })
-}
 
 /** 历次分页载荷里见过的成员展示字段，补齐审计表里不在当前页的 user id */
 const memberDisplayByUserId = reactive<Record<string, { username?: string; email?: string }>>({})
@@ -1079,11 +1061,6 @@ async function loadMembers() {
         membersPageSize.value = resp.data.page_size
       }
       rememberMembersForAudit(members.value)
-      resetTableScrollTop(
-        membersScrollRef,
-        membersScrollKey,
-        `${tenantId}|${membersPage.value}|${membersPageSize.value}|${query}`,
-      )
     } else {
       error.value = resp.message || t('tenantMember.errors.generic')
     }
@@ -1198,11 +1175,6 @@ async function loadInvitations() {
       if (typeof resp.data.page_size === 'number' && resp.data.page_size > 0) {
         invitationsPageSize.value = resp.data.page_size
       }
-      resetTableScrollTop(
-        invitationsScrollRef,
-        invitationsScrollKey,
-        `${activeTenantId.value}|${invitationsPage.value}|${invitationsPageSize.value}`,
-      )
     } else {
       invitationsError.value = resp.message || t('tenantInvitation.errors.generic')
     }
@@ -1876,39 +1848,20 @@ watch(
 .members-tab-layout {
   flex: 1;
   min-height: 0;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
+  overflow: auto;
   padding: 16px 0 32px;
-
-  > .pending-invitations-section,
-  > .members-list-wrap {
-    flex: 1;
-    min-height: 0;
-  }
-
-  > .members-list-wrap > .data-table-shell,
-  > .pending-invitations-section > .pending-invitations-table {
-    flex: 1;
-    min-height: 0;
-  }
 }
 
-/* 带子分页的卡片：卡片占满剩余高度，表头与表体在卡片内滚动，页脚固定在卡片底部，
-   避免分页条被卷入或对齐错位。双类选择器用于盖过根上 .data-table-shell 的 overflow-x: auto */
+/* 带子分页的卡片：仅在表格主体上横向滚动，页脚不参与滚动，避免分页条被卷入或对齐错位。
+   双类选择器用于盖过根上 .data-table-shell 的 overflow-x: auto */
 .data-table-shell.data-table-shell--with-footer {
   display: flex;
   flex-direction: column;
-  flex: 1;
-  min-height: 0;
   overflow: hidden;
 
   >.data-table-shell__scroll {
-    flex: 1;
-    min-height: 0;
-    min-width: 0;
     overflow-x: auto;
-    overflow-y: auto;
+    min-width: 0;
   }
 
   >.data-table-shell__pager {
@@ -1940,10 +1893,7 @@ watch(
 .members-list-wrap {
   display: flex;
   flex-direction: column;
-  flex: 1;
-  min-height: 0;
   gap: 10px;
-  overflow: hidden;
 }
 
 .members-tabbar {
@@ -2361,10 +2311,7 @@ watch(
 .pending-invitations-section {
   display: flex;
   flex-direction: column;
-  flex: 1;
-  min-height: 0;
   gap: 12px;
-  overflow: hidden;
 
   .pending-invitations-desc {
     font-size: var(--app-text-sm);

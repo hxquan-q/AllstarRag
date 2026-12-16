@@ -20,7 +20,7 @@
     </div>
 
     <template v-else>
-      <div class="user-table__scroll">
+      <div ref="scrollRef" class="user-table__scroll">
         <t-table
           row-key="user_id"
           table-layout="fixed"
@@ -99,7 +99,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { TenantRole } from '@/api/tenant/members'
 import type { UserManagementListScope } from '@/api/user-management'
@@ -149,8 +149,13 @@ const props = withDefaults(
     canResetPassword?: boolean
     /** 单租户外壳：owner 角色显示「拥有者」；由页面壳按能力投影传入。 */
     singleTenant?: boolean
+    /**
+     * 最近一次已接受列表的键（租户/目录/视图/页码/每页条数/搜索词）。
+     * 键变化后滚回顶部；不变（同键重载）则保留用户当前滚动位置。
+     */
+    listKey?: string
   }>(),
-  { scope: 'current', canResetPassword: false, singleTenant: false },
+  { scope: 'current', canResetPassword: false, singleTenant: false, listKey: '' },
 )
 
 const emit = defineEmits<{
@@ -182,6 +187,18 @@ const currentPageSize = computed({
   get: () => props.pageSize,
   set: (value: number) => emit('update:pageSize', value),
 })
+
+const scrollRef = ref<HTMLElement | null>(null)
+// 只有父层记录的新列表键变化（已接受响应）才回顶；失败响应、旧序号响应
+// 与同键重载不会更新 listKey，因此不会误复位。
+watch(
+  () => props.listKey,
+  () => {
+    void nextTick(() => {
+      if (scrollRef.value) scrollRef.value.scrollTop = 0
+    })
+  },
+)
 
 // 角色下拉的展示值：admin 与后端角色一一对应；迁移残留的 contributor 行
 // 已按普通管理员归并显示，选值统一落到 admin。走到这里的角色只会是
@@ -269,6 +286,7 @@ function onRoleChange(row: UserRow, value: unknown) {
   display: flex;
   flex-direction: column;
   flex: 1;
+  min-width: 0;
   min-height: 0;
   gap: 12px;
 }
@@ -286,10 +304,12 @@ function onRoleChange(row: UserRow, value: unknown) {
 
 .user-table__scroll {
   flex: 1;
+  min-width: 0;
   min-height: 0;
-  overflow: visible;
+  overflow-x: auto;
+  overflow-y: auto;
 
-  // 表头吸顶：整页只有设置弹窗一层滚动，表头在滚动时保持可见。
+  // 表头吸顶：表头与表体在卡片内同一滚动区，表头在滚动时保持可见。
   :deep(.t-table thead th) {
     position: sticky;
     top: 0;
@@ -306,8 +326,13 @@ function onRoleChange(row: UserRow, value: unknown) {
   color: var(--td-text-color-primary);
 }
 
+// 分页条不参与收缩，固定在卡片底部始终可见。
 .user-table__pager {
   display: flex;
+  flex: 0 0 auto;
+  flex-shrink: 0;
   justify-content: flex-end;
+  min-width: 0;
+  overflow-x: auto;
 }
 </style>

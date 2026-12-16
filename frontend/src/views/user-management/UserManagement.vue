@@ -78,6 +78,7 @@
           :scope="scope"
           :can-reset-password="canResetPassword"
           :single-tenant="singleTenant"
+          :list-key="acceptedListKey"
           @change="onPageChange"
           @retry="load"
           @change-role="onChangeRole"
@@ -107,6 +108,7 @@
           v-if="canSeeOperations && activeTab === 'operations'"
           :tenant-id="tenantId"
           :single-tenant="singleTenant"
+          class="user-management__operations"
         />
       </KeepAlive>
 
@@ -205,6 +207,7 @@ const {
   loading,
   error,
   tenantId,
+  acceptedListKey,
   load,
   reload,
   loadTransferCandidates,
@@ -315,11 +318,14 @@ async function onRevokeSystemAdmin(row: UserRow) {
 .user-management {
   display: flex;
   flex-direction: column;
+  box-sizing: border-box;
   gap: 12px;
   height: 100%;
   min-height: 0;
   padding: 16px 20px;
-  overflow-y: auto;
+  // 高度链由设置弹窗的 .section 给定；页面自身不再整页滚动，
+  // 滚动只发生在成员表 .user-table__scroll 或各 Tab 面板内部。
+  overflow: hidden;
   background: var(--td-bg-color-container);
 }
 
@@ -329,12 +335,16 @@ async function onRevokeSystemAdmin(row: UserRow) {
   flex-wrap: wrap;
   align-items: center;
   gap: 12px 16px;
+  min-width: 0;
 }
 
 .user-management__toolbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 12px;
+  min-width: 0;
+  max-width: 100%;
   margin-left: auto;
 }
 
@@ -356,7 +366,9 @@ async function onRevokeSystemAdmin(row: UserRow) {
   display: flex;
   flex: 1;
   gap: 16px;
+  min-width: 0;
   min-height: 0;
+  overflow: hidden;
 }
 
 .user-management__content {
@@ -366,17 +378,49 @@ async function onRevokeSystemAdmin(row: UserRow) {
   gap: 12px;
   min-width: 0;
   min-height: 0;
+  overflow: hidden;
 }
 
-// 同步面板按自然高度展开，不参与 flex 压缩；超出时随页面一起滚动。
+// 操作记录面板自己占满剩余高度并在内部纵向滚动。
+.user-management__operations {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+// 同步面板占满剩余高度，内部自然高度超出时自行滚动。
 .user-management__sync {
-  flex: 0 0 auto;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
   padding-bottom: 8px;
 }
 
-// 权限组面板同样按自然高度展开，由面板内部自行滚动/换行。
-.user-management__permission-groups {
-  flex: 0 0 auto;
+// 权限组面板自身根规则是 flex: 0 0 auto，这里用更高优先级让它在
+// 用户管理剩余高度内滚动（面板内部布局与逻辑不变）。
+.user-management .user-management__permission-groups.pg-tab {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+@media (max-width: 720px) {
+  .user-management {
+    padding: 12px;
+  }
+
+  .user-management__body {
+    flex-direction: column;
+  }
+
+  .user-management__body :deep(.role-directory) {
+    box-sizing: border-box;
+    flex: 0 0 auto;
+    width: 100%;
+    max-height: 40%;
+  }
 }
 
 .user-management__tabs {

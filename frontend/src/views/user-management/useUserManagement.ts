@@ -58,6 +58,11 @@ export function useUserManagement() {
   const loading = ref(false)
   const error = ref('')
   const initialized = ref(false)
+  /**
+   * 最近一次「已接受成功响应」的列表键：租户/目录/空间视图/页码/每页条数/搜索词。
+   * 旧响应与错误响应不更新它，同键重载键不变；UserTable 据此决定是否回顶。
+   */
+  const acceptedListKey = ref('')
 
   const tenantId = computed(() => auth.effectiveTenantId)
   const currentUserId = computed(() => auth.currentUserId)
@@ -203,9 +208,22 @@ export function useUserManagement() {
     }
   }
 
+  /** 当前请求对应的列表键（在发请求前取快照，避免响应回来时已被新输入改掉）。 */
+  function currentListKey(): string {
+    return [
+      tenantId.value ?? '',
+      selectedRole.value,
+      scope.value,
+      page.value,
+      pageSize.value,
+      searchQuery.value.trim(),
+    ].join('|')
+  }
+
   async function load() {
     if (!canView.value) return
     const currentSeq = ++requestSeq
+    const requestKey = currentListKey()
     loading.value = true
     error.value = ''
     try {
@@ -221,6 +239,7 @@ export function useUserManagement() {
         if (currentTenantId == null) {
           rows.value = []
           total.value = 0
+          acceptedListKey.value = requestKey
           return
         }
         const result = await fetchDirectoryList(currentTenantId)
@@ -233,6 +252,8 @@ export function useUserManagement() {
         // 仅 scope=all 响应带该键；其他视图不渲染无空间目录，0 无副作用。
         noMembershipCount.value = result.noMembershipCount ?? 0
       }
+      // 只在这里记录已接受列表键：旧序号响应与 catch 错误分支都不会走到。
+      acceptedListKey.value = requestKey
       initialized.value = true
     } catch (loadError) {
       if (currentSeq !== requestSeq) return
@@ -376,6 +397,7 @@ export function useUserManagement() {
     loading,
     error,
     initialized,
+    acceptedListKey,
     load,
     reload,
     loadTransferCandidates,
