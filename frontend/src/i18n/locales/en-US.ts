@@ -9569,6 +9569,8 @@ export default {
         empty: 'No members',
       },
       bindings: {
+        dialogTitle: 'Edit bindings',
+        dialogCancel: 'Cancel',
         agentsTitle: 'Bound agents',
         builtinUnavailable: 'Available by default; access cannot be revoked here.',
         knowledgeBasesTitle: 'Bound knowledge bases',

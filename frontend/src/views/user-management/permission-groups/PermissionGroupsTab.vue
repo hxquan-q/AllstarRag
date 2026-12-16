@@ -51,14 +51,6 @@
         v-else
         :description="t('userManagement.permissionGroups.searchEmpty')"
       />
-      <PermissionGroupEditor
-        v-if="selectedGroup"
-        :group="selectedGroup"
-        :tenant-id="tenantId"
-        :agentOptions="agentOptions"
-        :knowledgeBaseOptions="knowledgeBaseOptions"
-        @saved="load"
-      />
     </template>
 
     <t-divider>{{ t('userManagement.permissionGroups.grants.title') }}</t-divider>
@@ -66,6 +58,18 @@
       :tenant-id="tenantId"
       :agentOptions="agentOptions"
       :knowledgeBaseOptions="knowledgeBaseOptions"
+    />
+
+    <!-- 编辑绑定弹窗挂在 Tab 根部，不随列表区隐藏而卸载：重拉失败保留弹窗与草稿（L5）。 -->
+    <PermissionGroupEditor
+      v-if="selectedGroup && editorVisible"
+      :visible="editorVisible"
+      :group="selectedGroup"
+      :tenant-id="tenantId"
+      :agentOptions="agentOptions"
+      :knowledgeBaseOptions="knowledgeBaseOptions"
+      @saved="onEditorSaved"
+      @close="closeEditor"
     />
 
     <PermissionGroupFormDialog
@@ -107,6 +111,7 @@ const query = ref('')
 const loading = ref(false)
 const loadError = ref('')
 const selectedId = ref<string | null>(null)
+const editorVisible = ref(false)
 const agentOptions = ref<ResourceOption[]>([])
 const knowledgeBaseOptions = ref<ResourceOption[]>([])
 const resourcesError = ref(false)
@@ -144,6 +149,7 @@ async function load() {
     groups.value = list
     if (selectedId.value && !groups.value.some((group) => group.id === selectedId.value)) {
       selectedId.value = null
+      editorVisible.value = false
     }
   } catch (error) {
     if (seq !== loadSeq) return
@@ -180,6 +186,19 @@ async function loadResources() {
 
 function selectGroup(group: PermissionGroupDetail) {
   selectedId.value = group.id
+  editorVisible.value = true
+}
+
+function closeEditor() {
+  editorVisible.value = false
+  selectedId.value = null
+}
+
+// 编辑器保存（绑定或成员）：总是刷新列表；仅绑定保存成功（ok=true）
+// 才关闭弹窗。失败或成员保存（ok=false）保持弹窗与本地草稿（L4/L5）。
+async function onEditorSaved(payload?: { ok: boolean }) {
+  if (payload?.ok === true) closeEditor()
+  await load()
 }
 
 function openCreate() {
@@ -217,6 +236,7 @@ watch(
   () => props.tenantId,
   () => {
     selectedId.value = null
+    editorVisible.value = false
     void load()
     void loadResources()
   },

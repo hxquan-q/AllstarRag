@@ -9563,6 +9563,8 @@ export default {
         empty: 'メンバーはいません',
       },
       bindings: {
+        dialogTitle: 'バインドを編集',
+        dialogCancel: 'キャンセル',
         agentsTitle: 'バインド済み agent',
         builtinUnavailable: '既定で利用可能です。ここでは権限を取り消せません。',
         knowledgeBasesTitle: 'バインド済みナレッジベース',

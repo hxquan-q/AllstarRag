@@ -1,62 +1,71 @@
 <template>
-  <section class="pg-editor">
-    <header class="pg-editor__header">
-      <div class="pg-editor__title">
-        <h3>{{ group.name }}</h3>
-        <t-tag size="small" variant="light" :theme="group.is_all_members ? 'primary' : 'default'">
-          {{ group.is_all_members
-            ? t('userManagement.permissionGroups.types.allMembers')
-            : t('userManagement.permissionGroups.types.department') }}
-        </t-tag>
-      </div>
-      <span v-if="!group.is_all_members" class="pg-editor__muted">
-        {{ t('userManagement.permissionGroups.columns.departmentKey') }}：{{ group.department_key || '—' }}
-      </span>
-    </header>
-
-    <t-alert
-      v-if="group.is_all_members"
-      theme="info"
-      :message="t('userManagement.permissionGroups.warnings.allMembersMembers')"
-    />
-    <template v-else>
-      <t-alert theme="warning" :message="t('userManagement.permissionGroups.warnings.departmentMembers')" />
-      <div class="pg-editor__members">
-        <span>
-          {{ t('userManagement.permissionGroups.members.title') }}：
-          {{ t('userManagement.permissionGroups.members.count', { count: group.member_count }) }}
+  <t-dialog
+    :visible="visible"
+    width="720px"
+    placement="center"
+    dialog-class-name="pg-editor-dialog"
+    :header="t('userManagement.permissionGroups.bindings.dialogTitle')"
+    :confirm-btn="{ content: t('userManagement.permissionGroups.bindings.save'), loading: saving }"
+    :cancel-btn="{ content: t('userManagement.permissionGroups.bindings.dialogCancel'), disabled: saving }"
+    :close-btn="!saving"
+    :close-on-overlay-click="!saving"
+    :close-on-esc-keydown="!saving"
+    @update:visible="onVisibleUpdate"
+    @confirm="saveBindings"
+  >
+    <div class="pg-editor">
+      <header class="pg-editor__header">
+        <div class="pg-editor__title">
+          <h3>{{ group.name }}</h3>
+          <t-tag size="small" variant="light" :theme="group.is_all_members ? 'primary' : 'default'">
+            {{ group.is_all_members
+              ? t('userManagement.permissionGroups.types.allMembers')
+              : t('userManagement.permissionGroups.types.department') }}
+          </t-tag>
+        </div>
+        <span v-if="!group.is_all_members" class="pg-editor__muted">
+          {{ t('userManagement.permissionGroups.columns.departmentKey') }}：{{ group.department_key || '—' }}
         </span>
-        <t-button size="small" variant="outline" @click="memberDialogVisible = true">
-          {{ t('userManagement.permissionGroups.members.manage') }}
-        </t-button>
-      </div>
-    </template>
+      </header>
 
-    <div class="pg-editor__bindings">
-      <div class="pg-editor__binding">
-        <h4>{{ t('userManagement.permissionGroups.bindings.agentsTitle') }}</h4>
-        <ResourceMultiSelect
-          v-model="localAgentIds"
-          :options="agentOptions"
-          :search-placeholder="t('userManagement.permissionGroups.bindings.searchPlaceholder')"
-          :empty-text="t('userManagement.permissionGroups.bindings.empty')"
-        />
-      </div>
-      <div class="pg-editor__binding">
-        <h4>{{ t('userManagement.permissionGroups.bindings.knowledgeBasesTitle') }}</h4>
-        <ResourceMultiSelect
-          v-model="localKnowledgeBaseIds"
-          :options="knowledgeBaseOptions"
-          :search-placeholder="t('userManagement.permissionGroups.bindings.searchPlaceholder')"
-          :empty-text="t('userManagement.permissionGroups.bindings.empty')"
-        />
-      </div>
-    </div>
+      <t-alert
+        v-if="group.is_all_members"
+        theme="info"
+        :message="t('userManagement.permissionGroups.warnings.allMembersMembers')"
+      />
+      <template v-else>
+        <t-alert theme="warning" :message="t('userManagement.permissionGroups.warnings.departmentMembers')" />
+        <div class="pg-editor__members">
+          <span>
+            {{ t('userManagement.permissionGroups.members.title') }}：
+            {{ t('userManagement.permissionGroups.members.count', { count: group.member_count }) }}
+          </span>
+          <t-button size="small" variant="outline" @click="memberDialogVisible = true">
+            {{ t('userManagement.permissionGroups.members.manage') }}
+          </t-button>
+        </div>
+      </template>
 
-    <div class="pg-editor__footer">
-      <t-button theme="primary" :loading="saving" @click="saveBindings">
-        {{ t('userManagement.permissionGroups.bindings.save') }}
-      </t-button>
+      <div class="pg-editor__bindings">
+        <div class="pg-editor__binding">
+          <h4>{{ t('userManagement.permissionGroups.bindings.agentsTitle') }}</h4>
+          <ResourceMultiSelect
+            v-model="localAgentIds"
+            :options="agentOptions"
+            :search-placeholder="t('userManagement.permissionGroups.bindings.searchPlaceholder')"
+            :empty-text="t('userManagement.permissionGroups.bindings.empty')"
+          />
+        </div>
+        <div class="pg-editor__binding">
+          <h4>{{ t('userManagement.permissionGroups.bindings.knowledgeBasesTitle') }}</h4>
+          <ResourceMultiSelect
+            v-model="localKnowledgeBaseIds"
+            :options="knowledgeBaseOptions"
+            :search-placeholder="t('userManagement.permissionGroups.bindings.searchPlaceholder')"
+            :empty-text="t('userManagement.permissionGroups.bindings.empty')"
+          />
+        </div>
+      </div>
     </div>
 
     <MemberSelectDialog
@@ -67,7 +76,7 @@
       @close="memberDialogVisible = false"
       @confirm="saveMembers"
     />
-  </section>
+  </t-dialog>
 </template>
 
 <script setup lang="ts">
@@ -84,14 +93,22 @@ import { resolvePermissionGroupError } from './permissionGroupErrors'
 import ResourceMultiSelect, { type ResourceOption } from './ResourceMultiSelect.vue'
 import MemberSelectDialog from './MemberSelectDialog.vue'
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
+  visible?: boolean
   group: PermissionGroupDetail
   tenantId: number | null
   agentOptions: ResourceOption[]
   knowledgeBaseOptions: ResourceOption[]
-}>()
+}>(), {
+  visible: true,
+})
 
-const emit = defineEmits<{ saved: [] }>()
+const emit = defineEmits<{
+  // ok=true 仅用于绑定保存成功（父层关闭弹窗）；ok=false 表示只刷新列表、
+  // 保持弹窗打开（绑定保存失败或成员保存成功）。
+  saved: [payload: { ok: boolean }]
+  close: []
+}>()
 
 const { t } = useI18n()
 
@@ -127,14 +144,19 @@ function applyKnowledgeBaseIds(ids: string[]) {
 watch(localAgentIds, () => { agentDirty.value = true }, { flush: 'sync' })
 watch(localKnowledgeBaseIds, () => { kbDirty.value = true }, { flush: 'sync' })
 
-// 只在组 id 变化时整体重置勾选：父层同 id 重拉列表不得清掉未保存的选择
-// （L4），而且换组后旧草稿不再属于当前组。
+// 弹窗每次打开（visible 变 true）或组 id 变化时，都从当前 props 重置本地
+// 勾选与 dirty，不沿用上一次关闭前的未保存草稿；同 id 外部刷新仍走下面
+// 两个 watch 的 C-L2/L4 语义（未改动跟随、已改动保留）。
 watch(
-  () => props.group.id,
-  () => {
+  () => [props.visible, props.group.id] as const,
+  ([visible], previous) => {
+    const justOpened = visible === true && !(previous && previous[0])
+    const groupChanged = !previous || previous[1] !== props.group.id
+    if (!justOpened && !groupChanged) return
     applyAgentIds(props.group.agent_ids)
     applyKnowledgeBaseIds(props.group.knowledge_base_ids)
     lastSavedMemberIds.value = null
+    memberDialogVisible.value = false
   },
   { immediate: true },
 )
@@ -170,10 +192,19 @@ function sameIds(current: string[], snapshot: string[]) {
     && current.every((id, index) => id === snapshot[index])
 }
 
+function onVisibleUpdate(nextVisible: boolean) {
+  // 保存中禁用右上角关闭/遮罩/ESC 关闭；只要父层不置 visible=false 弹窗就保持。
+  if (!nextVisible && !saving.value) emit('close')
+}
+
 async function saveBindings() {
   if (saving.value) return
-  // 没有任何用户改动时直接返回，不对 agent / KB 发任何 PUT（C-L2）。
-  if (!agentDirty.value && !kbDirty.value) return
+  // 没有任何用户改动时直接返回，不对 agent / KB 发任何 PUT（C-L2）；
+  // 弹窗内点保存视为完成，通知父层关闭并刷新。
+  if (!agentDirty.value && !kbDirty.value) {
+    emit('saved', { ok: true })
+    return
+  }
   // 首个 await 前快照：保存中切组时，两次 PUT 都必须落在开始时选中的组与
   // 勾选上，不能把 A 的 KB 改动丢掉、把 B 的未保存勾选写库（M1）。
   const groupId = props.group.id
@@ -208,12 +239,12 @@ async function saveBindings() {
       }
     }
     MessagePlugin.success(t('userManagement.permissionGroups.bindings.saveSuccess'))
-    emit('saved')
+    emit('saved', { ok: true })
   } catch (error) {
     MessagePlugin.error(resolvePermissionGroupError(error))
     // 第一个请求可能已生效；本地勾选保留，方便用户核对后重试。
-    // emit('saved') 只刷新列表数据，同组重拉不会覆盖未保存的勾选（L4）。
-    emit('saved')
+    // ok=false 让父层只刷新列表、保持弹窗与草稿（L4）。
+    emit('saved', { ok: false })
   } finally {
     saving.value = false
   }
@@ -230,7 +261,8 @@ async function saveMembers(memberIds: string[]) {
     lastSavedMemberIds.value = [...memberIds]
     MessagePlugin.success(t('userManagement.permissionGroups.toasts.membersSaved'))
     memberDialogVisible.value = false
-    emit('saved')
+    // 成员保存成功只刷新列表，不关闭绑定弹窗（保留绑定未保存草稿）。
+    emit('saved', { ok: false })
   } catch (error) {
     MessagePlugin.error(resolvePermissionGroupError(error))
   } finally {
@@ -239,15 +271,60 @@ async function saveMembers(memberIds: string[]) {
 }
 </script>
 
+<style lang="less">
+.t-dialog.pg-editor-dialog {
+  display: flex;
+  flex-direction: column;
+  max-width: calc(100vw - 32px);
+  max-height: calc(100vh - 96px);
+  max-height: calc(100dvh - 96px);
+  padding: 0;
+  overflow: hidden;
+
+  .t-dialog__header {
+    flex-shrink: 0;
+    padding: 16px 20px 12px;
+  }
+
+  .t-dialog__body {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 12px 24px;
+  }
+
+  .t-dialog__footer {
+    flex-shrink: 0;
+    padding: 12px 24px 16px;
+    border-top: 1px solid var(--td-component-stroke);
+  }
+}
+
+@media (max-width: 720px) {
+  .t-dialog.pg-editor-dialog {
+    max-width: calc(100vw - 24px);
+
+    .t-dialog__header {
+      padding: 12px 16px 8px;
+    }
+
+    .t-dialog__body {
+      padding: 12px 16px;
+    }
+
+    .t-dialog__footer {
+      padding: 12px 16px;
+    }
+  }
+}
+</style>
+
 <style scoped lang="less">
 .pg-editor {
   display: flex;
   flex-direction: column;
   gap: 12px;
-  padding: 16px;
-  border: 1px solid var(--td-component-stroke);
-  border-radius: 8px;
-  background: var(--td-bg-color-container);
+  min-width: 0;
 }
 
 .pg-editor__header {
@@ -262,14 +339,17 @@ async function saveMembers(memberIds: string[]) {
   display: flex;
   align-items: center;
   gap: 8px;
+  min-width: 0;
 
   h3 {
     margin: 0;
     font-size: var(--app-text-lg);
+    word-break: break-word;
   }
 }
 
 .pg-editor__muted {
+  margin: 0;
   color: var(--td-text-color-secondary);
   font-size: var(--app-text-sm);
 }
@@ -285,7 +365,7 @@ async function saveMembers(memberIds: string[]) {
 
 .pg-editor__bindings {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
   gap: 16px;
 }
 
@@ -301,5 +381,6 @@ async function saveMembers(memberIds: string[]) {
 .pg-editor__footer {
   display: flex;
   justify-content: flex-end;
+  gap: 8px;
 }
 </style>

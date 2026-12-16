@@ -9563,6 +9563,8 @@ export default {
         empty: 'Участников нет',
       },
       bindings: {
+        dialogTitle: 'Редактировать привязки',
+        dialogCancel: 'Отмена',
         agentsTitle: 'Привязанные agent',
         builtinUnavailable: 'Доступен по умолчанию; отозвать доступ здесь нельзя.',
         knowledgeBasesTitle: 'Привязанные базы знаний',
