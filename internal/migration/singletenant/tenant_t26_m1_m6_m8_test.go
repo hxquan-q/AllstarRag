@@ -92,19 +92,23 @@ func TestT26M6HostConsistencyCountsAndPureLocal(t *testing.T) {
 		kb22 := t26SeedTargetKB(t, te, 10022, "minio")
 		markT18Prerequisites(t, env)
 		require.NoError(t, os.MkdirAll(te.localBase, 0o755))
-		// 10001 的 minio 后端主机为 minio:9000（confirm），10022 为 minio:9001。
+		// 主机必须用本机 fake S3 的地址（127.0.0.1 随机端口），不要写死
+		// "minio:9000"：开发机上该短名解析到生产 MinIO（probe 会打过去）。
+		// 第二个 fake S3 提供不同的 host:port，制造 host 不一致且探测不连外部。
+		otherFake := newT26FakeS3(t, t26MinioBucket)
+		otherHost := otherFake.host()
 		t26UpdateBackendConfig(t, env, "sb-10001-minio",
-			t26MinioConfig(t, "minio:9000", t26MinioBucket, ""))
+			t26MinioConfig(t, te.minioHost, t26MinioBucket, ""))
 		t26UpdateBackendConfig(t, env, "sb-10022-minio",
-			t26MinioConfig(t, "minio:9001", t26MinioBucket, ""))
+			t26MinioConfig(t, otherHost, t26MinioBucket, ""))
 		insertKnowledgePath(t, env, "k01M", 10001, kb01, t26MinioPath(10001, "m.txt"), false)
 		insertKnowledgePath(t, env, "k22M", 10022, kb22, t26MinioPath(10022, "m.txt"), false)
 
-		env.ConfirmStorage = "minio:9000"
+		env.ConfirmStorage = te.minioHost
 		result, out := t26DryRun(t, te)
 		require.Positive(t, result.Counts["dry_run_gate_failures"],
 			"有 minio:// 记录的空间 host 与 confirm 不一致必须 FAIL")
-		require.True(t, t26HasLineWithAll(out, "不一致", "minio:9000", "minio:9001"),
+		require.True(t, t26HasLineWithAll(out, "不一致", te.minioHost, otherHost),
 			"host 一致性行必须显式判定不一致并列出两个 host；实际输出：\n%s", out)
 		require.Contains(t, out, "2/2", "不一致判定行也必须给出有远端空间数/总数")
 	})
@@ -113,12 +117,13 @@ func TestT26M6HostConsistencyCountsAndPureLocal(t *testing.T) {
 func TestT26M8ConfirmStorageHostPortUnified(t *testing.T) {
 	backend := types.StorageBackend{
 		Provider: "minio",
-		Config:   types.StorageBackendConfig{Endpoint: "https://minio:9000/prefix"},
+		// 只用 .test 保留域做字符串比较，不得使用 minio:9000 这类可能解析到生产的主机名。
+		Config: types.StorageBackendConfig{Endpoint: "https://minio.test:9000/prefix"},
 	}
-	require.Equal(t, "minio:9000", storageHost(backend),
+	require.Equal(t, "minio.test:9000", storageHost(backend),
 		"T16 storageHost 必须与 T18 一致保留 host:port，不得去掉端口")
 	cfg := objectStoreConfigFromBackend(backend)
-	require.Equal(t, "minio:9000", cfg.host(),
+	require.Equal(t, "minio.test:9000", cfg.host(),
 		"T18 host() 必须保留 host:port")
 	require.Equal(t, storageHost(backend), cfg.host(),
 		"T16/T18 --confirm-storage host 口径必须统一")

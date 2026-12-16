@@ -1,8 +1,9 @@
 package singletenant
 
 // T26 AC3 补充（队长/监管者要求）：dry-run 必须打印每个待删空间解析出的
-// storage host，并让 host 一致性判定可见；演练要求 28 个空间全部等于
-// minio:9000（--confirm-storage 使用 host:port，不能退化成旧的 minio）。
+// storage host，并让 host 一致性判定可见；存储主机使用本机 fake S3 的
+// host:port（不能是会被解析到生产 MinIO 的短名），且 --confirm-storage
+// 必须保留 host:port、不能退化成旧的裸 host。
 
 import (
 	"context"
@@ -51,8 +52,11 @@ func TestT26DryRunPrintsStorageHostsAndConsistency(t *testing.T) {
 	t.Setenv("APP_EXTERNAL_URL", "")
 	t.Setenv("RETRIEVE_DRIVER", "")
 	env := newTestEnv(t, newMigratedSQLite(t), false)
-
-	const minioHost = "minio:9000"
+	// 必须用本机 fake S3（127.0.0.1 随机端口）作为存储主机：字面量
+	// "minio:9000" 在开发机上会解析到生产 MinIO（只读 ListObjects 门禁
+	// 在 CI 环境连不上会失败，在 devbox 上则会打到生产实例）。
+	s3 := newT26FakeS3(t, t26MinioBucket)
+	minioHost := s3.host()
 	tenantIDs := []uint64{10000, 10024}
 	var targets []uint64
 	for id := uint64(10001); id <= 10029; id++ {
@@ -119,7 +123,7 @@ func TestT26DryRunPrintsStorageHostsAndConsistency(t *testing.T) {
 		segment := t26TargetSegment(out, id)
 		require.NotEmpty(t, segment, "dry-run 输出必须包含空间 %d 的 [target] 段", id)
 		require.Contains(t, segment, "host="+minioHost,
-			"空间 %d 段内必须打印解析出的 storage host=minio:9000；段内容：\n%s", id, segment)
+			"空间 %d 段内必须打印解析出的 storage host=%s；段内容：\n%s", id, minioHost, segment)
 	}
 	require.True(t, t26HasHostConsistencyLine(out),
 		"dry-run 输出必须可见 storage host 一致性判定（不能只列 host 无判定）；实际输出：\n%s", out)

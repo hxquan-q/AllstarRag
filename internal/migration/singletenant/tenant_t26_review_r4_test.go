@@ -293,8 +293,9 @@ func TestT26M2StorageBackendIDMustMatchStore(t *testing.T) {
 		kbID := t26SeedTargetKB(t, te, 10001, "local")
 		markT18Prerequisites(t, env)
 		// 已软删的旧 MinIO 后端：bucket 名相同，但不在目标空间 Stores 里。
+		// 用 .invalid 保留域避免短名解析到生产 MinIO。
 		t26SeedBackend(t, env, "sb-old-minio", 10001, "minio",
-			t26MinioConfig(t, "old-minio:9000", t26MinioBucket, ""))
+			t26MinioConfig(t, "old-minio.invalid:9000", t26MinioBucket, ""))
 		require.NoError(t, env.DB.Exec(
 			"UPDATE storage_backends SET deleted_at = '2026-01-01 00:00:00' "+
 				"WHERE id = 'sb-old-minio'").Error)
