@@ -68,7 +68,9 @@
       :tenant-id="tenantId"
       :agentOptions="agentOptions"
       :knowledgeBaseOptions="knowledgeBaseOptions"
+      :refresh-error="loadError"
       @saved="onEditorSaved"
+      @retry="load"
       @close="closeEditor"
     />
 
@@ -194,12 +196,38 @@ function closeEditor() {
   selectedId.value = null
 }
 
-// 编辑器保存（绑定或成员）：总是刷新列表；仅绑定保存成功且允许关闭
-// （ok=true 且 close 不为 false）才关闭弹窗。保存期间又有新勾选或已切组时
-// 编辑器会传 close=false：刷新列表但保持弹窗与本地草稿（UI-37C1）；失败或
-// 成员保存（ok=false）同样保持弹窗（L4/L5）。
-async function onEditorSaved(payload?: { ok: boolean; close?: boolean }) {
-  if (payload?.ok === true && payload.close !== false) closeEditor()
+interface EditorSavedPayload {
+  ok: boolean
+  close: boolean
+  remainingDirty?: boolean
+  agent_ids?: string[]
+  knowledge_base_ids?: string[]
+  member_ids?: string[]
+  member_count?: number
+}
+
+// 把编辑器刚保存成功的快照合并进列表缓存：列表 GET 返回前关闭/重开同一组
+// 也能看到已保存的绑定或成员，不会用旧值初始化后全量 PUT 覆盖（F6/F8）。
+function mergeSavedGroup(payload: EditorSavedPayload) {
+  const group = groups.value.find((item) => item.id === selectedId.value)
+  if (!group) return
+  if (payload.agent_ids) group.agent_ids = [...payload.agent_ids]
+  if (payload.knowledge_base_ids) {
+    group.knowledge_base_ids = [...payload.knowledge_base_ids]
+  }
+  if (payload.member_ids) group.member_ids = [...payload.member_ids]
+  if (typeof payload.member_count === 'number') {
+    group.member_count = payload.member_count
+  }
+}
+
+// 编辑器保存（绑定或成员）：先合并已保存快照并刷新列表；仅绑定保存成功
+// 且允许关闭时才关闭弹窗。保存期间又有新勾选、已切组或成员弹窗仍打开时
+// 编辑器会传 close=false：刷新失败时弹窗内显示错误与重试，保持弹窗与草稿
+// （UI-37C1/F7）；失败或成员保存（ok=false）同样保持弹窗（L4/L5）。
+async function onEditorSaved(payload: EditorSavedPayload) {
+  mergeSavedGroup(payload)
+  if (payload.ok && payload.close) closeEditor()
   await load()
 }
 

@@ -14,6 +14,13 @@
     @confirm="saveBindings"
   >
     <div class="pg-editor">
+      <t-alert v-if="refreshError" theme="error" :message="refreshError">
+        <template #operation>
+          <t-button size="small" @click="retryLoad">
+            {{ t('userManagement.permissionGroups.retry') }}
+          </t-button>
+        </template>
+      </t-alert>
       <header class="pg-editor__header">
         <div class="pg-editor__title">
           <h3>{{ group.name }}</h3>
@@ -40,7 +47,7 @@
             {{ t('userManagement.permissionGroups.members.title') }}：
             {{ t('userManagement.permissionGroups.members.count', { count: group.member_count }) }}
           </span>
-          <t-button size="small" variant="outline" @click="memberDialogVisible = true">
+          <t-button size="small" variant="outline" :disabled="saving" @click="memberDialogVisible = true">
             {{ t('userManagement.permissionGroups.members.manage') }}
           </t-button>
         </div>
@@ -80,7 +87,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { MessagePlugin } from 'tdesign-vue-next'
 import {
@@ -93,23 +100,33 @@ import { resolvePermissionGroupError } from './permissionGroupErrors'
 import ResourceMultiSelect, { type ResourceOption } from './ResourceMultiSelect.vue'
 import MemberSelectDialog from './MemberSelectDialog.vue'
 
-const props = withDefaults(defineProps<{
-  visible?: boolean
+const props = defineProps<{
+  visible: boolean
   group: PermissionGroupDetail
   tenantId: number | null
   agentOptions: ResourceOption[]
   knowledgeBaseOptions: ResourceOption[]
-}>(), {
-  visible: true,
-})
+  // 父层列表刷新失败时的错误文案，在弹窗内展示以便直接重试（不丢草稿）。
+  refreshError?: string
+}>()
 
 const emit = defineEmits<{
   // ok=true 表示绑定保存成功；ok=false 表示只刷新列表、保持弹窗打开
   // （绑定保存失败或成员保存成功）。close 才是父层关闭弹窗的依据：
-  // 保存成功但保存期间又有新勾选（remainingDirty）或已切到别的组时
-  // close=false，父层刷新列表但保留弹窗与未保存草稿（UI-37C1）。
-  saved: [payload: { ok: boolean; close: boolean; remainingDirty?: boolean }]
+  // 保存成功但保存期间又有新勾选（remainingDirty）、已切到别的组或成员
+  // 弹窗仍打开时 close=false，父层刷新列表但保留弹窗与未保存草稿（UI-37C1）。
+  // 成功时附带已保存快照，父层在列表重拉返回前也能拿到最新绑定/成员。
+  saved: [payload: {
+    ok: boolean
+    close: boolean
+    remainingDirty?: boolean
+    agent_ids?: string[]
+    knowledge_base_ids?: string[]
+    member_ids?: string[]
+    member_count?: number
+  }]
   close: []
+  retry: []
 }>()
 
 const { t } = useI18n()
@@ -199,12 +216,40 @@ function onVisibleUpdate(nextVisible: boolean) {
   if (!nextVisible && !saving.value) emit('close')
 }
 
+function retryLoad() {
+  emit('retry')
+}
+
+// 父层设置弹窗自身也监听 window 的 Escape；保存中捕获拦截，避免它在请求
+// 结束前卸载编辑器。保存结束或弹窗不可见时移除监听。
+function handleSaveEscape(event: KeyboardEvent) {
+  if (!props.visible || !saving.value) return
+  if (event.key !== 'Escape' && event.code !== 'Escape') return
+  event.preventDefault()
+  event.stopImmediatePropagation()
+}
+watch(
+  () => props.visible && saving.value,
+  (locked) => {
+    if (locked) window.addEventListener('keydown', handleSaveEscape, true)
+    else window.removeEventListener('keydown', handleSaveEscape, true)
+  },
+  { flush: 'sync' },
+)
+onBeforeUnmount(() => window.removeEventListener('keydown', handleSaveEscape, true))
+
 async function saveBindings() {
   if (saving.value) return
   // 没有任何用户改动时直接返回，不对 agent / KB 发任何 PUT（C-L2）；
   // 弹窗内点保存视为完成，通知父层关闭并刷新。
   if (!agentDirty.value && !kbDirty.value) {
-    emit('saved', { ok: true, close: true, remainingDirty: false })
+    emit('saved', {
+      ok: true,
+      close: true,
+      remainingDirty: false,
+      agent_ids: [...localAgentIds.value],
+      knowledge_base_ids: [...localKnowledgeBaseIds.value],
+    })
     return
   }
   // 首个 await 前快照：保存中切组时，两次 PUT 都必须落在开始时选中的组与
@@ -241,12 +286,20 @@ async function saveBindings() {
       }
     }
     MessagePlugin.success(t('userManagement.permissionGroups.bindings.saveSuccess'))
-    // 保存期间用户仍可继续编辑：只有仍是发起保存的同一组、且 agent/KB
-    // 两类都没有剩余未提交勾选时，才通知父层关闭弹窗；否则只刷新列表，
-    // 保持弹窗打开以保留保存期间新增的勾选（UI-37C1）。
+    // 保存期间用户仍可继续编辑：只有仍是发起保存的同一组、agent/KB
+    // 两类都没有剩余未提交勾选、且成员弹窗没有打开时，才通知父层关闭
+    // 弹窗；否则只刷新列表，保持弹窗打开以保留保存期间新增的勾选或成员
+    // 草稿（UI-37C1、F9）。
     const remainingDirty = agentDirty.value || kbDirty.value
     const sameGroup = props.group.id === groupId
-    emit('saved', { ok: true, close: sameGroup && !remainingDirty, remainingDirty })
+    const close = sameGroup && !remainingDirty && !memberDialogVisible.value
+    emit('saved', {
+      ok: true,
+      close,
+      remainingDirty,
+      agent_ids: [...localAgentIds.value],
+      knowledge_base_ids: [...localKnowledgeBaseIds.value],
+    })
   } catch (error) {
     MessagePlugin.error(resolvePermissionGroupError(error))
     // 第一个请求可能已生效；本地勾选保留，方便用户核对后重试。
@@ -269,7 +322,13 @@ async function saveMembers(memberIds: string[]) {
     MessagePlugin.success(t('userManagement.permissionGroups.toasts.membersSaved'))
     memberDialogVisible.value = false
     // 成员保存成功只刷新列表，不关闭绑定弹窗（保留绑定未保存草稿）。
-    emit('saved', { ok: false, close: false })
+    // 附带成员快照供父层合并缓存（F8）。
+    emit('saved', {
+      ok: false,
+      close: false,
+      member_ids: [...memberIds],
+      member_count: memberIds.length,
+    })
   } catch (error) {
     MessagePlugin.error(resolvePermissionGroupError(error))
   } finally {
@@ -359,6 +418,8 @@ async function saveMembers(memberIds: string[]) {
   margin: 0;
   color: var(--td-text-color-secondary);
   font-size: var(--app-text-sm);
+  word-break: break-word;
+  overflow-wrap: anywhere;
 }
 
 .pg-editor__members {
@@ -383,11 +444,5 @@ async function saveMembers(memberIds: string[]) {
     margin: 0 0 8px;
     font-size: var(--app-text-base);
   }
-}
-
-.pg-editor__footer {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
 }
 </style>

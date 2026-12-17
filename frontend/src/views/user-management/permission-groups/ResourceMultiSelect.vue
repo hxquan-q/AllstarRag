@@ -104,7 +104,7 @@ function onChange(value: Array<string | number>) {
 
 .pg-resource__label {
   display: inline-block;
-  max-width: 380px;
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
