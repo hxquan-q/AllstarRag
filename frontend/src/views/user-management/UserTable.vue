@@ -371,5 +371,42 @@ function onRoleChange(row: UserRow, value: unknown) {
   row-gap: 8px;
   min-width: 0;
   overflow-x: auto;
+
+  // TDesign 内层分页默认 nowrap + flex-end，外层折行对它不生效；
+  // 窄卡片里要让内层自己折行并从左排，开头控件才不会被裁到左侧。
+  :deep(.t-pagination) {
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    row-gap: 4px;
+    min-width: 0;
+    white-space: normal;
+  }
+
+  // 总条数默认 flex:1（基准宽 0）会被挤到几乎不可见；保留自适应但按内容占位。
+  :deep(.t-pagination__total) {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  // 每页条数选择器默认不收缩；窄到放不下时允许收进容器内。
+  :deep(.t-pagination__select) {
+    flex-shrink: 1;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  // 选择器内层是 fit-content 自适应宽，父级被压缩时不让它溢出。
+  :deep(.t-pagination__select .t-input__wrap),
+  :deep(.t-pagination__select .t-input) {
+    max-width: 100%;
+  }
+
+  // 页码组默认整体不折行；窄时允许页码按钮换行。
+  :deep(.t-pagination__pager) {
+    flex-shrink: 1;
+    flex-wrap: wrap;
+    min-width: 0;
+    row-gap: 2px;
+  }
 }
 </style>
