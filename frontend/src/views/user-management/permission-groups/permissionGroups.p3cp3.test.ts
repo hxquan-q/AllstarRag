@@ -216,7 +216,7 @@ test('A6 父层：保存期间弹窗保持、成功关闭、失败保留并提�
     },
     '@/api/system/permissionGroups': api,
     './permissionGroupErrors': { resolvePermissionGroupError: () => 'resolved:403' },
-  }, { group: deptGroup, tenantId: 7, agentOptions: [], knowledgeBaseOptions: [] })
+  }, { group: deptGroup, tenantId: 7, visible: true, agentOptions: [], knowledgeBaseOptions: [] })
 
   vm.memberDialogVisible = true
   await flush()

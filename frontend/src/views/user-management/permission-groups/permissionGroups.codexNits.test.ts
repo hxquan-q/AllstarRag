@@ -66,7 +66,7 @@ test('N1 A 保存返回不得清掉保存期间切到 B 的未保存 KB 草稿',
     '@/api/system/permissionGroups': api,
     './permissionGroupErrors': { resolvePermissionGroupError: () => 'resolved' },
   }, {
-    group: groupA, tenantId: 7,
+    group: groupA, tenantId: 7, visible: true,
     agentOptions: [{ id: 'a1', label: 'A1' }],
     knowledgeBaseOptions: [{ id: 'kb1', label: 'KB1' }, { id: 'b1', label: 'B1' }, { id: 'b2', label: 'B2' }],
   })

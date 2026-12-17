@@ -185,7 +185,7 @@ test('部门组成员编辑显示同步覆盖警告；全员组隐藏成员编�
   }
 
   const dept = f.component(EDITOR, baseDeps, {
-    group: deptGroup, tenantId: 7, agentOptions, knowledgeBaseOptions: kbOptions,
+    group: deptGroup, tenantId: 7, visible: true, agentOptions, knowledgeBaseOptions: kbOptions,
   }).vm as any
   const deptNodes = renderFrom(EDITOR_RENDER, dept)
   assert.ok(deptNodes.some((node) => node.type === 't-alert' && node.props?.theme === 'warning'
@@ -195,7 +195,7 @@ test('部门组成员编辑显示同步覆盖警告；全员组隐藏成员编�
     && texts(node).includes('userManagement.permissionGroups.members.manage')))
 
   const all = f.component(EDITOR, baseDeps, {
-    group: allGroup, tenantId: 7, agentOptions, knowledgeBaseOptions: kbOptions,
+    group: allGroup, tenantId: 7, visible: true, agentOptions, knowledgeBaseOptions: kbOptions,
   }).vm as any
   const allNodes = renderFrom(EDITOR_RENDER, all)
   assert.ok(allNodes.some((node) => node.type === 't-alert' && node.props?.theme === 'info'
@@ -295,7 +295,7 @@ test('agent/KB 绑定保存 PUT 改动类别；全员组同样可编辑绑定（
       '@/api/system/permissionGroups': api,
       './permissionGroupErrors': { resolvePermissionGroupError: () => 'resolved' },
     }, {
-      group, tenantId: 7, agentOptions, knowledgeBaseOptions: kbOptions,
+      group, tenantId: 7, visible: true, agentOptions, knowledgeBaseOptions: kbOptions,
       onSaved: () => saved.push(1),
     })
 
@@ -341,7 +341,7 @@ test('部门组成员保存调用成员覆盖接口；无改动保存不提交�
     '@/api/system/permissionGroups': api,
     './permissionGroupErrors': { resolvePermissionGroupError: () => 'resolved' },
   }, {
-    group: deptGroup, tenantId: 7, agentOptions: [], knowledgeBaseOptions: [],
+    group: deptGroup, tenantId: 7, visible: true, agentOptions: [], knowledgeBaseOptions: [],
     onSaved: (payload: any) => savedPayloads.push(payload),
   })
 

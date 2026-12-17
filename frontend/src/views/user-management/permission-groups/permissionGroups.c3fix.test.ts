@@ -80,7 +80,7 @@ test('C-L2 只改 KB 且外部刷新撤掉 agent：保存只 PUT KB，未改 age
   const { calls, deps } = bindingDeps()
   const f = fixture(t)
   const { vm } = f.component(EDITOR, deps, {
-    group: c3Group, tenantId: 7,
+    group: c3Group, tenantId: 7, visible: true,
     agentOptions: [{ id: 'a1', label: 'A1' }, { id: 'a2', label: 'A2' }],
     knowledgeBaseOptions: [{ id: 'kb1', label: 'KB1' }, { id: 'kb2', label: 'KB2' }],
   })
@@ -107,7 +107,7 @@ test('C-L2 只改 agent 且外部刷新换掉 KB：保存只 PUT agent，未改 
   const { calls, deps } = bindingDeps()
   const f = fixture(t)
   const { vm } = f.component(EDITOR, deps, {
-    group: c3Group, tenantId: 7,
+    group: c3Group, tenantId: 7, visible: true,
     agentOptions: [{ id: 'a1', label: 'A1' }, { id: 'a2', label: 'A2' }],
     knowledgeBaseOptions: [{ id: 'kb1', label: 'KB1' }, { id: 'kb2', label: 'KB2' }],
   })
