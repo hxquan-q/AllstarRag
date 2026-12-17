@@ -214,8 +214,11 @@ test('AC-8 只改 KB：只 PUT KB；成功 emit saved{ok:true,close:true} 且提
   assert.deepEqual(plain(calls.agents), [], '未改 agent 不发 PUT')
   assert.deepEqual(plain(calls.kbs), [[7, 'g-dept', ['kb1', 'kb2']]])
   assert.deepEqual(msg.success, ['userManagement.permissionGroups.bindings.saveSuccess'])
-  assert.deepEqual(plain(saved), [{ ok: true, close: true, remainingDirty: false }],
-    '成功且无剩余 dirty：ok=true 且 close=true 供父层关闭')
+  assert.deepEqual(plain(saved), [{
+    ok: true, close: true, remainingDirty: false,
+    agent_ids: ['a1', 'a2'],
+    knowledge_base_ids: ['kb1', 'kb2'],
+  }], '成功且无剩余 dirty：ok=true 且 close=true 供父层关闭；payload 含已保存快照（F6/F8 契约）')
   assert.equal(btn(dialogOf(vm), 'confirm-btn').loading, false, '保存结束 loading 复位')
 })
 
@@ -273,8 +276,11 @@ test('AC-8 成员保存成功：只刷新列表、不关闭绑定弹窗（ok:fal
   await flush()
 
   assert.deepEqual(plain(calls.members), [[7, 'g-dept', ['u1', 'u3']]])
-  assert.deepEqual(plain(saved), [{ ok: false, close: false }],
-    '成员保存成功只刷新列表、不关绑定弹窗')
+  assert.deepEqual(plain(saved), [{
+    ok: false, close: false,
+    member_ids: ['u1', 'u3'],
+    member_count: 2,
+  }], '成员保存成功只刷新列表、不关绑定弹窗；payload 含已保存成员快照（F8 契约）')
   assert.equal(dialogOf(vm).props!.visible, true, '绑定弹窗保持打开')
   assert.deepEqual([...vm.localAgentIds], ['a1', 'a2'], '绑定未保存草稿保留')
   assert.equal(vm.agentDirty, true)
@@ -553,9 +559,9 @@ test('Codex UI-37C1 全链路（编辑器 + 父层）：在途新增勾选 → �
   put.resolve({})
   await saving
   await flush()
-  // 父层（Tab）的判定公式：ok===true && close!==false 才关闭。
+  // 父层（Tab）的判定公式（F22 契约）：仅 payload.ok && payload.close 才关闭。
   const payload = saved[0]
-  const wouldClose = payload?.ok === true && payload.close !== false
+  const wouldClose = payload?.ok === true && payload?.close === true
   assert.equal(wouldClose, false, 'UI-37C1：真实事件链上父层不得关闭弹窗')
   assert.deepEqual([...vm.localAgentIds], ['a1', 'a2', 'a3'], 'UI-37C1：新增勾选保留')
   assert.deepEqual(plain(agentCalls), [[7, 'g-dept', ['a1', 'a2']]])

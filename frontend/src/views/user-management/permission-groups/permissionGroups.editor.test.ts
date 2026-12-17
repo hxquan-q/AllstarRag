@@ -363,7 +363,11 @@ test('部门组成员保存调用成员覆盖接口；无改动保存不提交�
   assert.deepEqual(agentCalls, [], '无改动保存不得 PUT agent')
   assert.deepEqual(kbCalls, [], '无改动保存不得 PUT KB')
   assert.deepEqual(plain(savedPayloads), [
-    { ok: false, close: false },
-    { ok: true, close: true, remainingDirty: false },
-  ], '成员保存只刷新不关窗（ok:false）；无改动点保存通知父层可关闭并刷新（零 PUT）')
+    { ok: false, close: false, member_ids: ['u1', 'u3'], member_count: 2 },
+    {
+      ok: true, close: true, remainingDirty: false,
+      agent_ids: ['a1', 'a2'],
+      knowledge_base_ids: ['kb1', 'kb2', 'kb3'],
+    },
+  ], '成员保存只刷新不关窗（ok:false）；无改动点保存通知父层可关闭并刷新（零 PUT）；payload 含已保存快照（F6/F8 契约）')
 })

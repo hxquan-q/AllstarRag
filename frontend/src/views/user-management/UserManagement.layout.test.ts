@@ -151,16 +151,41 @@ test('AC-4 其余 Tab 滚动规则保留/新增：操作记录、云之家同步
   assert.doesNotMatch(inviteTemplate, /t-pagination/, '邀请管理不新增服务端分页条')
 })
 
-test('AC-5 窄容器 @media (max-width:720px)：边距收紧、成员区改列向、角色目录不压扁表格', async () => {
+test('AC-5 窄容器（.user-management--narrow 窄类 + 保留 @media 兼容）：边距收紧、成员区列向、目录不限高滚动', async () => {
   const css = await compiledScopedCss(SFC)
+
+  // F19/F20 新口径：窄布局以容器宽度判定（ResizeObserver 加根类 .user-management--narrow），
+  // @media (max-width: 720px) 保留作兼容；窄类与 @media 都必须应用同一套窄布局规则。
+  const narrowSelector = '.user-management--narrow'
+  const narrowBlock = ruleBody(css, narrowSelector)
+  assertDecl(narrowBlock, /padding:\s*12px/, '窄类边距收紧')
+  assert.match(css, /\.user-management--narrow\s+\.user-management__body\s*\{[^}]*flex-direction:\s*column/,
+    '窄类成员区改列向')
+  const narrowDirectory = css.match(/\.user-management--narrow\s+\.user-management__body\s+:deep\(\.role-directory\)\s*\{([^}]*)\}/)
+  assert.ok(narrowDirectory, '窄类角色目录规则必须存在')
+  assert.match(narrowDirectory![1]!, /width:\s*100%/, '窄类角色目录整行（避免表格 0 宽）')
+  assert.match(narrowDirectory![1]!, /flex:\s*0 0 auto/, '窄类角色目录不被压扁')
+  assert.match(narrowDirectory![1]!, /max-height:\s*none/, '窄类角色目录不设限高（F20：不得形成第二条纵向滚动条）')
+  assert.match(narrowDirectory![1]!, /overflow:\s*visible/, '窄类角色目录不自身滚动（F20）')
+  assert.doesNotMatch(narrowDirectory![1]!, /max-height:\s*40%/, '窄类角色目录不得再设 max-height:40%')
+  assert.match(css, /\.user-management--narrow\s+\.user-management__body\s+:deep\(\.role-directory__list\)\s*\{[^}]*flex-wrap:\s*wrap/,
+    '窄类目录项紧凑折行横向排列')
+  assert.match(css, /\.user-management--narrow\s+\.user-management__body\s+:deep\(\.role-directory__item\)\s*\{[^}]*max-width:\s*100%/,
+    '窄类目录项不溢出容器')
+
   const index = css.indexOf('@media (max-width: 720px)')
-  assert.ok(index >= 0, '必须保留 @media (max-width: 720px) 响应式规则')
+  assert.ok(index >= 0, '必须保留 @media (max-width: 720px) 兼容规则')
   const block = css.slice(index)
-  assert.match(block, /\.user-management\s*\{\s*padding:\s*12px/, '窄屏边距收紧')
-  assert.match(block, /\.user-management__body\s*\{\s*flex-direction:\s*column/, '窄屏成员区改列向')
-  assert.match(block, /\.role-directory[^{]*\{[^}]*width:\s*100%/, '窄屏角色目录整行（避免表格 0 宽）')
-  assert.match(block, /\.role-directory[^{]*\{[^}]*max-height:\s*40%/, '窄屏角色目录限高')
-  assert.match(block, /\.role-directory[^{]*\{[^}]*flex:\s*0 0 auto/, '窄屏角色目录不被压扁')
+  const bodyBlock = block.match(/\.user-management__body\s*\{([^}]*)\}/)
+  assert.ok(bodyBlock, '@media 块必须含成员区规则')
+  assert.match(bodyBlock![1]!, /flex-direction:\s*column/, '@media 兼容：成员区改列向')
+  const directoryBlock = block.match(/\.role-directory[^{]*\{([^}]*)\}/)
+  assert.ok(directoryBlock, '@media 块必须含角色目录规则')
+  assert.match(directoryBlock![1]!, /width:\s*100%/, '@media 兼容：角色目录整行（避免表格 0 宽）')
+  assert.match(directoryBlock![1]!, /flex:\s*0 0 auto/, '@media 兼容：角色目录不被压扁')
+  assert.doesNotMatch(block, /max-height:\s*40%/, '@media 兼容：不得再设 max-height:40%')
+  assert.match(block, /max-height:\s*none/, '@media 兼容：目录不限高')
+  assert.match(block, /overflow:\s*visible/, '@media 兼容：目录不自身滚动')
 
   const toolbar = ruleBody(css, '.user-management__toolbar')
   assertDecl(toolbar, /flex-wrap:\s*wrap/, '工具条可折行')
