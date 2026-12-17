@@ -110,6 +110,55 @@ test('F16 .user-table__pager 允许折行（flex-wrap:wrap）或溢出时起点�
     'F16：pager 必须 flex-wrap:wrap 或改起点/居中，避免 flex-end + 横向滚动导致开头控件滚不到')
 })
 
+// F16 二次（cp3_verify 真实浏览器证伪后补红）：pager 唯一子项是 TDesign 渲染的
+// .t-pagination（自带 justify-content:flex-end + white-space:nowrap），只在
+// .user-table__pager 上写 flex-wrap 对它不生效；必须给内层 .t-pagination 写规则
+// （scoped 下用 :deep(.t-pagination)，或给 <t-pagination> 传 class 再写该类的规则）。
+
+function cssRules(css: string): { selectors: string[]; body: string }[] {
+  const out: { selectors: string[]; body: string }[] = []
+  const ruleRe = /([^{}]+)\{([^{}]*)\}/g
+  let match: RegExpExecArray | null
+  while ((match = ruleRe.exec(css))) {
+    out.push({
+      selectors: match[1]!.split(',').map((s) => s.replace(/\s+/g, ' ').trim()),
+      body: match[2]!.trim(),
+    })
+  }
+  return out
+}
+
+function paginationTagClasses(source: string): string[] {
+  const tag = source.match(/<t-pagination\b[\s\S]*?>/)?.[0] ?? ''
+  const classes: string[] = []
+  const classRe = /(?:^|\s)class="([^"]+)"/g
+  let m: RegExpExecArray | null
+  while ((m = classRe.exec(tag))) classes.push(...m[1]!.trim().split(/\s+/))
+  return classes
+}
+
+test('F16(二次) 内层 TDesign .t-pagination 必须折行或起点对齐（不得 nowrap + flex-end 裁掉开头控件）', async () => {
+  const { source } = scopedStyle(TABLE)
+  const css = await compiledScopedCss(TABLE)
+  const tagClasses = paginationTagClasses(source)
+  const targetsPagination = cssRules(css).filter((rule) =>
+    rule.selectors.some((sel) => {
+      const deep = /:(?:deep|global)\([^)]*\.t-pagination(?![-\w])/.test(sel)
+      const byTagClass = tagClasses.some((cls) => sel.includes(`.${cls}`))
+      return deep || byTagClass
+    }),
+  )
+  const reachable = targetsPagination.filter((rule) =>
+    /flex-wrap:\s*wrap/.test(rule.body)
+    || /justify-content:\s*(flex-start|start|center|left)/.test(rule.body)
+    || /flex-direction:\s*column/.test(rule.body),
+  )
+  assert.ok(targetsPagination.length > 0,
+    'F16(二次)：必须为内层 TDesign .t-pagination 写规则（:deep(.t-pagination) 或给 <t-pagination> 传 class）；只给 .user-table__pager 设 flex-wrap 对唯一子项 .t-pagination 不生效')
+  assert.ok(reachable.length > 0,
+    'F16(二次)：.t-pagination 规则必须允许折行（flex-wrap:wrap）或起点对齐（justify-content:flex-start/start/center/left）或纵向排列；TDesign 默认 flex-end + nowrap 会把开头控件（总条数/每页条数/上一页/第 1 页）溢出到左侧被裁且无法滚动到达')
+})
+
 // ---------------------------------------------------------------------------
 // F17：:deep(.t-table__content) overflow:visible
 // ---------------------------------------------------------------------------
