@@ -20,7 +20,7 @@
     </div>
 
     <template v-else>
-      <div ref="scrollRef" class="user-table__scroll">
+      <div ref="scrollRef" class="user-table__scroll" @scroll="onScroll">
         <t-table
           row-key="user_id"
           table-layout="fixed"
@@ -189,16 +189,45 @@ const currentPageSize = computed({
 })
 
 const scrollRef = ref<HTMLElement | null>(null)
+// 记录最后一次滚动位置及所属列表键：错误分支会卸载滚动容器，
+// 同键重试重建容器时恢复位置；新键或显式回顶才清零。
+let lastScrollTop = 0
+let savedListKey = props.listKey
+
+function onScroll() {
+  if (scrollRef.value) lastScrollTop = scrollRef.value.scrollTop
+}
+
 // 只有父层记录的新列表键变化（已接受响应）才回顶；失败响应、旧序号响应
 // 与同键重载不会更新 listKey，因此不会误复位。
 watch(
   () => props.listKey,
-  () => {
+  (key) => {
+    savedListKey = key
+    lastScrollTop = 0
     void nextTick(() => {
       if (scrollRef.value) scrollRef.value.scrollTop = 0
     })
   },
 )
+
+// 滚动容器卸载前保存位置，重建时若仍是同一列表键则恢复。
+watch(
+  scrollRef,
+  (el, oldEl) => {
+    if (oldEl) lastScrollTop = oldEl.scrollTop
+    if (el && props.listKey === savedListKey) el.scrollTop = lastScrollTop
+  },
+  { flush: 'post' },
+)
+
+/** 供父层切回成员 Tab 时调用：当前容器归零并清掉记录的位置。 */
+function resetScroll() {
+  lastScrollTop = 0
+  if (scrollRef.value) scrollRef.value.scrollTop = 0
+}
+
+defineExpose({ resetScroll })
 
 // 角色下拉的展示值：admin 与后端角色一一对应；迁移残留的 contributor 行
 // 已按普通管理员归并显示，选值统一落到 admin。走到这里的角色只会是
@@ -316,6 +345,12 @@ function onRoleChange(row: UserRow, value: unknown) {
     z-index: 2;
     background: var(--td-bg-color-container);
   }
+
+  // TDesign 内部内容区默认自带 overflow:auto，会与外层形成嵌套滚动；
+  // 统一由外层 .user-table__scroll 承担滚动。
+  :deep(.t-table__content) {
+    overflow: visible;
+  }
 }
 
 .user-table__state--empty {
@@ -331,7 +366,9 @@ function onRoleChange(row: UserRow, value: unknown) {
   display: flex;
   flex: 0 0 auto;
   flex-shrink: 0;
+  flex-wrap: wrap;
   justify-content: flex-end;
+  row-gap: 8px;
   min-width: 0;
   overflow-x: auto;
 }
