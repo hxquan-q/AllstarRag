@@ -200,22 +200,24 @@ interface EditorSavedPayload {
   ok: boolean
   close: boolean
   remainingDirty?: boolean
+  group_id?: string
   agent_ids?: string[]
   knowledge_base_ids?: string[]
   member_ids?: string[]
   member_count?: number
 }
 
-// 把编辑器刚保存成功的快照合并进列表缓存：列表 GET 返回前关闭/重开同一组
-// 也能看到已保存的绑定或成员，不会用旧值初始化后全量 PUT 覆盖（F6/F8）。
+// 按 payload.group_id 把本次实际提交的类别快照合并进列表缓存：只合并
+// payload 带了的类别，未提交类别与保存期间的新草稿都不写缓存（R2-M1）；
+// 发起保存的组已不在列表里时 no-op。
 function mergeSavedGroup(payload: EditorSavedPayload) {
-  const group = groups.value.find((item) => item.id === selectedId.value)
+  const group = groups.value.find((item) => item.id === payload.group_id)
   if (!group) return
-  if (payload.agent_ids) group.agent_ids = [...payload.agent_ids]
-  if (payload.knowledge_base_ids) {
+  if (payload.agent_ids !== undefined) group.agent_ids = [...payload.agent_ids]
+  if (payload.knowledge_base_ids !== undefined) {
     group.knowledge_base_ids = [...payload.knowledge_base_ids]
   }
-  if (payload.member_ids) group.member_ids = [...payload.member_ids]
+  if (payload.member_ids !== undefined) group.member_ids = [...payload.member_ids]
   if (typeof payload.member_count === 'number') {
     group.member_count = payload.member_count
   }

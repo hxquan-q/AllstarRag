@@ -115,11 +115,13 @@ const emit = defineEmits<{
   // （绑定保存失败或成员保存成功）。close 才是父层关闭弹窗的依据：
   // 保存成功但保存期间又有新勾选（remainingDirty）、已切到别的组或成员
   // 弹窗仍打开时 close=false，父层刷新列表但保留弹窗与未保存草稿（UI-37C1）。
-  // 成功时附带已保存快照，父层在列表重拉返回前也能拿到最新绑定/成员。
+  // 成功时附带发起保存的 group_id 与本次实际 PUT 的类别快照（只带提交过的
+  // 类别），父层按 group_id 合并到对应组缓存，列表重拉返回前也能拿到最新值。
   saved: [payload: {
     ok: boolean
     close: boolean
     remainingDirty?: boolean
+    group_id?: string
     agent_ids?: string[]
     knowledge_base_ids?: string[]
     member_ids?: string[]
@@ -163,21 +165,23 @@ function applyKnowledgeBaseIds(ids: string[]) {
 watch(localAgentIds, () => { agentDirty.value = true }, { flush: 'sync' })
 watch(localKnowledgeBaseIds, () => { kbDirty.value = true }, { flush: 'sync' })
 
-// 弹窗每次打开（visible 变 true）或组 id 变化时，都从当前 props 重置本地
-// 勾选与 dirty，不沿用上一次关闭前的未保存草稿；同 id 外部刷新仍走下面
-// 两个 watch 的 C-L2/L4 语义（未改动跟随、已改动保留）。
+// 从当前 props 重置本地勾选与 dirty，不沿用上一次的未保存草稿。
+function resetDraft() {
+  applyAgentIds(props.group.agent_ids)
+  applyKnowledgeBaseIds(props.group.knowledge_base_ids)
+  lastSavedMemberIds.value = null
+  memberDialogVisible.value = false
+}
+
+// 父层关闭会卸载编辑器，重开按 group.id 初始化；直接控制 visible 的同组
+// 重开仍从当前 props 重置（既有弹窗契约）。同 id 外部刷新走下面两个
+// watch 的 C-L2/L4 语义（未改动跟随、已改动保留）。
+watch(() => props.group.id, resetDraft, { immediate: true })
 watch(
-  () => [props.visible, props.group.id] as const,
-  ([visible], previous) => {
-    const justOpened = visible === true && !(previous && previous[0])
-    const groupChanged = !previous || previous[1] !== props.group.id
-    if (!justOpened && !groupChanged) return
-    applyAgentIds(props.group.agent_ids)
-    applyKnowledgeBaseIds(props.group.knowledge_base_ids)
-    lastSavedMemberIds.value = null
-    memberDialogVisible.value = false
+  () => props.visible,
+  (visible, previous) => {
+    if (visible && previous === false) resetDraft()
   },
-  { immediate: true },
 )
 
 // 同 id 外部刷新：未改动的类别跟随最新服务端值；有本地改动的类别保留
@@ -247,8 +251,7 @@ async function saveBindings() {
       ok: true,
       close: true,
       remainingDirty: false,
-      agent_ids: [...localAgentIds.value],
-      knowledge_base_ids: [...localKnowledgeBaseIds.value],
+      group_id: props.group.id,
     })
     return
   }
@@ -297,8 +300,9 @@ async function saveBindings() {
       ok: true,
       close,
       remainingDirty,
-      agent_ids: [...localAgentIds.value],
-      knowledge_base_ids: [...localKnowledgeBaseIds.value],
+      group_id: groupId,
+      ...(putAgents ? { agent_ids: [...agentIds] } : {}),
+      ...(putKnowledgeBases ? { knowledge_base_ids: [...knowledgeBaseIds] } : {}),
     })
   } catch (error) {
     MessagePlugin.error(resolvePermissionGroupError(error))
@@ -326,6 +330,7 @@ async function saveMembers(memberIds: string[]) {
     emit('saved', {
       ok: false,
       close: false,
+      group_id: groupId,
       member_ids: [...memberIds],
       member_count: memberIds.length,
     })

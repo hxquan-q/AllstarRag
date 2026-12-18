@@ -364,7 +364,6 @@ function onRoleChange(row: UserRow, value: unknown) {
 // 分页条不参与收缩，固定在卡片底部始终可见。
 .user-table__pager {
   display: flex;
-  flex: 0 0 auto;
   flex-shrink: 0;
   flex-wrap: wrap;
   justify-content: flex-end;
