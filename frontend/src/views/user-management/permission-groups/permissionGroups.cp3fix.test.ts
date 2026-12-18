@@ -107,11 +107,11 @@ test('F22 契约 onEditorSaved 必填 payload，仅 payload.ok && payload.close 
   vm.selectGroup(deptGroup)
   await flush()
 
-  await vm.onEditorSaved({ ok: false, close: true, remainingDirty: false })
+  await vm.onEditorSaved({ ok: false, close: true, remainingDirty: false, group_id: 'g-dept' })
   assert.equal(vm.editorVisible, true, 'ok=false 时即使 close=true 也不得关闭')
-  await vm.onEditorSaved({ ok: true, close: false, remainingDirty: true })
+  await vm.onEditorSaved({ ok: true, close: false, remainingDirty: true, group_id: 'g-dept' })
   assert.equal(vm.editorVisible, true, 'close=false 时不得关闭（保持弹窗与草稿）')
-  await vm.onEditorSaved({ ok: true, close: true, remainingDirty: false })
+  await vm.onEditorSaved({ ok: true, close: true, remainingDirty: false, group_id: 'g-dept' })
   assert.equal(vm.editorVisible, false, '仅 ok && close 时关闭')
 
   // 无 payload 调用不得视为成功关闭（必填签名下可抛错，但不得关闭）。

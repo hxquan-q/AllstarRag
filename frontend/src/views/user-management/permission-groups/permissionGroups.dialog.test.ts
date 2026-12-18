@@ -215,10 +215,9 @@ test('AC-8 只改 KB：只 PUT KB；成功 emit saved{ok:true,close:true} 且提
   assert.deepEqual(plain(calls.kbs), [[7, 'g-dept', ['kb1', 'kb2']]])
   assert.deepEqual(msg.success, ['userManagement.permissionGroups.bindings.saveSuccess'])
   assert.deepEqual(plain(saved), [{
-    ok: true, close: true, remainingDirty: false,
-    agent_ids: ['a1', 'a2'],
+    ok: true, close: true, remainingDirty: false, group_id: 'g-dept',
     knowledge_base_ids: ['kb1', 'kb2'],
-  }], '成功且无剩余 dirty：ok=true 且 close=true 供父层关闭；payload 含已保存快照（F6/F8 契约）')
+  }], '成功且无剩余 dirty：ok=true 且 close=true 供父层关闭；R2-M1：payload 只带本次提交类别（KB）快照与 group_id（F6/F8 契约）')
   assert.equal(btn(dialogOf(vm), 'confirm-btn').loading, false, '保存结束 loading 复位')
 })
 
@@ -277,10 +276,10 @@ test('AC-8 成员保存成功：只刷新列表、不关闭绑定弹窗（ok:fal
 
   assert.deepEqual(plain(calls.members), [[7, 'g-dept', ['u1', 'u3']]])
   assert.deepEqual(plain(saved), [{
-    ok: false, close: false,
+    ok: false, close: false, group_id: 'g-dept',
     member_ids: ['u1', 'u3'],
     member_count: 2,
-  }], '成员保存成功只刷新列表、不关绑定弹窗；payload 含已保存成员快照（F8 契约）')
+  }], '成员保存成功只刷新列表、不关绑定弹窗；payload 含已保存成员快照与 group_id（F8 / R2-M1 契约）')
   assert.equal(dialogOf(vm).props!.visible, true, '绑定弹窗保持打开')
   assert.deepEqual([...vm.localAgentIds], ['a1', 'a2'], '绑定未保存草稿保留')
   assert.equal(vm.agentDirty, true)
@@ -382,7 +381,7 @@ test('AC-8 父层：绑定保存成功 ok:true+close:true → 弹窗关闭且刷
   const listBefore = calls.list.length
   const editor = find(renderFrom(TAB_RENDER, vm), 'PermissionGroupEditor')!
   // 模拟子组件保存成功后的父子契约。
-  await editor.props!.onSaved({ ok: true, close: true, remainingDirty: false })
+  await editor.props!.onSaved({ ok: true, close: true, remainingDirty: false, group_id: 'g-dept' })
   await flush()
   assert.equal(vm.editorVisible, false, '成功且 close=true 时关闭弹窗')
   assert.equal(vm.selectedId, null)
@@ -520,7 +519,7 @@ test('Codex UI-37C1 父层（PermissionGroupsTab）保存在途新增勾选 → 
   assert.equal(editor.props!.visible, true)
 
   // 模拟编辑器在保存期间新增勾选后 emit('saved', {ok:true, close:false})。
-  const savedPromise = editor.props!.onSaved({ ok: true, close: false, remainingDirty: true })
+  const savedPromise = editor.props!.onSaved({ ok: true, close: false, remainingDirty: true, group_id: 'g-dept' })
   await flush()
   // 父层必须保持弹窗打开（不调用 closeEditor）。
   assert.equal(vm.editorVisible, true, 'UI-37C1：父层见 close=false 不得关闭弹窗')
@@ -580,7 +579,7 @@ test('Codex UI-37C1 无新增勾选时保存成功 → close=true，父层关闭
   await flush()
   const editor = find(renderFrom(TAB_RENDER, vm), 'PermissionGroupEditor')!
   // 模拟无新增勾选的保存成功事件。
-  const done = editor.props!.onSaved({ ok: true, close: true, remainingDirty: false })
+  const done = editor.props!.onSaved({ ok: true, close: true, remainingDirty: false, group_id: 'g-dept' })
   await flush()
   assert.equal(vm.editorVisible, false, '无新增勾选时成功关闭弹窗')
   await done

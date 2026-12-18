@@ -216,7 +216,7 @@ test('F7 close=false 时刷新列表失败：弹窗内必须出现刷新错误�
   await settle(3)
 
   fail = true
-  await vm.onEditorSaved({ ok: true, close: false, remainingDirty: true })
+  await vm.onEditorSaved({ ok: true, close: false, remainingDirty: true, group_id: 'g-dept' })
   await settle(3)
   assert.equal(vm.editorVisible, true, 'close=false 必须保持弹窗打开')
   assert.equal(vm.loadError, 'resolved:500', '刷新列表失败记录 loadError')
