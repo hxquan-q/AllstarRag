@@ -211,8 +211,9 @@ test('AC-1/AC-2 UserTable 布局规则：根 flex 列、__scroll 唯一纵向滚
   assert.match(css, /\.user-table__scroll\s+:deep\(\.t-table thead th\)\s*\{[^}]*position:\s*sticky/, '表头 sticky 保留')
 
   const pager = ruleBody(css, '.user-table__pager')
-  assertDecl(pager, /flex:\s*0 0 auto/, '分页条不参与剩余高度分配')
   assertDecl(pager, /flex-shrink:\s*0/, '分页条不得被压缩，固定在卡片底部')
+  // R2-L3：重复的 flex: 0 0 auto 已删除，仅保留等价的 flex-shrink: 0（grow 默认 0、basis 默认 auto）。
+  assert.doesNotMatch(pager!, /flex\s*:\s*0\s+0\s+auto/, '分页条不得同时重复写 flex: 0 0 auto')
   assertDecl(pager, /overflow-x:\s*auto/, '窄屏分页条自身横向滚动')
 })
 

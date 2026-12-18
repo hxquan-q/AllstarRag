@@ -179,6 +179,7 @@ test('R2-M1 保存在途再勾选 KB X + PUT 成功 + load 失败 → 关闭放�
 
   // 重开后编辑器本地 dirty 复位：以重开拿到的 props 挂载真实编辑器，本地勾选=快照且 dirty=false。
   const reopenedSaved: any[] = []
+  t.mock.timers.reset()
   const reopenedEditor = await mountEditor(t, NOOP_API, reopenedSaved, plain(reopened))
   assert.deepEqual([...reopenedEditor.vm.localAgentIds], ['a1', 'a2', 'a3'], 'R2-M1：重开后本地 agent 勾选=服务端快照')
   assert.deepEqual([...reopenedEditor.vm.localKnowledgeBaseIds], ['kb1', 'kb2', 'kb3'],
@@ -398,7 +399,6 @@ test('R2-M1 保存在途切组：发起保存组按 group_id 合并正确快照�
   await flush()
   const savingTab = editorNode.props!.onSaved(payload)
   await flush(); await flush()
-  await savingTab
 
   const cacheA = tab.vm.groups.find((g: any) => g.id === 'g-dept')!
   const cacheB = tab.vm.groups.find((g: any) => g.id === 'g-r2-b')!
@@ -408,7 +408,9 @@ test('R2-M1 保存在途切组：发起保存组按 group_id 合并正确快照�
   assert.deepEqual(plain(cacheB.agent_ids), ['b1'],
     'R2-M1：B 组缓存不得被 A 的保存快照或 B 的未提交草稿写入（保持原值）')
   assert.deepEqual(plain(cacheB.knowledge_base_ids), ['kb-b'], 'R2-M1：B 的未提交 KB 草稿不落 B 组缓存')
+  // onEditorSaved 按契约 await load()：先放行挂起的列表 GET 再 await，避免死锁。
   pendingList.resolve([])
+  await savingTab
   await flush()
 })
 
