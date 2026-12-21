@@ -111,7 +111,7 @@ test('新建/改名/删除编排：打开弹窗、成功刷新列表、全员组
   assert.equal(editor.props!.group.id, 'g-dept')
   // 编辑器保存（成员/绑定）后通知 Tab 重新拉取列表。
   const listCallsBeforeSaved = calls.list.length
-  await editor.props!.onSaved()
+  await editor.props!.onSaved({ ok: true, close: true, remainingDirty: false, group_id: 'g-dept' })
   await flush()
   assert.ok(calls.list.length > listCallsBeforeSaved, '成员/绑定保存后必须重新拉取列表')
 

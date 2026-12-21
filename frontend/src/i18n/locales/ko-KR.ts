@@ -9563,6 +9563,8 @@ export default {
         empty: '구성원이 없습니다',
       },
       bindings: {
+        dialogTitle: '바인딩 편집',
+        dialogCancel: '취소',
         agentsTitle: '바인딩된 agent',
         builtinUnavailable: '기본적으로 사용 가능하며, 여기서 권한을 회수할 수 없습니다.',
         knowledgeBasesTitle: '바인딩된 지식베이스',

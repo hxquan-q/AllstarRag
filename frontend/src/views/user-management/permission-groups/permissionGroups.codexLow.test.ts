@@ -66,7 +66,7 @@ test('F1 保存在途时新增的 agent 不被同 id 重拉覆盖，dirty 保留
     },
     './permissionGroupErrors': { resolvePermissionGroupError: () => 'resolved' },
   }, {
-    group: f1Group, tenantId: 7,
+    group: f1Group, tenantId: 7, visible: true,
     agentOptions: [{ id: 'a1', label: 'A1' }, { id: 'a2', label: 'A2' }],
     knowledgeBaseOptions: [],
   })
@@ -188,7 +188,7 @@ test('F4 绑定保存失败显示中文错误提示且 dirty 保留可重试', a
         ),
       },
     }, {
-      group: f4Group, tenantId: 7,
+      group: f4Group, tenantId: 7, visible: true,
       agentOptions: [{ id: 'a1', label: 'A1' }, { id: 'a2', label: 'A2' }],
       knowledgeBaseOptions: [{ id: 'kb1', label: 'KB1' }, { id: 'kb2', label: 'KB2' }],
     })

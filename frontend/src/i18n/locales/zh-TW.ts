@@ -9559,6 +9559,8 @@ export default {
         empty: '暫無成員',
       },
       bindings: {
+        dialogTitle: '編輯綁定',
+        dialogCancel: '取消',
         agentsTitle: '綁定的 agent',
         builtinUnavailable: '預設可用，不能在這裡收權。',
         knowledgeBasesTitle: '綁定的知識庫',

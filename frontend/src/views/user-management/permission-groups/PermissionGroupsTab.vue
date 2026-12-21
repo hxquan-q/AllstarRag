@@ -51,14 +51,6 @@
         v-else
         :description="t('userManagement.permissionGroups.searchEmpty')"
       />
-      <PermissionGroupEditor
-        v-if="selectedGroup"
-        :group="selectedGroup"
-        :tenant-id="tenantId"
-        :agentOptions="agentOptions"
-        :knowledgeBaseOptions="knowledgeBaseOptions"
-        @saved="load"
-      />
     </template>
 
     <t-divider>{{ t('userManagement.permissionGroups.grants.title') }}</t-divider>
@@ -66,6 +58,20 @@
       :tenant-id="tenantId"
       :agentOptions="agentOptions"
       :knowledgeBaseOptions="knowledgeBaseOptions"
+    />
+
+    <!-- 编辑绑定弹窗常驻挂载、仅切 visible，让 TDesign 自带的打开/关闭缩放过渡生效；
+         关闭期间不显示也不占位（AC-6），重拉失败保留弹窗与草稿（L5）。 -->
+    <PermissionGroupEditor
+      :visible="editorVisible"
+      :group="editorGroup"
+      :tenant-id="tenantId"
+      :agentOptions="agentOptions"
+      :knowledgeBaseOptions="knowledgeBaseOptions"
+      :refresh-error="loadError"
+      @saved="onEditorSaved"
+      @retry="load"
+      @close="closeEditor"
     />
 
     <PermissionGroupFormDialog
@@ -107,6 +113,7 @@ const query = ref('')
 const loading = ref(false)
 const loadError = ref('')
 const selectedId = ref<string | null>(null)
+const editorVisible = ref(false)
 const agentOptions = ref<ResourceOption[]>([])
 const knowledgeBaseOptions = ref<ResourceOption[]>([])
 const resourcesError = ref(false)
@@ -119,6 +126,19 @@ const hasAllMembersGroup = computed(() => groups.value.some((group) => group.is_
 const selectedGroup = computed(
   () => groups.value.find((group) => group.id === selectedId.value) ?? null,
 )
+// 弹窗常驻挂载需要始终有可渲染的 group：关闭动画期间沿用最后一次打开的组；
+// 打开时优先用最新列表里的组，保证列表刷新能回填到弹窗内容。
+const lastEditorGroup = ref<PermissionGroupDetail>({
+  id: '',
+  name: '',
+  department_key: '',
+  is_all_members: false,
+  member_count: 0,
+  member_ids: [],
+  agent_ids: [],
+  knowledge_base_ids: [],
+})
+const editorGroup = computed(() => selectedGroup.value ?? lastEditorGroup.value)
 
 // 客户端按组名/部门键过滤列表；关键字去空格且不区分大小写，不触发请求。
 const filteredGroups = computed(() => {
@@ -144,6 +164,7 @@ async function load() {
     groups.value = list
     if (selectedId.value && !groups.value.some((group) => group.id === selectedId.value)) {
       selectedId.value = null
+      editorVisible.value = false
     }
   } catch (error) {
     if (seq !== loadSeq) return
@@ -179,7 +200,51 @@ async function loadResources() {
 }
 
 function selectGroup(group: PermissionGroupDetail) {
+  lastEditorGroup.value = group
   selectedId.value = group.id
+  editorVisible.value = true
+}
+
+function closeEditor() {
+  editorVisible.value = false
+  selectedId.value = null
+}
+
+interface EditorSavedPayload {
+  ok: boolean
+  close: boolean
+  remainingDirty?: boolean
+  group_id?: string
+  agent_ids?: string[]
+  knowledge_base_ids?: string[]
+  member_ids?: string[]
+  member_count?: number
+}
+
+// 按 payload.group_id 把本次实际提交的类别快照合并进列表缓存：只合并
+// payload 带了的类别，未提交类别与保存期间的新草稿都不写缓存（R2-M1）；
+// 发起保存的组已不在列表里时 no-op。
+function mergeSavedGroup(payload: EditorSavedPayload) {
+  const group = groups.value.find((item) => item.id === payload.group_id)
+  if (!group) return
+  if (payload.agent_ids !== undefined) group.agent_ids = [...payload.agent_ids]
+  if (payload.knowledge_base_ids !== undefined) {
+    group.knowledge_base_ids = [...payload.knowledge_base_ids]
+  }
+  if (payload.member_ids !== undefined) group.member_ids = [...payload.member_ids]
+  if (typeof payload.member_count === 'number') {
+    group.member_count = payload.member_count
+  }
+}
+
+// 编辑器保存（绑定或成员）：先合并已保存快照并刷新列表；仅绑定保存成功
+// 且允许关闭时才关闭弹窗。保存期间又有新勾选、已切组或成员弹窗仍打开时
+// 编辑器会传 close=false：刷新失败时弹窗内显示错误与重试，保持弹窗与草稿
+// （UI-37C1/F7）；失败或成员保存（ok=false）同样保持弹窗（L4/L5）。
+async function onEditorSaved(payload: EditorSavedPayload) {
+  mergeSavedGroup(payload)
+  if (payload.ok && payload.close) closeEditor()
+  await load()
 }
 
 function openCreate() {
@@ -217,6 +282,17 @@ watch(
   () => props.tenantId,
   () => {
     selectedId.value = null
+    editorVisible.value = false
+    lastEditorGroup.value = {
+      id: '',
+      name: '',
+      department_key: '',
+      is_all_members: false,
+      member_count: 0,
+      member_ids: [],
+      agent_ids: [],
+      knowledge_base_ids: [],
+    }
     void load()
     void loadResources()
   },

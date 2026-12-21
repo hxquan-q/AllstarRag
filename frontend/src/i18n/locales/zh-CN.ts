@@ -9562,6 +9562,8 @@ export default {
         empty: '暂无成员',
       },
       bindings: {
+        dialogTitle: '编辑绑定',
+        dialogCancel: '取消',
         agentsTitle: '绑定的 agent',
         builtinUnavailable: '默认可用，不能在这里收权。',
         knowledgeBasesTitle: '绑定的知识库',

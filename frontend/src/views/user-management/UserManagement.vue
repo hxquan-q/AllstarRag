@@ -1,5 +1,5 @@
 <template>
-  <div class="user-management">
+  <div ref="rootRef" class="user-management" :class="{ 'user-management--narrow': narrow }">
     <div v-if="capabilitiesPending" class="user-management__state">
       <t-loading size="small" />
       <span>{{ t('userManagement.states.loading') }}</span>
@@ -65,6 +65,7 @@
 
       <section class="user-management__content">
         <UserTable
+          ref="userTableRef"
           v-model:page="page"
           v-model:page-size="pageSize"
           :items="rows"
@@ -78,6 +79,7 @@
           :scope="scope"
           :can-reset-password="canResetPassword"
           :single-tenant="singleTenant"
+          :list-key="acceptedListKey"
           @change="onPageChange"
           @retry="load"
           @change-role="onChangeRole"
@@ -107,6 +109,7 @@
           v-if="canSeeOperations && activeTab === 'operations'"
           :tenant-id="tenantId"
           :single-tenant="singleTenant"
+          class="user-management__operations"
         />
       </KeepAlive>
 
@@ -159,7 +162,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, KeepAlive, ref } from 'vue'
+import { computed, KeepAlive, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { updateMemberRole, type TenantRole } from '@/api/tenant/members'
@@ -205,6 +208,7 @@ const {
   loading,
   error,
   tenantId,
+  acceptedListKey,
   load,
   reload,
   loadTransferCandidates,
@@ -234,6 +238,35 @@ const canSeeInvites = computed(() => can('user.invite'))
 const canSeeOperations = computed(() => can('user.view'))
 type ManagementTab = 'members' | 'invites' | 'operations' | 'sync' | 'permission-groups'
 const activeTab = ref<ManagementTab>('members')
+
+// 切回成员 Tab 时让成员表回到顶部：v-show 隐藏期间响应到达设置的
+// scrollTop=0 在 display:none 下不生效，需要等显示后再归零。
+const userTableRef = ref<{
+  resetScroll: () => void
+} | null>(null)
+watch(activeTab, (tab) => {
+  if (tab !== 'members') return
+  void nextTick(() => userTableRef.value?.resetScroll())
+})
+
+// 窄布局按页面容器自身宽度判定（设置弹窗内的面板可能远窄于视口）。
+const rootRef = ref<HTMLElement | null>(null)
+const narrow = ref(false)
+let resizeObserver: ResizeObserver | null = null
+
+onMounted(() => {
+  if (typeof ResizeObserver === 'undefined' || !rootRef.value) return
+  resizeObserver = new ResizeObserver((entries) => {
+    const width = entries[0]?.contentRect.width ?? 0
+    narrow.value = width > 0 && width <= 700
+  })
+  resizeObserver.observe(rootRef.value)
+})
+
+onBeforeUnmount(() => {
+  resizeObserver?.disconnect()
+  resizeObserver = null
+})
 
 const actionMode = ref<UserActionMode | null>(null)
 const actionTarget = ref<UserRow | null>(null)
@@ -315,11 +348,14 @@ async function onRevokeSystemAdmin(row: UserRow) {
 .user-management {
   display: flex;
   flex-direction: column;
+  box-sizing: border-box;
   gap: 12px;
   height: 100%;
   min-height: 0;
   padding: 16px 20px;
-  overflow-y: auto;
+  // 高度链由设置弹窗的 .section 给定；页面自身不再整页滚动，
+  // 滚动只发生在成员表 .user-table__scroll 或各 Tab 面板内部。
+  overflow: hidden;
   background: var(--td-bg-color-container);
 }
 
@@ -329,12 +365,16 @@ async function onRevokeSystemAdmin(row: UserRow) {
   flex-wrap: wrap;
   align-items: center;
   gap: 12px 16px;
+  min-width: 0;
 }
 
 .user-management__toolbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 12px;
+  min-width: 0;
+  max-width: 100%;
   margin-left: auto;
 }
 
@@ -356,7 +396,9 @@ async function onRevokeSystemAdmin(row: UserRow) {
   display: flex;
   flex: 1;
   gap: 16px;
+  min-width: 0;
   min-height: 0;
+  overflow: hidden;
 }
 
 .user-management__content {
@@ -366,17 +408,73 @@ async function onRevokeSystemAdmin(row: UserRow) {
   gap: 12px;
   min-width: 0;
   min-height: 0;
+  overflow: hidden;
 }
 
-// 同步面板按自然高度展开，不参与 flex 压缩；超出时随页面一起滚动。
+// 操作记录面板自己占满剩余高度并在内部纵向滚动。
+.user-management__operations {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+// 同步面板占满剩余高度，内部自然高度超出时自行滚动。
 .user-management__sync {
-  flex: 0 0 auto;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
   padding-bottom: 8px;
 }
 
-// 权限组面板同样按自然高度展开，由面板内部自行滚动/换行。
-.user-management__permission-groups {
-  flex: 0 0 auto;
+// 权限组面板自身根规则是 flex: 0 0 auto，这里用更高优先级让它在
+// 用户管理剩余高度内滚动（面板内部布局与逻辑不变）。
+.user-management .user-management__permission-groups.pg-tab {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+// 窄布局以容器宽度（ResizeObserver 加 .user-management--narrow）为准；
+// @media 保留兼容视口本身很窄的场景。窄布局目录不限高、不滚动，
+// 目录项紧凑折行横向排列，避免与表格形成第二条纵向滚动条。
+.narrow-layout() {
+  .user-management__body {
+    flex-direction: column;
+  }
+
+  .user-management__body :deep(.role-directory) {
+    box-sizing: border-box;
+    flex: 0 0 auto;
+    width: 100%;
+    max-height: none;
+    overflow: visible;
+  }
+
+  .user-management__body :deep(.role-directory__list) {
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
+
+  .user-management__body :deep(.role-directory__item) {
+    width: auto;
+    max-width: 100%;
+  }
+}
+
+.user-management--narrow {
+  padding: 12px;
+
+  .narrow-layout();
+}
+
+@media (max-width: 720px) {
+  .user-management {
+    padding: 12px;
+  }
+
+  .narrow-layout();
 }
 
 .user-management__tabs {

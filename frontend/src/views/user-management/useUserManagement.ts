@@ -47,6 +47,8 @@ export function useUserManagement() {
   /** 空间筛选（Q34）：current 默认；other/all 仅系统管理员界面可见，后端放行。 */
   const scope = ref<UserManagementListScope>('current')
   const searchQuery = ref('')
+  /** 已应用的搜索词（去首尾空白）：请求、列表键与翻页判定都用它，不直接用输入草稿。 */
+  const appliedQuery = ref('')
   const page = ref(1)
   const pageSize = ref(DEFAULT_PAGE_SIZE)
   const rows = ref<UserRow[]>([])
@@ -58,6 +60,11 @@ export function useUserManagement() {
   const loading = ref(false)
   const error = ref('')
   const initialized = ref(false)
+  /**
+   * 最近一次「已接受成功响应」的列表键：租户/目录/空间视图/页码/每页条数/搜索词。
+   * 旧响应与错误响应不更新它，同键重载键不变；UserTable 据此决定是否回顶。
+   */
+  const acceptedListKey = ref('')
 
   const tenantId = computed(() => auth.effectiveTenantId)
   const currentUserId = computed(() => auth.currentUserId)
@@ -81,6 +88,8 @@ export function useUserManagement() {
   // 只接受最后一次请求的结果，切换目录/搜索时旧请求直接丢弃。
   let requestSeq = 0
   let searchTimer: ReturnType<typeof setTimeout> | null = null
+  /** 在途列表请求的页码；非第一页请求在输入搜索词时立即作废（F13）。 */
+  let inflightPage: number | null = null
 
   // 目录计数；scope=other/all 时后端按视图内去重用户数返回，键可能缺 0 值。
   // T08 后 admin 目录与后端单角色一一对应，不再有 contributor+admin
@@ -152,8 +161,8 @@ export function useUserManagement() {
     return collected
   }
 
-  function filterSystemAdmins(items: UserRow[]): UserRow[] {
-    const keyword = searchQuery.value.trim().toLowerCase()
+  function filterSystemAdmins(items: UserRow[], query: string): UserRow[] {
+    const keyword = query.trim().toLowerCase()
     if (!keyword) return items
     return items.filter((row) => {
       const email = row.email?.toLowerCase() ?? ''
@@ -177,6 +186,7 @@ export function useUserManagement() {
    */
   async function fetchDirectoryList(
     tenantId: number | string,
+    query: string,
   ): Promise<{
     items: UserRow[]
     total: number
@@ -185,7 +195,7 @@ export function useUserManagement() {
   }> {
     const params: UserManagementListParams = {
       scope: scope.value,
-      q: searchQuery.value.trim() || undefined,
+      q: query || undefined,
       page: page.value,
       page_size: pageSize.value,
     }
@@ -203,27 +213,46 @@ export function useUserManagement() {
     }
   }
 
+  /** 当前请求对应的列表键（在发请求前取快照，避免响应回来时已被新输入改掉）。 */
+  function currentListKey(): string {
+    return [
+      tenantId.value ?? '',
+      selectedRole.value,
+      scope.value,
+      page.value,
+      pageSize.value,
+      appliedQuery.value,
+    ].join('|')
+  }
+
   async function load() {
     if (!canView.value) return
     const currentSeq = ++requestSeq
+    // 请求时快照：key、过滤、分页都用同一组值（F12）。
+    const requestQuery = appliedQuery.value
+    const requestPage = page.value
+    const requestPageSize = pageSize.value
+    const requestKey = currentListKey()
+    inflightPage = requestPage
     loading.value = true
     error.value = ''
     try {
       if (selectedRole.value === 'system_admin') {
         const all = await fetchAllSystemAdmins()
         if (currentSeq !== requestSeq) return
-        const filtered = filterSystemAdmins(all)
+        const filtered = filterSystemAdmins(all, requestQuery)
         total.value = filtered.length
-        const start = (page.value - 1) * pageSize.value
-        rows.value = filtered.slice(start, start + pageSize.value)
+        const start = (requestPage - 1) * requestPageSize
+        rows.value = filtered.slice(start, start + requestPageSize)
       } else {
         const currentTenantId = tenantId.value
         if (currentTenantId == null) {
           rows.value = []
           total.value = 0
+          acceptedListKey.value = requestKey
           return
         }
-        const result = await fetchDirectoryList(currentTenantId)
+        const result = await fetchDirectoryList(currentTenantId, requestQuery)
         if (currentSeq !== requestSeq) return
         rows.value = result.items
         total.value = result.total
@@ -233,6 +262,8 @@ export function useUserManagement() {
         // 仅 scope=all 响应带该键；其他视图不渲染无空间目录，0 无副作用。
         noMembershipCount.value = result.noMembershipCount ?? 0
       }
+      // 只在这里记录已接受列表键：旧序号响应与 catch 错误分支都不会走到。
+      acceptedListKey.value = requestKey
       initialized.value = true
     } catch (loadError) {
       if (currentSeq !== requestSeq) return
@@ -240,7 +271,10 @@ export function useUserManagement() {
       rows.value = []
       total.value = 0
     } finally {
-      if (currentSeq === requestSeq) loading.value = false
+      if (currentSeq === requestSeq) {
+        loading.value = false
+        inflightPage = null
+      }
     }
   }
 
@@ -262,6 +296,8 @@ export function useUserManagement() {
     // 「无空间」目录只存在于超管的全平台视图；目录不存在时选中无效。
     if (role === 'no_space' && !canSeeNoSpaceDirectory.value) return
     clearSearchTimer()
+    // 防抖未触发就切目录：沿用旧行为，把当前草稿词视为已应用。
+    appliedQuery.value = searchQuery.value.trim()
     selectedRole.value = role
     page.value = 1
     void load()
@@ -272,6 +308,7 @@ export function useUserManagement() {
     if (next === scope.value) return
     if (next !== 'current' && !capabilities.isSystemAdmin) return
     clearSearchTimer()
+    appliedQuery.value = searchQuery.value.trim()
     scope.value = next
     // 离开 all 后「无空间」目录消失：选中态回退 owner，不能停留在
     // no_space（否则会一直发 without_membership 请求而后端 400）。
@@ -288,8 +325,16 @@ export function useUserManagement() {
   watch(searchQuery, () => {
     clearSearchTimer()
     if (!canView.value) return
+    // 输入新词后非第一页的在途响应立即作废，避免防抖窗口内旧页响应
+    // 被接受并提前写 acceptedListKey（F13）；第一页在途响应按请求时
+    // 快照接受，与已应用搜索词一致（F12）。
+    if (inflightPage !== null && inflightPage !== 1) {
+      requestSeq++
+      inflightPage = null
+    }
     searchTimer = setTimeout(() => {
       searchTimer = null
+      appliedQuery.value = searchQuery.value.trim()
       page.value = 1
       void load()
     }, SEARCH_DEBOUNCE_MS)
@@ -297,6 +342,12 @@ export function useUserManagement() {
 
   async function onPageChange() {
     clearSearchTimer()
+    // 草稿词还没应用就点翻页：按搜索应用处理，回第 1 页并以新词查询（F14）。
+    const draftQuery = searchQuery.value.trim()
+    if (draftQuery !== appliedQuery.value) {
+      appliedQuery.value = draftQuery
+      page.value = 1
+    }
     await load()
   }
 
@@ -376,6 +427,7 @@ export function useUserManagement() {
     loading,
     error,
     initialized,
+    acceptedListKey,
     load,
     reload,
     loadTransferCandidates,

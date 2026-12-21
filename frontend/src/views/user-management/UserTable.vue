@@ -20,7 +20,7 @@
     </div>
 
     <template v-else>
-      <div class="user-table__scroll">
+      <div ref="scrollRef" class="user-table__scroll" @scroll="onScroll">
         <t-table
           row-key="user_id"
           table-layout="fixed"
@@ -99,7 +99,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { TenantRole } from '@/api/tenant/members'
 import type { UserManagementListScope } from '@/api/user-management'
@@ -149,8 +149,13 @@ const props = withDefaults(
     canResetPassword?: boolean
     /** 单租户外壳：owner 角色显示「拥有者」；由页面壳按能力投影传入。 */
     singleTenant?: boolean
+    /**
+     * 最近一次已接受列表的键（租户/目录/视图/页码/每页条数/搜索词）。
+     * 键变化后滚回顶部；不变（同键重载）则保留用户当前滚动位置。
+     */
+    listKey?: string
   }>(),
-  { scope: 'current', canResetPassword: false, singleTenant: false },
+  { scope: 'current', canResetPassword: false, singleTenant: false, listKey: '' },
 )
 
 const emit = defineEmits<{
@@ -182,6 +187,47 @@ const currentPageSize = computed({
   get: () => props.pageSize,
   set: (value: number) => emit('update:pageSize', value),
 })
+
+const scrollRef = ref<HTMLElement | null>(null)
+// 记录最后一次滚动位置及所属列表键：错误分支会卸载滚动容器，
+// 同键重试重建容器时恢复位置；新键或显式回顶才清零。
+let lastScrollTop = 0
+let savedListKey = props.listKey
+
+function onScroll() {
+  if (scrollRef.value) lastScrollTop = scrollRef.value.scrollTop
+}
+
+// 只有父层记录的新列表键变化（已接受响应）才回顶；失败响应、旧序号响应
+// 与同键重载不会更新 listKey，因此不会误复位。
+watch(
+  () => props.listKey,
+  (key) => {
+    savedListKey = key
+    lastScrollTop = 0
+    void nextTick(() => {
+      if (scrollRef.value) scrollRef.value.scrollTop = 0
+    })
+  },
+)
+
+// 滚动容器卸载前保存位置，重建时若仍是同一列表键则恢复。
+watch(
+  scrollRef,
+  (el, oldEl) => {
+    if (oldEl) lastScrollTop = oldEl.scrollTop
+    if (el && props.listKey === savedListKey) el.scrollTop = lastScrollTop
+  },
+  { flush: 'post' },
+)
+
+/** 供父层切回成员 Tab 时调用：当前容器归零并清掉记录的位置。 */
+function resetScroll() {
+  lastScrollTop = 0
+  if (scrollRef.value) scrollRef.value.scrollTop = 0
+}
+
+defineExpose({ resetScroll })
 
 // 角色下拉的展示值：admin 与后端角色一一对应；迁移残留的 contributor 行
 // 已按普通管理员归并显示，选值统一落到 admin。走到这里的角色只会是
@@ -269,6 +315,7 @@ function onRoleChange(row: UserRow, value: unknown) {
   display: flex;
   flex-direction: column;
   flex: 1;
+  min-width: 0;
   min-height: 0;
   gap: 12px;
 }
@@ -286,15 +333,23 @@ function onRoleChange(row: UserRow, value: unknown) {
 
 .user-table__scroll {
   flex: 1;
+  min-width: 0;
   min-height: 0;
-  overflow: visible;
+  overflow-x: auto;
+  overflow-y: auto;
 
-  // 表头吸顶：整页只有设置弹窗一层滚动，表头在滚动时保持可见。
+  // 表头吸顶：表头与表体在卡片内同一滚动区，表头在滚动时保持可见。
   :deep(.t-table thead th) {
     position: sticky;
     top: 0;
     z-index: 2;
     background: var(--td-bg-color-container);
+  }
+
+  // TDesign 内部内容区默认自带 overflow:auto，会与外层形成嵌套滚动；
+  // 统一由外层 .user-table__scroll 承担滚动。
+  :deep(.t-table__content) {
+    overflow: visible;
   }
 }
 
@@ -306,8 +361,51 @@ function onRoleChange(row: UserRow, value: unknown) {
   color: var(--td-text-color-primary);
 }
 
+// 分页条不参与收缩，固定在卡片底部始终可见。
 .user-table__pager {
   display: flex;
+  flex-shrink: 0;
+  flex-wrap: wrap;
   justify-content: flex-end;
+  row-gap: 8px;
+  min-width: 0;
+  overflow-x: auto;
+
+  // TDesign 内层分页默认 nowrap + flex-end，外层折行对它不生效；
+  // 窄卡片里要让内层自己折行并从左排，开头控件才不会被裁到左侧。
+  :deep(.t-pagination) {
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    row-gap: 4px;
+    min-width: 0;
+    white-space: normal;
+  }
+
+  // 总条数默认 flex:1（基准宽 0）会被挤到几乎不可见；保留自适应但按内容占位。
+  :deep(.t-pagination__total) {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  // 每页条数选择器默认不收缩；窄到放不下时允许收进容器内。
+  :deep(.t-pagination__select) {
+    flex-shrink: 1;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  // 选择器内层是 fit-content 自适应宽，父级被压缩时不让它溢出。
+  :deep(.t-pagination__select .t-input__wrap),
+  :deep(.t-pagination__select .t-input) {
+    max-width: 100%;
+  }
+
+  // 页码组默认整体不折行；窄时允许页码按钮换行。
+  :deep(.t-pagination__pager) {
+    flex-shrink: 1;
+    flex-wrap: wrap;
+    min-width: 0;
+    row-gap: 2px;
+  }
 }
 </style>
