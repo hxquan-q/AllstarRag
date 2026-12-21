@@ -414,6 +414,8 @@ async function saveMembers(memberIds: string[]) {
 
   .t-dialog__footer {
     flex-shrink: 0;
+    box-sizing: border-box;
+    width: 100%;
     padding: 12px 24px 16px;
     border-top: 1px solid var(--td-component-stroke);
   }
