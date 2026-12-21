@@ -4,6 +4,8 @@
     width="720px"
     placement="center"
     dialog-class-name="pg-editor-dialog"
+    lazy
+    destroy-on-close
     :header="t('userManagement.permissionGroups.bindings.dialogTitle')"
     :confirm-btn="{ content: t('userManagement.permissionGroups.bindings.save'), loading: saving }"
     :cancel-btn="{ content: t('userManagement.permissionGroups.bindings.dialogCancel'), disabled: saving }"
@@ -343,6 +345,52 @@ async function saveMembers(memberIds: string[]) {
 </script>
 
 <style lang="less">
+@keyframes pgEditorDialogIn {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes pgEditorDialogOut {
+  from {
+    opacity: 1;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+}
+
+/* 覆盖 TDesign 默认的 scale(0.01) 缩放，改成轻量的 96%→100% 缩放淡入/淡出。 */
+.t-dialog-zoom__vue-enter-active .t-dialog.pg-editor-dialog {
+  animation-name: pgEditorDialogIn;
+  animation-duration: 0.18s;
+  animation-timing-function: cubic-bezier(0.2, 0, 0.2, 1);
+  animation-fill-mode: both;
+  animation-play-state: paused;
+}
+
+.t-dialog-zoom__vue-leave-active .t-dialog.pg-editor-dialog {
+  animation-name: pgEditorDialogOut;
+  animation-duration: 0.18s;
+  animation-timing-function: cubic-bezier(0.2, 0, 0.2, 1);
+  animation-fill-mode: both;
+  animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .t-dialog-zoom__vue-enter-active .t-dialog.pg-editor-dialog,
+  .t-dialog-zoom__vue-leave-active .t-dialog.pg-editor-dialog {
+    animation: none;
+  }
+}
+
 .t-dialog.pg-editor-dialog {
   display: flex;
   flex-direction: column;

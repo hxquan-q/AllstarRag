@@ -60,11 +60,11 @@
       :knowledgeBaseOptions="knowledgeBaseOptions"
     />
 
-    <!-- 编辑绑定弹窗挂在 Tab 根部，不随列表区隐藏而卸载：重拉失败保留弹窗与草稿（L5）。 -->
+    <!-- 编辑绑定弹窗常驻挂载、仅切 visible，让 TDesign 自带的打开/关闭缩放过渡生效；
+         关闭期间不显示也不占位（AC-6），重拉失败保留弹窗与草稿（L5）。 -->
     <PermissionGroupEditor
-      v-if="selectedGroup && editorVisible"
       :visible="editorVisible"
-      :group="selectedGroup"
+      :group="editorGroup"
       :tenant-id="tenantId"
       :agentOptions="agentOptions"
       :knowledgeBaseOptions="knowledgeBaseOptions"
@@ -126,6 +126,19 @@ const hasAllMembersGroup = computed(() => groups.value.some((group) => group.is_
 const selectedGroup = computed(
   () => groups.value.find((group) => group.id === selectedId.value) ?? null,
 )
+// 弹窗常驻挂载需要始终有可渲染的 group：关闭动画期间沿用最后一次打开的组；
+// 打开时优先用最新列表里的组，保证列表刷新能回填到弹窗内容。
+const lastEditorGroup = ref<PermissionGroupDetail>({
+  id: '',
+  name: '',
+  department_key: '',
+  is_all_members: false,
+  member_count: 0,
+  member_ids: [],
+  agent_ids: [],
+  knowledge_base_ids: [],
+})
+const editorGroup = computed(() => selectedGroup.value ?? lastEditorGroup.value)
 
 // 客户端按组名/部门键过滤列表；关键字去空格且不区分大小写，不触发请求。
 const filteredGroups = computed(() => {
@@ -187,6 +200,7 @@ async function loadResources() {
 }
 
 function selectGroup(group: PermissionGroupDetail) {
+  lastEditorGroup.value = group
   selectedId.value = group.id
   editorVisible.value = true
 }
@@ -269,6 +283,16 @@ watch(
   () => {
     selectedId.value = null
     editorVisible.value = false
+    lastEditorGroup.value = {
+      id: '',
+      name: '',
+      department_key: '',
+      is_all_members: false,
+      member_count: 0,
+      member_ids: [],
+      agent_ids: [],
+      knowledge_base_ids: [],
+    }
     void load()
     void loadResources()
   },

@@ -90,19 +90,21 @@ test('AC-6 未选中组时权限组页不渲染编辑器，也没有空白编辑
   const { vm } = await mountTab(t, api)
   const nodes = renderFrom(TAB_RENDER, vm)
   assert.ok(find(nodes, 'PermissionGroupList'), '列表必须渲染')
-  assert.equal(find(nodes, 'PermissionGroupEditor'), undefined,
-    '未选中任何组时不得渲染 PermissionGroupEditor（不能保留空白编辑器区）')
+  const editors = nodes.filter((node) => node.type === 'PermissionGroupEditor')
+  assert.equal(editors.length, 1, '编辑器常驻挂载（承载打开/关闭动画），但必须不可见')
+  assert.equal(editors[0]!.props!.visible, false,
+    '未选中任何组时编辑器必须 visible=false（不能出现空白编辑器区）')
   assert.equal(vm.editorVisible, false)
 
   // 列表下方只有分隔线与个人例外编辑器，不再内联绑定编辑器。
   const dividerIdx = nodes.findIndex((node) => node.type === 't-divider')
   assert.ok(dividerIdx >= 0)
   const below = nodes.slice(dividerIdx)
-  assert.equal(below.some((node) => node.type === 'PermissionGroupEditor'), false,
-    '列表下方（分隔线之后）不得内联渲染绑定编辑器')
+  assert.equal(below.some((node) => node.type === 'PermissionGroupEditor' && node.props?.visible === true), false,
+    '列表下方（分隔线之后）不得内联渲染可见绑定编辑器')
 })
 
-test('AC-6 点击组（列表 select）打开弹窗且只挂一个编辑器；关闭后卸载', async (t) => {
+test('AC-6 点击组（列表 select）打开弹窗且只挂一个编辑器；关闭后不可见', async (t) => {
   const { api } = makeApi()
   const { vm } = await mountTab(t, api)
   find(renderFrom(TAB_RENDER, vm), 'PermissionGroupList')!.props!.onSelect(deptGroup)
@@ -116,13 +118,14 @@ test('AC-6 点击组（列表 select）打开弹窗且只挂一个编辑器；�
   assert.equal(editors[0]!.props!.visible, true, '弹窗 visible=true')
   assert.equal(editors[0]!.props!.group.id, deptGroup.id)
 
-  // 取消/关闭 → 父层 closeEditor 卸载编辑器，未选中。
+  // 取消/关闭 → 父层 closeEditor 收起弹窗（visible=false），未选中；组件常驻以承载关闭动画。
   editors[0]!.props!.onClose()
   await flush()
   assert.equal(vm.editorVisible, false)
   assert.equal(vm.selectedId, null)
-  assert.equal(find(renderFrom(TAB_RENDER, vm), 'PermissionGroupEditor'), undefined,
-    '关闭后弹窗卸载，不留空白编辑器区')
+  const after = renderFrom(TAB_RENDER, vm).filter((node) => node.type === 'PermissionGroupEditor')
+  assert.equal(after.filter((node) => node.props?.visible === true).length, 0,
+    '关闭后弹窗不可见（不留空白编辑器区）')
 })
 
 // ---------------------------------------------------------------------------
@@ -386,7 +389,8 @@ test('AC-8 父层：绑定保存成功 ok:true+close:true → 弹窗关闭且刷
   assert.equal(vm.editorVisible, false, '成功且 close=true 时关闭弹窗')
   assert.equal(vm.selectedId, null)
   assert.ok(calls.list.length > listBefore, '关闭后刷新列表')
-  assert.equal(find(renderFrom(TAB_RENDER, vm), 'PermissionGroupEditor'), undefined)
+  assert.equal(find(renderFrom(TAB_RENDER, vm), 'PermissionGroupEditor')!.props!.visible, false,
+    '关闭后弹窗不可见')
 })
 
 test('AC-8 父层：保存失败 ok:false → 不关闭弹窗，仍刷新列表', async (t) => {
@@ -583,7 +587,8 @@ test('Codex UI-37C1 无新增勾选时保存成功 → close=true，父层关闭
   await flush()
   assert.equal(vm.editorVisible, false, '无新增勾选时成功关闭弹窗')
   await done
-  assert.equal(find(renderFrom(TAB_RENDER, vm), 'PermissionGroupEditor'), undefined)
+  assert.equal(find(renderFrom(TAB_RENDER, vm), 'PermissionGroupEditor')!.props!.visible, false,
+    '关闭后弹窗不可见')
   void put
 })
 
