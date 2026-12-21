@@ -134,9 +134,9 @@ func TestYunzhijiaT09ListPageKeywordMatchesNameOrDepartmentIgnoringCase(t *testi
 	baseFilter := types.YunzhijiaEmployeeListFilter{Offset: 0, Limit: 20}
 
 	cases := []struct {
-		name      string
-		q         string
-		wantHits  []string
+		name     string
+		q        string
+		wantHits []string
 	}{
 		{"name-lower", "alice", []string{"open-a"}},
 		{"name-upper", "ALICE", []string{"open-a"}},
