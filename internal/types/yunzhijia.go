@@ -60,10 +60,10 @@ func (YunzhijiaEmployee) TableName() string { return "yunzhijia_employees" }
 // Q 非空时按姓名或部门模糊匹配（不区分大小写）；Status 非空时精确匹配；
 // Offset/Limit 由调用方按页码换算。
 type YunzhijiaEmployeeListFilter struct {
-	Q       string
-	Status  YunzhijiaEmployeeStatus
-	Offset  int
-	Limit   int
+	Q      string
+	Status YunzhijiaEmployeeStatus
+	Offset int
+	Limit  int
 }
 
 // YunzhijiaSyncTrigger 是一次同步运行由谁触发。

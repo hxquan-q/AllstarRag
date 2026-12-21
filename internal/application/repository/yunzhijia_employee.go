@@ -176,7 +176,7 @@ func (r *yunzhijiaEmployeeRepository) applyListFilter(
 	}
 	pattern := "%" + escapeLikeKeyword(filter.Q) + "%"
 	return db.Where(
-		nameLike+" OR "+departmentLike,
+		"("+nameLike+" OR "+departmentLike+")",
 		pattern, likeEscapeChar, pattern, likeEscapeChar,
 	)
 }

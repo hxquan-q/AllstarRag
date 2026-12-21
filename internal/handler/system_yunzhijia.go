@@ -2,7 +2,7 @@ package handler
 
 // 云之家同步管理端 HTTP 入口（T08）。
 //
-// 四个接口全部挂在 /api/v1/system/admin 组并由 g.SystemAdmin() 守卫；
+// 管理端接口全部挂在 /api/v1/system/admin 组并由 g.SystemAdmin() 守卫；
 // handler 再独立校验一次，避免只靠前端或单层中间件。
 // 响应不包含 ticket、token、密码、手机号；blocked 清单只给
 // open_id/姓名/部门/时间/操作人。
