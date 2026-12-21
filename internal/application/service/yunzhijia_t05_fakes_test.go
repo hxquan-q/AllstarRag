@@ -300,6 +300,14 @@ func (r *yzjT05EmployeeRepo) ListBlocked(
 	return out, nil
 }
 
+// ListPage 为 T08 之后新增的仓储方法提供契约完整的最小实现。
+// T05 用例不消费员工明细列表，返回空页；列表行为由 T09 列表用例用专用替身覆盖。
+func (r *yzjT05EmployeeRepo) ListPage(
+	_ context.Context, _ types.YunzhijiaEmployeeListFilter,
+) ([]*types.YunzhijiaEmployee, int64, error) {
+	return []*types.YunzhijiaEmployee{}, 0, nil
+}
+
 func (r *yzjT05EmployeeRepo) MarkBlocked(
 	_ context.Context, openID, blockedBy string,
 ) error {

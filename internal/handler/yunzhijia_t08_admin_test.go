@@ -55,6 +55,14 @@ func (r *yzjT08HandlerEmployeeRepo) Unblock(_ context.Context, openID string) er
 	return nil
 }
 
+// ListPage 为 T08 之后新增的仓储方法提供契约完整的最小实现。
+// T08 用例不消费员工明细列表，返回空页；列表行为由 T09 列表用例覆盖。
+func (r *yzjT08HandlerEmployeeRepo) ListPage(
+	_ context.Context, _ types.YunzhijiaEmployeeListFilter,
+) ([]*types.YunzhijiaEmployee, int64, error) {
+	return []*types.YunzhijiaEmployee{}, 0, nil
+}
+
 func yzjT08HandlerEngine(
 	t *testing.T, h *YunzhijiaAdminHandler, systemAdmin bool,
 ) *gin.Engine {
@@ -73,6 +81,7 @@ func yzjT08HandlerEngine(
 	engine.GET("/sync", h.GetSyncStatus)
 	engine.POST("/sync/preview", h.PreviewSync)
 	engine.POST("/sync", h.TriggerSync)
+	engine.GET("/employees", h.ListEmployees)
 	engine.POST("/unblock", func(c *gin.Context) {
 		c.Params = gin.Params{{Key: "open_id", Value: "open-placeholder"}}
 		h.UnblockEmployee(c)
@@ -98,6 +107,7 @@ func TestYunzhijiaT08HandlerRejectsNonSystemAdmin(t *testing.T) {
 		{http.MethodGet, "/sync"},
 		{http.MethodPost, "/sync/preview"},
 		{http.MethodPost, "/sync"},
+		{http.MethodGet, "/employees"},
 		{http.MethodPost, "/unblock"},
 	} {
 		w := yzjT08HandlerDo(t, engine, route.method, route.path)
@@ -114,7 +124,7 @@ func yzjT08UnblockHandler(unblockErr error) (
 	cfg := &config.YunzhijiaSSOConfig{Enabled: true}
 	audit := &yzjT08HandlerAudit{}
 	svc := service.NewYunzhijiaAdminService(
-		cfg, nil, &yzjT08HandlerRunRepo{}, repo, audit,
+		cfg, nil, &yzjT08HandlerRunRepo{}, repo, &yzjT09HandlerUserRepo{}, audit,
 	)
 	return NewYunzhijiaAdminHandler(svc), repo, audit
 }

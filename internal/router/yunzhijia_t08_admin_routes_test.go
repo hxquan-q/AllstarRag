@@ -56,13 +56,21 @@ func (r *yzjT08RouteRunRepo) Finish(context.Context, *types.YunzhijiaSyncRun) er
 
 type yzjT08RouteEmployeeRepo struct {
 	interfaces.YunzhijiaEmployeeRepository
-	blocked []*types.YunzhijiaEmployee
+	blocked   []*types.YunzhijiaEmployee
+	pageRows  []*types.YunzhijiaEmployee
+	pageTotal int64
 }
 
 func (r *yzjT08RouteEmployeeRepo) ListBlocked(
 	context.Context,
 ) ([]*types.YunzhijiaEmployee, error) {
 	return r.blocked, nil
+}
+
+func (r *yzjT08RouteEmployeeRepo) ListPage(
+	_ context.Context, _ types.YunzhijiaEmployeeListFilter,
+) ([]*types.YunzhijiaEmployee, int64, error) {
+	return r.pageRows, r.pageTotal, nil
 }
 
 func (r *yzjT08RouteEmployeeRepo) ListByStatus(
@@ -188,13 +196,22 @@ func yzjT08RouteEngine(
 			Department: "金蝶社区",
 			Status:     types.YunzhijiaEmployeeStatusActive,
 		}},
+		pageRows: []*types.YunzhijiaEmployee{{
+			OpenID:     "open-list-route-placeholder",
+			Name:       "明细占位员工",
+			Department: "金蝶社区",
+			Status:     types.YunzhijiaEmployeeStatusActive,
+		}},
+		pageTotal: 1,
 	}
 	runs := &yzjT08RouteRunRepo{}
 	syncSvc := service.NewYunzhijiaSyncService(
 		ycfg, &yzjT08RouteClient{}, employees, runs, &yzjT08RouteLifecycle{},
 	)
 	audit := &yzjT08RouteAudit{}
-	adminSvc := service.NewYunzhijiaAdminService(ycfg, syncSvc, runs, employees, audit)
+	adminSvc := service.NewYunzhijiaAdminService(
+		ycfg, syncSvc, runs, employees, &yzjT09RouteUserRepo{}, audit,
+	)
 	h := handler.NewYunzhijiaAdminHandler(adminSvc)
 	RegisterYunzhijiaAdminRoutes(engine.Group("/api/v1"), h, g)
 	return engine, audit
@@ -219,6 +236,7 @@ func yzjT08AdminRoutes() []struct {
 		{http.MethodGet, "/api/v1/system/admin/yunzhijia/sync"},
 		{http.MethodPost, "/api/v1/system/admin/yunzhijia/sync/preview"},
 		{http.MethodPost, "/api/v1/system/admin/yunzhijia/sync"},
+		{http.MethodGet, "/api/v1/system/admin/yunzhijia/employees"},
 		{http.MethodPost, "/api/v1/system/admin/yunzhijia/employees/open-blocked-route-placeholder/unblock"},
 	}
 }
