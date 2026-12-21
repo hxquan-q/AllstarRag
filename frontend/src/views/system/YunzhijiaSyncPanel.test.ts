@@ -32,6 +32,18 @@ const PREVIEW_DIALOG = new URL('./YunzhijiaPreviewDialog.vue', import.meta.url)
 const MODE_TABS = new URL('./YunzhijiaModeTabs.vue', import.meta.url)
 const NS = 'system.globalSettings.yunzhijiaSync'
 
+/**
+ * 账号明细子组件替身：本文件只断言同步面板自身语义（状态/预检/同步/
+ * 异常与禁止重建表/解除/概览重拉），子组件有自己的 API、分页与空态，
+ * 挂真实实现会把它的 t-empty/table-stub 混进面板级计数断言。
+ * 验收 7 口径下明细表行为由真实浏览器核对覆盖，这里只钉住接线契约。
+ */
+const EMPLOYEES_PANEL_STUB = {
+  name: 'YunzhijiaEmployeesPanelStub',
+  props: { refreshKey: { type: Number, default: 0 } },
+  render: () => null,
+}
+
 const usedContexts = new WeakSet<object>()
 
 /** 执行 t-table 各列 scoped slot 的替身，把单元格真实渲染进结构树。 */
@@ -160,6 +172,7 @@ function mountPanel(t: TestContext, options: PanelOptions = {}) {
     props: options.tenantId === undefined ? {} : { tenantId: options.tenantId },
     dependencies: {
       'vue-i18n': makeI18n(),
+      './YunzhijiaEmployeesPanel.vue': EMPLOYEES_PANEL_STUB,
       'tdesign-vue-next': {
         MessagePlugin: {
           success: (message: string) => messages.success.push(message),
@@ -188,6 +201,12 @@ function mountPanel(t: TestContext, options: PanelOptions = {}) {
           calls.groups += 1
           return (options.groups ?? (async () => []))()
         },
+        listYunzhijiaEmployees: async () => ({
+          items: [],
+          total: 0,
+          page: 1,
+          page_size: 20,
+        }),
       },
       '@/api/user-management': {
         listUsers: async (tenantId: number, params: unknown) => {

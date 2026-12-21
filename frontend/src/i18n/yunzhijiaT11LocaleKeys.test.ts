@@ -27,6 +27,7 @@ const SOURCES = [
   new URL('../views/system/YunzhijiaModeTabs.vue', import.meta.url),
   new URL('../views/system/YunzhijiaGroupOverview.vue', import.meta.url),
   new URL('../views/system/YunzhijiaPreviewDialog.vue', import.meta.url),
+  new URL('../views/system/YunzhijiaEmployeesPanel.vue', import.meta.url),
 ]
 const LITERAL_KEY_PATTERN = /['"](system\.globalSettings\.yunzhijiaSync\.[A-Za-z0-9_.]+)['"]/g
 

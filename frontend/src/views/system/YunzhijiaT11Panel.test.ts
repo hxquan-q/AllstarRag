@@ -21,6 +21,13 @@ const PREVIEW_DIALOG = new URL('./YunzhijiaPreviewDialog.vue', import.meta.url)
 const MODE_TABS = new URL('./YunzhijiaModeTabs.vue', import.meta.url)
 const NS = 'system.globalSettings.yunzhijiaSync'
 
+/** 账号明细子组件替身：本文件只验证同步摘要/权限组加载状态。 */
+const EMPLOYEES_PANEL_STUB = {
+  name: 'YunzhijiaEmployeesPanelStub',
+  props: { refreshKey: { type: Number, default: 0 } },
+  render: () => null,
+}
+
 const TABLE_STUB = {
   name: 'TableStub',
   props: {
@@ -112,6 +119,7 @@ function mountPanel(t: TestContext, options: PanelOptions = {}) {
     props: options.tenantId === undefined ? {} : { tenantId: options.tenantId },
     dependencies: {
       'vue-i18n': makeI18n(),
+      './YunzhijiaEmployeesPanel.vue': EMPLOYEES_PANEL_STUB,
       'tdesign-vue-next': {
         MessagePlugin: {
           success: (message: string) => messages.success.push(message),
@@ -137,6 +145,12 @@ function mountPanel(t: TestContext, options: PanelOptions = {}) {
           return (options.sync ?? (async () => ({ id: 8, status: 'success' })))()
         },
         unblockYunzhijiaEmployee: async () => ({ success: true }),
+        listYunzhijiaEmployees: async () => ({
+          items: [],
+          total: 0,
+          page: 1,
+          page_size: 20,
+        }),
       },
       '@/api/user-management': {
         listUsers: async () => ({ success: true, data: { items: [], total: 0 } }),
