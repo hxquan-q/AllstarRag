@@ -367,13 +367,14 @@ async function saveMembers(memberIds: string[]) {
   }
 }
 
-/* 覆盖 TDesign 默认的 scale(0.01) 缩放，改成轻量的 96%→100% 缩放淡入/淡出。 */
+/* 覆盖 TDesign 默认的 scale(0.01) 缩放，改成轻量的 96%→100% 缩放淡入/淡出。
+   不写 animation-play-state: paused：否则这条更高特异性的规则会压过 TDesign
+   的 enter-to/leave-to 的 running，动画会卡住不跑。 */
 .t-dialog-zoom__vue-enter-active .t-dialog.pg-editor-dialog {
   animation-name: pgEditorDialogIn;
   animation-duration: 0.18s;
   animation-timing-function: cubic-bezier(0.2, 0, 0.2, 1);
   animation-fill-mode: both;
-  animation-play-state: paused;
 }
 
 .t-dialog-zoom__vue-leave-active .t-dialog.pg-editor-dialog {
@@ -381,7 +382,6 @@ async function saveMembers(memberIds: string[]) {
   animation-duration: 0.18s;
   animation-timing-function: cubic-bezier(0.2, 0, 0.2, 1);
   animation-fill-mode: both;
-  animation-play-state: paused;
 }
 
 @media (prefers-reduced-motion: reduce) {
