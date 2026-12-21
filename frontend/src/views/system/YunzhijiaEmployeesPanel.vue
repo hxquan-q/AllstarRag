@@ -217,7 +217,10 @@ function onRefresh() {
   void load()
 }
 
-function onPaginationChange() {
+// 翻页或改每页条数：以分页事件回报的当前页/条数为准再请求。
+function onPaginationChange(info: { current: number; pageSize: number }) {
+  page.value = info.current
+  pageSize.value = info.pageSize
   void load()
 }
 
