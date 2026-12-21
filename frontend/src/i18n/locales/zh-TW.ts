@@ -4418,6 +4418,12 @@ export default {
         groupMembers: '{count} 名成員',
         groupAllMembers: '全員',
         groupsLoadFailed: '權限組載入失敗',
+        groupColumns: {
+          name: '組名',
+          type: '類型',
+          departmentKey: '部門鍵',
+          members: '成員數',
+        },
         fields: {
           startedAt: '執行時間',
           trigger: '觸發方式',
@@ -4487,6 +4493,28 @@ export default {
         previewAnomalies: '預檢異常',
         syncNow: '立即同步',
         manualSyncSummary: '本次同步：新建權限組 {groups} 個，調崗 {transferred} 人',
+        employeesTitle: '雲之家帳號明細',
+        employeesSearchPlaceholder: '依姓名或部門搜尋',
+        employeesStatusAll: '全部狀態',
+        employeesEmpty: '暫無雲之家員工紀錄',
+        employeesEmptyFiltered: '目前篩選條件下無紀錄',
+        employeesLoadFailed: '雲之家帳號載入失敗',
+        employeesColumns: {
+          name: '姓名',
+          department: '部門',
+          status: '雲之家狀態',
+          account: '本機帳號',
+          lastSyncedAt: '最近同步時間',
+          blocked: '禁止重建',
+        },
+        employees: {
+          statuses: {
+            active: '在職',
+            inactive: '離職',
+          },
+          accountNotOpened: '未開號',
+          blockedYes: '禁止重建',
+        },
         messages: {
           syncSuccess: '同步完成',
           syncFailed: '同步失敗',

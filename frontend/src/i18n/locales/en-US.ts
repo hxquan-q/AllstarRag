@@ -4825,6 +4825,12 @@ export default {
         groupMembers: '{count} members',
         groupAllMembers: 'All members',
         groupsLoadFailed: 'Failed to load permission groups',
+        groupColumns: {
+          name: 'Group name',
+          type: 'Type',
+          departmentKey: 'Department key',
+          members: 'Members',
+        },
         fields: {
           startedAt: 'Run time',
           trigger: 'Trigger',
@@ -4894,6 +4900,28 @@ export default {
         previewAnomalies: 'Preview anomalies',
         syncNow: 'Sync now',
         manualSyncSummary: 'This sync: {groups} groups created, {transferred} transfers',
+        employeesTitle: 'Yunzhijia accounts',
+        employeesSearchPlaceholder: 'Search by name or department',
+        employeesStatusAll: 'All statuses',
+        employeesEmpty: 'No Yunzhijia employee records',
+        employeesEmptyFiltered: 'No records match the current filter',
+        employeesLoadFailed: 'Failed to load Yunzhijia accounts',
+        employeesColumns: {
+          name: 'Name',
+          department: 'Department',
+          status: 'Yunzhijia status',
+          account: 'Local account',
+          lastSyncedAt: 'Last synced',
+          blocked: 'Blocked',
+        },
+        employees: {
+          statuses: {
+            active: 'Active',
+            inactive: 'Inactive',
+          },
+          accountNotOpened: 'No account',
+          blockedYes: 'Blocked from rebuild',
+        },
         messages: {
           syncSuccess: 'Sync completed',
           syncFailed: 'Sync failed',

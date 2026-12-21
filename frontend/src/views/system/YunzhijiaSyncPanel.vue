@@ -107,6 +107,14 @@
           @unblock="onUnblock"
         />
       </div>
+
+      <!-- 云之家账号明细：独立子组件做服务端分页与筛选。 -->
+      <section class="yzj-sync__section">
+        <h4 class="yzj-sync__section-title">
+          {{ t('system.globalSettings.yunzhijiaSync.employeesTitle') }}
+        </h4>
+        <YunzhijiaEmployeesPanel :refresh-key="syncVersion" />
+      </section>
     </template>
 
     <YunzhijiaPreviewDialog
@@ -137,6 +145,7 @@ import {
 } from '@/api/system/yunzhijia'
 import YunzhijiaPreviewDialog from './YunzhijiaPreviewDialog.vue'
 import YunzhijiaModeTabs from './YunzhijiaModeTabs.vue'
+import YunzhijiaEmployeesPanel from './YunzhijiaEmployeesPanel.vue'
 
 // 权限组概览只在有数据时渲染，按需加载以减小同步面板首屏体积。
 // 概览是只读次要信息：分块加载失败时留空继续，不拖垮整个同步面板。
@@ -161,6 +170,8 @@ const tableMode = ref<'anomalies' | 'blocked'>('anomalies')
 const groups = ref<PermissionGroupSummary[]>([])
 const groupLoadFailed = ref(false)
 const syncResult = ref<YunzhijiaSyncRun | null>(null)
+// 手动同步成功后递增，驱动账号明细表按当前筛选重拉一次。
+const syncVersion = ref(0)
 
 const latest = computed(() => status.value?.latest ?? null)
 const anomalies = computed(() => latest.value?.anomalies ?? [])
@@ -274,6 +285,7 @@ async function onSync() {
     syncResult.value = run
     // 同步可能新建部门组：成功后就地重拉权限组概览，无需切走再回来（A3）。
     if (props.tenantId) await loadGroups(props.tenantId)
+    syncVersion.value += 1
     MessagePlugin.success(t('system.globalSettings.yunzhijiaSync.messages.syncSuccess'))
   } catch (error) {
     MessagePlugin.error(resolveError(error, 'system.globalSettings.yunzhijiaSync.messages.syncFailed'))
@@ -401,5 +413,11 @@ onMounted(loadStatus)
   flex-direction: column;
   gap: var(--app-space-3);
   min-width: 0;
+}
+
+.yzj-sync__section-title {
+  margin: 0;
+  font-size: var(--app-text-md);
+  font-weight: 600;
 }
 </style>

@@ -4416,6 +4416,12 @@ export default {
         groupMembers: 'Участников: {count}',
         groupAllMembers: 'Все сотрудники',
         groupsLoadFailed: 'Не удалось загрузить группы прав',
+        groupColumns: {
+          name: 'Название группы',
+          type: 'Тип',
+          departmentKey: 'Ключ отдела',
+          members: 'Участники',
+        },
         fields: {
           startedAt: 'Время запуска',
           trigger: 'Триггер',
@@ -4485,6 +4491,28 @@ export default {
         previewAnomalies: 'Аномалии проверки',
         syncNow: 'Синхронизировать',
         manualSyncSummary: 'Синхронизация: создано групп — {groups}, переведено — {transferred}',
+        employeesTitle: 'Учётные записи Yunzhijia',
+        employeesSearchPlaceholder: 'Поиск по имени или отделу',
+        employeesStatusAll: 'Все статусы',
+        employeesEmpty: 'Записей о сотрудниках Yunzhijia нет',
+        employeesEmptyFiltered: 'Нет записей, соответствующих текущему фильтру',
+        employeesLoadFailed: 'Не удалось загрузить учётные записи Yunzhijia',
+        employeesColumns: {
+          name: 'Имя',
+          department: 'Отдел',
+          status: 'Статус Yunzhijia',
+          account: 'Локальная учётная запись',
+          lastSyncedAt: 'Последняя синхронизация',
+          blocked: 'Запрет повторного создания',
+        },
+        employees: {
+          statuses: {
+            active: 'Активен',
+            inactive: 'Уволен',
+          },
+          accountNotOpened: 'Учётная запись не создана',
+          blockedYes: 'Запрет повторного создания',
+        },
         messages: {
           syncSuccess: 'Синхронизация завершена',
           syncFailed: 'Ошибка синхронизации',
