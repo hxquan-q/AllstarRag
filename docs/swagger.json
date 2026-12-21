@@ -22273,6 +22273,73 @@
                 }
             }
         },
+        "/system/admin/yunzhijia/employees": {
+            "get": {
+                "description": "分页返回云之家员工目录明细，可按姓名/部门关键字与在职状态筛选，\n按最近同步时间倒序。不返回手机号、ticket、token、密码等敏感字段；\n本地账号查不到时邮箱/用户名留空，不丢行。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "系统管理"
+                ],
+                "summary": "云之家账号明细",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "按姓名或部门模糊搜索（不区分大小写）",
+                        "name": "q",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "在职状态：active 或 inactive；缺省不筛选",
+                        "name": "status",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "页码，默认 1",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "每页条数，1-100，默认 20",
+                        "name": "page_size",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_application_service.YunzhijiaEmployeePage"
+                        }
+                    },
+                    "400": {
+                        "description": "分页参数或 status 非法",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "403": {
+                        "description": "非系统管理员",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "500": {
+                        "description": "内部错误",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                }
+            }
+        },
         "/system/admin/yunzhijia/employees/{open_id}/unblock": {
             "post": {
                 "description": "清除 blocked 与 user_id；账号由下一轮同步重建，不在此立即开号。",
@@ -26730,6 +26797,58 @@
                 },
                 "open_id": {
                     "type": "string"
+                }
+            }
+        },
+        "github_com_Tencent_WeKnora_internal_application_service.YunzhijiaEmployeeItem": {
+            "type": "object",
+            "properties": {
+                "blocked": {
+                    "type": "boolean"
+                },
+                "department": {
+                    "type": "string"
+                },
+                "email": {
+                    "type": "string"
+                },
+                "has_local_account": {
+                    "type": "boolean"
+                },
+                "last_synced_at": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "open_id": {
+                    "type": "string"
+                },
+                "status": {
+                    "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_types.YunzhijiaEmployeeStatus"
+                },
+                "username": {
+                    "type": "string"
+                }
+            }
+        },
+        "github_com_Tencent_WeKnora_internal_application_service.YunzhijiaEmployeePage": {
+            "type": "object",
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_application_service.YunzhijiaEmployeeItem"
+                    }
+                },
+                "page": {
+                    "type": "integer"
+                },
+                "page_size": {
+                    "type": "integer"
+                },
+                "total": {
+                    "type": "integer"
                 }
             }
         },
@@ -39790,6 +39909,17 @@
                     "x-agent": true
                 }
             }
+        },
+        "github_com_Tencent_WeKnora_internal_types.YunzhijiaEmployeeStatus": {
+            "type": "string",
+            "enum": [
+                "active",
+                "inactive"
+            ],
+            "x-enum-varnames": [
+                "YunzhijiaEmployeeStatusActive",
+                "YunzhijiaEmployeeStatusInactive"
+            ]
         },
         "github_com_Tencent_WeKnora_internal_types.YunzhijiaSyncAnomaly": {
             "type": "object",

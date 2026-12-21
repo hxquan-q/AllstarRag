@@ -433,6 +433,40 @@ definitions:
       open_id:
         type: string
     type: object
+  github_com_Tencent_WeKnora_internal_application_service.YunzhijiaEmployeeItem:
+    properties:
+      blocked:
+        type: boolean
+      department:
+        type: string
+      email:
+        type: string
+      has_local_account:
+        type: boolean
+      last_synced_at:
+        type: string
+      name:
+        type: string
+      open_id:
+        type: string
+      status:
+        $ref: '#/definitions/github_com_Tencent_WeKnora_internal_types.YunzhijiaEmployeeStatus'
+      username:
+        type: string
+    type: object
+  github_com_Tencent_WeKnora_internal_application_service.YunzhijiaEmployeePage:
+    properties:
+      items:
+        items:
+          $ref: '#/definitions/github_com_Tencent_WeKnora_internal_application_service.YunzhijiaEmployeeItem'
+        type: array
+      page:
+        type: integer
+      page_size:
+        type: integer
+      total:
+        type: integer
+    type: object
   github_com_Tencent_WeKnora_internal_application_service.YunzhijiaPreviewResult:
     properties:
       active_count:
@@ -10819,6 +10853,14 @@ definitions:
         type: integer
         x-agent: true
     type: object
+  github_com_Tencent_WeKnora_internal_types.YunzhijiaEmployeeStatus:
+    enum:
+    - active
+    - inactive
+    type: string
+    x-enum-varnames:
+    - YunzhijiaEmployeeStatusActive
+    - YunzhijiaEmployeeStatusInactive
   github_com_Tencent_WeKnora_internal_types.YunzhijiaSyncAnomaly:
     properties:
       detail:
@@ -29687,6 +29729,54 @@ paths:
       summary: Enable or disable a user account
       tags:
       - System Admin
+  /system/admin/yunzhijia/employees:
+    get:
+      description: |-
+        分页返回云之家员工目录明细，可按姓名/部门关键字与在职状态筛选，
+        按最近同步时间倒序。不返回手机号、ticket、token、密码等敏感字段；
+        本地账号查不到时邮箱/用户名留空，不丢行。
+      parameters:
+      - description: 按姓名或部门模糊搜索（不区分大小写）
+        in: query
+        name: q
+        type: string
+      - description: 在职状态：active 或 inactive；缺省不筛选
+        in: query
+        name: status
+        type: string
+      - description: 页码，默认 1
+        in: query
+        name: page
+        type: integer
+      - description: 每页条数，1-100，默认 20
+        in: query
+        name: page_size
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Tencent_WeKnora_internal_application_service.YunzhijiaEmployeePage'
+        "400":
+          description: 分页参数或 status 非法
+          schema:
+            additionalProperties: true
+            type: object
+        "403":
+          description: 非系统管理员
+          schema:
+            additionalProperties: true
+            type: object
+        "500":
+          description: 内部错误
+          schema:
+            additionalProperties: true
+            type: object
+      summary: 云之家账号明细
+      tags:
+      - 系统管理
   /system/admin/yunzhijia/employees/{open_id}/unblock:
     post:
       description: 清除 blocked 与 user_id；账号由下一轮同步重建，不在此立即开号。
