@@ -303,6 +303,8 @@ async function onUnblock(row: YunzhijiaBlockedEmployee) {
     await unblockYunzhijiaEmployee(row.open_id)
     MessagePlugin.success(t('system.globalSettings.yunzhijiaSync.messages.unblockSuccess'))
     await loadStatus()
+    // 解除后明细表的禁止重建标记与本地账号信息已变，按当前筛选/页码重拉一次。
+    syncVersion.value += 1
   } catch (error) {
     MessagePlugin.error(resolveError(error, 'system.globalSettings.yunzhijiaSync.messages.unblockFailed'))
   } finally {

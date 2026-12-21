@@ -190,6 +190,10 @@ async function load() {
 
 watch(keyword, () => {
   clearSearchTimer()
+  // 关键词一变就立刻作废在途请求，防止旧响应/旧错误在防抖窗口内写回；
+  // 旧请求的 finally 因序号不匹配不再清 loading，这里先复位。
+  requestSeq += 1
+  loading.value = false
   searchTimer = setTimeout(() => {
     searchTimer = null
     appliedQuery.value = keyword.value.trim()
