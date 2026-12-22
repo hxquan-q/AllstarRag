@@ -36,7 +36,7 @@ type YunzhijiaEmployeeRepository interface {
 	// ListBlocked 返回 blocked=true 的记录，按 blocked_at 倒序。
 	ListBlocked(ctx context.Context) ([]*types.YunzhijiaEmployee, error)
 
-	// ListPage 按筛选与分页条件返回员工明细，排序 last_synced_at DESC, id DESC。
+	// ListPage 按筛选与分页条件返回员工明细，排序 status ASC, last_synced_at DESC, id DESC。
 	// 同时返回筛选后的总数 total，与当页记录使用同一套筛选条件。
 	ListPage(
 		ctx context.Context, filter types.YunzhijiaEmployeeListFilter,
