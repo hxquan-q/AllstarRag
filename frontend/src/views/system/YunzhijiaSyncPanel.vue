@@ -90,6 +90,14 @@
         </div>
       </dl>
 
+      <!-- 云之家账号明细：独立子组件做服务端分页与筛选。 -->
+      <section class="yzj-sync__section">
+        <h4 class="yzj-sync__section-title">
+          {{ t('system.globalSettings.yunzhijiaSync.employeesTitle') }}
+        </h4>
+        <YunzhijiaEmployeesPanel :refresh-key="syncVersion" />
+      </section>
+
       <YunzhijiaGroupOverview v-if="groups.length > 0" :groups="groups" />
       <p v-else-if="groupLoadFailed" class="yzj-sync__muted yzj-sync__hint">
         {{ t('system.globalSettings.yunzhijiaSync.groupsLoadFailed') }}
@@ -107,14 +115,6 @@
           @unblock="onUnblock"
         />
       </div>
-
-      <!-- 云之家账号明细：独立子组件做服务端分页与筛选。 -->
-      <section class="yzj-sync__section">
-        <h4 class="yzj-sync__section-title">
-          {{ t('system.globalSettings.yunzhijiaSync.employeesTitle') }}
-        </h4>
-        <YunzhijiaEmployeesPanel :refresh-key="syncVersion" />
-      </section>
     </template>
 
     <YunzhijiaPreviewDialog
