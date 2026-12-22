@@ -39,7 +39,7 @@
         <t-button theme="primary" :loading="syncing" :disabled="busy" @click="onSync">
           {{ t('system.globalSettings.yunzhijiaSync.syncNow') }}
         </t-button>
-        <t-button variant="outline" :loading="loading" :disabled="busy" @click="loadStatus">
+        <t-button variant="outline" :loading="loading" :disabled="busy" @click="refreshAll">
           {{ t('system.globalSettings.yunzhijiaSync.refresh') }}
         </t-button>
       </div>
@@ -170,7 +170,7 @@ const tableMode = ref<'anomalies' | 'blocked'>('anomalies')
 const groups = ref<PermissionGroupSummary[]>([])
 const groupLoadFailed = ref(false)
 const syncResult = ref<YunzhijiaSyncRun | null>(null)
-// 手动同步成功后递增，驱动账号明细表按当前筛选重拉一次。
+// 同步、解除禁止重建或点顶部刷新后递增，驱动账号明细表按当前筛选重拉一次。
 const syncVersion = ref(0)
 
 const latest = computed(() => status.value?.latest ?? null)
@@ -276,6 +276,14 @@ async function onPreview() {
   }
 }
 
+// 同时刷新状态、权限组概览与账号明细：三者并发发起，互不等待。
+// loadStatus 自己维护 loading/loadError，loadGroups 吞错自己记 groupLoadFailed。
+function refreshAll() {
+  void loadStatus()
+  if (props.tenantId) void loadGroups(props.tenantId)
+  syncVersion.value += 1
+}
+
 async function onSync() {
   syncing.value = true
   syncResult.value = null
@@ -283,17 +291,14 @@ async function onSync() {
     const run = await runYunzhijiaSync()
     // 新建组数/调岗数只在本次响应里有值，后端字段没有 omitempty，直接展示。
     syncResult.value = run
-    // 同步可能新建部门组：成功后就地重拉权限组概览，无需切走再回来（A3）。
-    if (props.tenantId) await loadGroups(props.tenantId)
-    syncVersion.value += 1
     MessagePlugin.success(t('system.globalSettings.yunzhijiaSync.messages.syncSuccess'))
   } catch (error) {
     MessagePlugin.error(resolveError(error, 'system.globalSettings.yunzhijiaSync.messages.syncFailed'))
   } finally {
     syncing.value = false
-    // 成功、失败、超时、409 都刷新一次状态卡：后端同步可能已在后台完成，
-    // 刷新后如实显示 running/failed，而不是停在上一轮。
-    await loadStatus()
+    // 成功、失败、超时、409 都刷新一次状态、概览与明细：后端同步可能已在后台完成
+    // 或新建部门组，刷新后如实显示，而不是停在上一轮。
+    refreshAll()
   }
 }
 
@@ -302,9 +307,9 @@ async function onUnblock(row: YunzhijiaBlockedEmployee) {
   try {
     await unblockYunzhijiaEmployee(row.open_id)
     MessagePlugin.success(t('system.globalSettings.yunzhijiaSync.messages.unblockSuccess'))
-    await loadStatus()
-    // 解除后明细表的禁止重建标记与本地账号信息已变，按当前筛选/页码重拉一次。
+    // 解除后状态与明细都变了：同时刷新状态与明细（禁止重建标记/本地账号），不等状态返回。
     syncVersion.value += 1
+    void loadStatus()
   } catch (error) {
     MessagePlugin.error(resolveError(error, 'system.globalSettings.yunzhijiaSync.messages.unblockFailed'))
   } finally {

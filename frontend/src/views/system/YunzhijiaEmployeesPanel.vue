@@ -26,7 +26,7 @@
         <t-button size="small" @click="load">{{ t('common.retry') }}</t-button>
       </template>
     </t-alert>
-    <template v-else-if="items.length > 0">
+    <template v-else-if="total > 0">
       <t-table
         class="yzj-emp__table"
         row-key="open_id"
@@ -137,12 +137,12 @@ function statusLabel(status: YunzhijiaEmployeeItem['status']): string {
     : (t('system.globalSettings.yunzhijiaSync.employees.statuses.inactive') as string)
 }
 
-// 已开号显示邮箱或用户名，两者都空显示占位横线；未开号显示未开号文案。
+// 已开号优先显示用户名，其次邮箱，都空显示占位横线；未开号显示未开号文案。
 function accountLabel(row: YunzhijiaEmployeeItem): string {
   if (!row.has_local_account) {
     return t('system.globalSettings.yunzhijiaSync.employees.accountNotOpened') as string
   }
-  return row.email || row.username || '—'
+  return row.username || row.email || '—'
 }
 
 function formatTime(value?: string | null): string {
@@ -191,9 +191,8 @@ async function load() {
 watch(keyword, () => {
   clearSearchTimer()
   // 关键词一变就立刻作废在途请求，防止旧响应/旧错误在防抖窗口内写回；
-  // 旧请求的 finally 因序号不匹配不再清 loading，这里先复位。
+  // 这里不复位 loading（避免加载中误显示空态），防抖到点必定 load()，由它的 finally 复位。
   requestSeq += 1
-  loading.value = false
   searchTimer = setTimeout(() => {
     searchTimer = null
     appliedQuery.value = keyword.value.trim()
