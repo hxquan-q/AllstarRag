@@ -4416,6 +4416,12 @@ export default {
         groupMembers: '{count}명 멤버',
         groupAllMembers: '전체 멤버',
         groupsLoadFailed: '권한 그룹을 불러오지 못했습니다',
+        groupColumns: {
+          name: '그룹명',
+          type: '유형',
+          departmentKey: '부서 키',
+          members: '멤버 수',
+        },
         fields: {
           startedAt: '실행 시간',
           trigger: '트리거',
@@ -4485,6 +4491,28 @@ export default {
         previewAnomalies: '미리보기 이상',
         syncNow: '지금 동기화',
         manualSyncSummary: '이번 동기화: 권한 그룹 {groups}개 생성, 부서 이동 {transferred}명',
+        employeesTitle: 'Yunzhijia 계정 상세',
+        employeesSearchPlaceholder: '이름 또는 부서로 검색',
+        employeesStatusAll: '전체 상태',
+        employeesEmpty: 'Yunzhijia 직원 기록이 없습니다',
+        employeesEmptyFiltered: '현재 필터와 일치하는 기록이 없습니다',
+        employeesLoadFailed: 'Yunzhijia 계정을 불러오지 못했습니다',
+        employeesColumns: {
+          name: '이름',
+          department: '부서',
+          status: 'Yunzhijia 상태',
+          account: '로컬 계정',
+          lastSyncedAt: '최근 동기화 시간',
+          blocked: '재생성 금지',
+        },
+        employees: {
+          statuses: {
+            active: '재직',
+            inactive: '퇴직',
+          },
+          accountNotOpened: '계정 미개설',
+          blockedYes: '재생성 금지',
+        },
         messages: {
           syncSuccess: '동기화 완료',
           syncFailed: '동기화 실패',

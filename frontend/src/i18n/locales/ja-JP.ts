@@ -4825,6 +4825,12 @@ export default {
         groupMembers: '{count} 名のメンバー',
         groupAllMembers: '全員',
         groupsLoadFailed: '権限グループの読み込みに失敗しました',
+        groupColumns: {
+          name: 'グループ名',
+          type: '種類',
+          departmentKey: '部門キー',
+          members: 'メンバー数',
+        },
         fields: {
           startedAt: '実行日時',
           trigger: 'トリガー',
@@ -4894,6 +4900,28 @@ export default {
         previewAnomalies: '事前確認の異常',
         syncNow: '今すぐ同期',
         manualSyncSummary: '今回の同期：権限グループ {groups} 件作成、異動 {transferred} 名',
+        employeesTitle: '雲之家アカウント明細',
+        employeesSearchPlaceholder: '氏名または部門で検索',
+        employeesStatusAll: 'すべての状態',
+        employeesEmpty: '雲之家の従業員記録はありません',
+        employeesEmptyFiltered: '現在のフィルターに一致する記録はありません',
+        employeesLoadFailed: '雲之家アカウントの読み込みに失敗しました',
+        employeesColumns: {
+          name: '氏名',
+          department: '部門',
+          status: '雲之家の状態',
+          account: 'ローカルアカウント',
+          lastSyncedAt: '最終同期日時',
+          blocked: '再作成禁止',
+        },
+        employees: {
+          statuses: {
+            active: '在職',
+            inactive: '退職',
+          },
+          accountNotOpened: 'アカウント未作成',
+          blockedYes: '再作成禁止',
+        },
         messages: {
           syncSuccess: '同期が完了しました',
           syncFailed: '同期に失敗しました',

@@ -64,6 +64,7 @@ type YunzhijiaAdminService struct {
 	sync      *YunzhijiaSyncService
 	runs      interfaces.YunzhijiaSyncRunRepository
 	employees interfaces.YunzhijiaEmployeeRepository
+	users     interfaces.UserRepository
 	auditLog  interfaces.AuditLogService
 }
 
@@ -73,6 +74,7 @@ func NewYunzhijiaAdminService(
 	syncSvc *YunzhijiaSyncService,
 	runs interfaces.YunzhijiaSyncRunRepository,
 	employees interfaces.YunzhijiaEmployeeRepository,
+	users interfaces.UserRepository,
 	auditLog interfaces.AuditLogService,
 ) *YunzhijiaAdminService {
 	return &YunzhijiaAdminService{
@@ -80,6 +82,7 @@ func NewYunzhijiaAdminService(
 		sync:      syncSvc,
 		runs:      runs,
 		employees: employees,
+		users:     users,
 		auditLog:  auditLog,
 	}
 }

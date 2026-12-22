@@ -21,6 +21,7 @@ func RegisterYunzhijiaAdminRoutes(
 		adminRoutes.GET("/sync", h.GetSyncStatus)
 		adminRoutes.POST("/sync/preview", h.PreviewSync)
 		adminRoutes.POST("/sync", h.TriggerSync)
+		adminRoutes.GET("/employees", h.ListEmployees)
 		adminRoutes.POST("/employees/:open_id/unblock", h.UnblockEmployee)
 	}
 }

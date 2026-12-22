@@ -39,7 +39,7 @@
         <t-button theme="primary" :loading="syncing" :disabled="busy" @click="onSync">
           {{ t('system.globalSettings.yunzhijiaSync.syncNow') }}
         </t-button>
-        <t-button variant="outline" :loading="loading" :disabled="busy" @click="loadStatus">
+        <t-button variant="outline" :loading="loading" :disabled="busy" @click="refreshAll">
           {{ t('system.globalSettings.yunzhijiaSync.refresh') }}
         </t-button>
       </div>
@@ -90,6 +90,14 @@
         </div>
       </dl>
 
+      <!-- 云之家账号明细：独立子组件做服务端分页与筛选。 -->
+      <section class="yzj-sync__section">
+        <h4 class="yzj-sync__section-title">
+          {{ t('system.globalSettings.yunzhijiaSync.employeesTitle') }}
+        </h4>
+        <YunzhijiaEmployeesPanel :refresh-key="syncVersion" />
+      </section>
+
       <YunzhijiaGroupOverview v-if="groups.length > 0" :groups="groups" />
       <p v-else-if="groupLoadFailed" class="yzj-sync__muted yzj-sync__hint">
         {{ t('system.globalSettings.yunzhijiaSync.groupsLoadFailed') }}
@@ -137,6 +145,7 @@ import {
 } from '@/api/system/yunzhijia'
 import YunzhijiaPreviewDialog from './YunzhijiaPreviewDialog.vue'
 import YunzhijiaModeTabs from './YunzhijiaModeTabs.vue'
+import YunzhijiaEmployeesPanel from './YunzhijiaEmployeesPanel.vue'
 
 // 权限组概览只在有数据时渲染，按需加载以减小同步面板首屏体积。
 // 概览是只读次要信息：分块加载失败时留空继续，不拖垮整个同步面板。
@@ -160,7 +169,11 @@ const loadError = ref('')
 const tableMode = ref<'anomalies' | 'blocked'>('anomalies')
 const groups = ref<PermissionGroupSummary[]>([])
 const groupLoadFailed = ref(false)
+// 只接受最后一次权限组请求的结果，刷新/同步重拉时旧响应、旧错误直接丢弃。
+let groupRequestSeq = 0
 const syncResult = ref<YunzhijiaSyncRun | null>(null)
+// 同步、解除禁止重建或点顶部刷新后递增，驱动账号明细表按当前筛选重拉一次。
+const syncVersion = ref(0)
 
 const latest = computed(() => status.value?.latest ?? null)
 const anomalies = computed(() => latest.value?.anomalies ?? [])
@@ -200,10 +213,14 @@ async function loadUserNames(tenantId: number) {
 
 // 权限组概览只读展示；拉取失败不阻塞同步状态，用一行提示告知。
 async function loadGroups(tenantId: number) {
-  groupLoadFailed.value = false
+  const seq = ++groupRequestSeq
   try {
-    groups.value = await listPermissionGroups(tenantId)
+    const next = await listPermissionGroups(tenantId)
+    if (seq !== groupRequestSeq) return
+    groups.value = next
+    groupLoadFailed.value = false
   } catch {
+    if (seq !== groupRequestSeq) return
     groups.value = []
     groupLoadFailed.value = true
   }
@@ -265,6 +282,14 @@ async function onPreview() {
   }
 }
 
+// 同时刷新状态、权限组概览与账号明细：三者并发发起，互不等待。
+// loadStatus 自己维护 loading/loadError，loadGroups 吞错自己记 groupLoadFailed。
+function refreshAll() {
+  void loadStatus()
+  if (props.tenantId) void loadGroups(props.tenantId)
+  syncVersion.value += 1
+}
+
 async function onSync() {
   syncing.value = true
   syncResult.value = null
@@ -272,16 +297,14 @@ async function onSync() {
     const run = await runYunzhijiaSync()
     // 新建组数/调岗数只在本次响应里有值，后端字段没有 omitempty，直接展示。
     syncResult.value = run
-    // 同步可能新建部门组：成功后就地重拉权限组概览，无需切走再回来（A3）。
-    if (props.tenantId) await loadGroups(props.tenantId)
     MessagePlugin.success(t('system.globalSettings.yunzhijiaSync.messages.syncSuccess'))
   } catch (error) {
     MessagePlugin.error(resolveError(error, 'system.globalSettings.yunzhijiaSync.messages.syncFailed'))
   } finally {
     syncing.value = false
-    // 成功、失败、超时、409 都刷新一次状态卡：后端同步可能已在后台完成，
-    // 刷新后如实显示 running/failed，而不是停在上一轮。
-    await loadStatus()
+    // 成功、失败、超时、409 都刷新一次状态、概览与明细：后端同步可能已在后台完成
+    // 或新建部门组，刷新后如实显示，而不是停在上一轮。
+    refreshAll()
   }
 }
 
@@ -290,7 +313,9 @@ async function onUnblock(row: YunzhijiaBlockedEmployee) {
   try {
     await unblockYunzhijiaEmployee(row.open_id)
     MessagePlugin.success(t('system.globalSettings.yunzhijiaSync.messages.unblockSuccess'))
-    await loadStatus()
+    // 解除后状态与明细都变了：同时刷新状态与明细（禁止重建标记/本地账号），不等状态返回。
+    syncVersion.value += 1
+    void loadStatus()
   } catch (error) {
     MessagePlugin.error(resolveError(error, 'system.globalSettings.yunzhijiaSync.messages.unblockFailed'))
   } finally {
@@ -401,5 +426,11 @@ onMounted(loadStatus)
   flex-direction: column;
   gap: var(--app-space-3);
   min-width: 0;
+}
+
+.yzj-sync__section-title {
+  margin: 0;
+  font-size: var(--app-text-md);
+  font-weight: 600;
 }
 </style>

@@ -96,6 +96,34 @@ export interface YunzhijiaUnblockResponse {
   message?: string
 }
 
+/** 云之家员工明细列表项（T01 接口）；不含手机号等敏感字段。 */
+export interface YunzhijiaEmployeeItem {
+  open_id: string
+  name: string
+  department: string
+  status: 'active' | 'inactive'
+  has_local_account: boolean
+  email: string
+  username: string
+  blocked: boolean
+  last_synced_at: string
+}
+
+/** 员工明细分页响应：顶层裸分页对象，不套 { success, data }。 */
+export interface YunzhijiaEmployeePage {
+  items: YunzhijiaEmployeeItem[]
+  total: number
+  page: number
+  page_size: number
+}
+
+export interface YunzhijiaEmployeeQuery {
+  q?: string
+  status?: 'active' | 'inactive'
+  page?: number
+  page_size?: number
+}
+
 /** GET /system/admin/yunzhijia/sync：enabled、最近运行与 blocked 清单。 */
 export async function getYunzhijiaSyncStatus(): Promise<YunzhijiaAdminStatus> {
   return (await get(`${BASE}/sync`)) as unknown as YunzhijiaAdminStatus
@@ -113,6 +141,24 @@ export async function runYunzhijiaSync(): Promise<YunzhijiaSyncRun> {
   return (await post(`${BASE}/sync`, {}, {
     timeout: YUNZHIJIA_SYNC_TIMEOUT_MS,
   })) as unknown as YunzhijiaSyncRun
+}
+
+/** GET /system/admin/yunzhijia/employees：按姓名/部门与状态分页查员工明细。 */
+export async function listYunzhijiaEmployees(
+  params: YunzhijiaEmployeeQuery = {},
+): Promise<YunzhijiaEmployeePage> {
+  const query = new URLSearchParams()
+  const q = params.q?.trim()
+  if (q) query.set('q', q)
+  if (params.status) query.set('status', params.status)
+  if (params.page != null && params.page > 0) query.set('page', String(params.page))
+  if (params.page_size != null && params.page_size > 0) {
+    query.set('page_size', String(params.page_size))
+  }
+  const qs = query.toString()
+  return (await get(
+    `${BASE}/employees${qs ? `?${qs}` : ''}`,
+  )) as unknown as YunzhijiaEmployeePage
 }
 
 /** POST /system/admin/yunzhijia/employees/:open_id/unblock：解除禁止重建。 */

@@ -45,7 +45,7 @@ func yzjT08NewAdmin(
 ) *YunzhijiaAdminService {
 	cfg := yzjT05Config(10, cfgEnabled)
 	syncSvc := NewYunzhijiaSyncService(cfg, client, repo, runs, life)
-	return NewYunzhijiaAdminService(cfg, syncSvc, runs, repo, audit)
+	return NewYunzhijiaAdminService(cfg, syncSvc, runs, repo, &yzjT09UserRepo{}, audit)
 }
 
 func yzjT08SetPage(client *yzjT05Client, status yunzhijia.Status, page *yunzhijia.EmployeePage) {

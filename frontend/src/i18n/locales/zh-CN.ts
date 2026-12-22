@@ -4418,6 +4418,12 @@ export default {
         groupMembers: '{count} 名成员',
         groupAllMembers: '全员',
         groupsLoadFailed: '权限组加载失败',
+        groupColumns: {
+          name: '组名',
+          type: '类型',
+          departmentKey: '部门键',
+          members: '成员数',
+        },
         fields: {
           startedAt: '运行时间',
           trigger: '触发方式',
@@ -4487,6 +4493,28 @@ export default {
         previewAnomalies: '预检异常',
         syncNow: '立即同步',
         manualSyncSummary: '本次同步：新建权限组 {groups} 个，调岗 {transferred} 人',
+        employeesTitle: '云之家账号明细',
+        employeesSearchPlaceholder: '按姓名或部门搜索',
+        employeesStatusAll: '全部状态',
+        employeesEmpty: '暂无云之家员工记录',
+        employeesEmptyFiltered: '当前筛选条件下无记录',
+        employeesLoadFailed: '云之家账号加载失败',
+        employeesColumns: {
+          name: '姓名',
+          department: '部门',
+          status: '云之家状态',
+          account: '本地账号',
+          lastSyncedAt: '最近同步时间',
+          blocked: '禁止重建',
+        },
+        employees: {
+          statuses: {
+            active: '在职',
+            inactive: '离职',
+          },
+          accountNotOpened: '未开号',
+          blockedYes: '禁止重建',
+        },
         messages: {
           syncSuccess: '同步完成',
           syncFailed: '同步失败',

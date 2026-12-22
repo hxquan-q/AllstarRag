@@ -56,6 +56,16 @@ type YunzhijiaEmployee struct {
 // TableName 固定表名，避免 GORM 复数命名带来歧义。
 func (YunzhijiaEmployee) TableName() string { return "yunzhijia_employees" }
 
+// YunzhijiaEmployeeListFilter 是管理端员工明细分页查询的筛选与分页条件。
+// Q 非空时按姓名或部门模糊匹配（不区分大小写）；Status 非空时精确匹配；
+// Offset/Limit 由调用方按页码换算。
+type YunzhijiaEmployeeListFilter struct {
+	Q      string
+	Status YunzhijiaEmployeeStatus
+	Offset int
+	Limit  int
+}
+
 // YunzhijiaSyncTrigger 是一次同步运行由谁触发。
 type YunzhijiaSyncTrigger string
 

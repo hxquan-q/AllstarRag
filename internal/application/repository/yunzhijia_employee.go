@@ -130,6 +130,58 @@ func (r *yunzhijiaEmployeeRepository) ListByStatus(
 	return employees, nil
 }
 
+// ListPage 按筛选与分页条件返回员工明细，排序 status ASC, last_synced_at DESC, id DESC
+// （在职在前，同状态内最近同步在前，id 倒序兜底）。
+// COUNT 与分页查询共用 applyListFilter，保证 total 与当页记录口径一致。
+func (r *yunzhijiaEmployeeRepository) ListPage(
+	ctx context.Context, filter types.YunzhijiaEmployeeListFilter,
+) ([]*types.YunzhijiaEmployee, int64, error) {
+	var total int64
+	countQuery := r.applyListFilter(
+		r.db.WithContext(ctx).Model(&types.YunzhijiaEmployee{}), filter,
+	)
+	if err := countQuery.Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+
+	var employees []*types.YunzhijiaEmployee
+	dataQuery := r.applyListFilter(r.db.WithContext(ctx), filter)
+	err := dataQuery.
+		Order("status ASC, last_synced_at DESC, id DESC").
+		Offset(filter.Offset).
+		Limit(filter.Limit).
+		Find(&employees).Error
+	if err != nil {
+		return nil, 0, err
+	}
+	return employees, total, nil
+}
+
+// applyListFilter 把状态与关键字筛选应用到查询上。
+// 关键字按姓名或部门模糊匹配（不区分大小写），%/_ 按字面量匹配；
+// Postgres 用 ILIKE，SQLite 用 LOWER LIKE（与 user.go SearchUsers 同口径）。
+func (r *yunzhijiaEmployeeRepository) applyListFilter(
+	db *gorm.DB, filter types.YunzhijiaEmployeeListFilter,
+) *gorm.DB {
+	if filter.Status != "" {
+		db = db.Where("status = ?", filter.Status)
+	}
+	if filter.Q == "" {
+		return db
+	}
+	nameLike := "LOWER(name) LIKE LOWER(?) ESCAPE ?"
+	departmentLike := "LOWER(department) LIKE LOWER(?) ESCAPE ?"
+	if r.db.Name() == "postgres" {
+		nameLike = "name ILIKE ? ESCAPE ?"
+		departmentLike = "department ILIKE ? ESCAPE ?"
+	}
+	pattern := "%" + escapeLikeKeyword(filter.Q) + "%"
+	return db.Where(
+		"("+nameLike+" OR "+departmentLike+")",
+		pattern, likeEscapeChar, pattern, likeEscapeChar,
+	)
+}
+
 // ListBlocked 返回 blocked=true 的记录，按 blocked_at 倒序。
 func (r *yunzhijiaEmployeeRepository) ListBlocked(
 	ctx context.Context,
