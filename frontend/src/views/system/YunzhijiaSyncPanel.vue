@@ -169,6 +169,8 @@ const loadError = ref('')
 const tableMode = ref<'anomalies' | 'blocked'>('anomalies')
 const groups = ref<PermissionGroupSummary[]>([])
 const groupLoadFailed = ref(false)
+// 只接受最后一次权限组请求的结果，刷新/同步重拉时旧响应、旧错误直接丢弃。
+let groupRequestSeq = 0
 const syncResult = ref<YunzhijiaSyncRun | null>(null)
 // 同步、解除禁止重建或点顶部刷新后递增，驱动账号明细表按当前筛选重拉一次。
 const syncVersion = ref(0)
@@ -211,10 +213,14 @@ async function loadUserNames(tenantId: number) {
 
 // 权限组概览只读展示；拉取失败不阻塞同步状态，用一行提示告知。
 async function loadGroups(tenantId: number) {
-  groupLoadFailed.value = false
+  const seq = ++groupRequestSeq
   try {
-    groups.value = await listPermissionGroups(tenantId)
+    const next = await listPermissionGroups(tenantId)
+    if (seq !== groupRequestSeq) return
+    groups.value = next
+    groupLoadFailed.value = false
   } catch {
+    if (seq !== groupRequestSeq) return
     groups.value = []
     groupLoadFailed.value = true
   }
