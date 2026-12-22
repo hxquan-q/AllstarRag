@@ -130,7 +130,8 @@ func (r *yunzhijiaEmployeeRepository) ListByStatus(
 	return employees, nil
 }
 
-// ListPage 按筛选与分页条件返回员工明细，排序 last_synced_at DESC, id DESC。
+// ListPage 按筛选与分页条件返回员工明细，排序 status ASC, last_synced_at DESC, id DESC
+// （在职在前，同状态内最近同步在前，id 倒序兜底）。
 // COUNT 与分页查询共用 applyListFilter，保证 total 与当页记录口径一致。
 func (r *yunzhijiaEmployeeRepository) ListPage(
 	ctx context.Context, filter types.YunzhijiaEmployeeListFilter,
@@ -146,7 +147,7 @@ func (r *yunzhijiaEmployeeRepository) ListPage(
 	var employees []*types.YunzhijiaEmployee
 	dataQuery := r.applyListFilter(r.db.WithContext(ctx), filter)
 	err := dataQuery.
-		Order("last_synced_at DESC, id DESC").
+		Order("status ASC, last_synced_at DESC, id DESC").
 		Offset(filter.Offset).
 		Limit(filter.Limit).
 		Find(&employees).Error

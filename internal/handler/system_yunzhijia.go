@@ -110,7 +110,7 @@ func (h *YunzhijiaAdminHandler) TriggerSync(c *gin.Context) {
 // ListEmployees godoc
 // @Summary      云之家账号明细
 // @Description  分页返回云之家员工目录明细，可按姓名/部门关键字与在职状态筛选，
-// @Description  按最近同步时间倒序。不返回手机号、ticket、token、密码等敏感字段；
+// @Description  在职在前、按最近同步时间倒序、同时间按 id 倒序。不返回手机号、ticket、token、密码等敏感字段；
 // @Description  本地账号查不到时邮箱/用户名留空，不丢行。
 // @Tags         系统管理
 // @Produce      json
