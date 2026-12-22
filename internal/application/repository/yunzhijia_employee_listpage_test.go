@@ -3,8 +3,9 @@ package repository
 // T09 列表查询：YunzhijiaEmployeeRepository.ListPage 的真实 SQLite 语义。
 //
 // 覆盖：姓名/部门大小写不敏感关键字、%/_/\ 按字面量匹配、status 筛选、
-// 组合筛选、分页与 total 一致、越界页空 items、空表、同 last_synced_at
-// 按 id 倒序稳定排序。所有姓名/open_id 均为占位数据。
+// 组合筛选、分页与 total 一致、越界页空 items、空表、
+// 默认排序 status ASC（在职在前、离职在后）→ last_synced_at DESC → id DESC。
+// 所有姓名/open_id 均为占位数据。
 
 import (
 	"context"
@@ -108,7 +109,7 @@ func seedListFixtures(t *testing.T) interfaces.YunzhijiaEmployeeRepository {
 	return repo
 }
 
-func TestYunzhijiaT09ListPageOrdersByLastSyncedAtThenID(t *testing.T) {
+func TestYunzhijiaT09ListPageOrdersByStatusThenLastSyncedAtThenID(t *testing.T) {
 	ctx := context.Background()
 	repo := seedListFixtures(t)
 
@@ -119,11 +120,13 @@ func TestYunzhijiaT09ListPageOrdersByLastSyncedAtThenID(t *testing.T) {
 	if total != 5 || len(items) != 5 {
 		t.Fatalf("无筛选应返回全部 5 行，实际 total=%d items=%d", total, len(items))
 	}
-	want := []string{"open-e", "open-a", "open-b", "open-c", "open-d"}
+	// 先 status ASC（active 在前、inactive 在后），同 status 内 last_synced_at DESC、id DESC。
+	// active：open-e(+4h)、open-a(+3h)、open-c(+1h)、open-d(+0h)；inactive：open-b(+2h)。
+	want := []string{"open-e", "open-a", "open-c", "open-d", "open-b"}
 	got := yzjT09OpenIDs(items)
 	for i := range want {
 		if got[i] != want[i] {
-			t.Fatalf("排序=%v，期望按 last_synced_at 倒序 %v", got, want)
+			t.Fatalf("排序=%v，期望按 status ASC, last_synced_at DESC, id DESC 排序 %v", got, want)
 		}
 	}
 }
@@ -248,7 +251,8 @@ func TestYunzhijiaT09ListPageStatusAndCombinedFilter(t *testing.T) {
 func TestYunzhijiaT09ListPagePaginationMatchesTotalAndBeyondPageIsEmpty(t *testing.T) {
 	ctx := context.Background()
 	repo := seedListFixtures(t)
-	wantOrder := []string{"open-e", "open-a", "open-b", "open-c", "open-d"}
+	// 默认排序 status ASC → last_synced_at DESC → id DESC 下三页依次拼接。
+	wantOrder := []string{"open-e", "open-a", "open-c", "open-d", "open-b"}
 
 	type pageCase struct {
 		offset int
@@ -257,8 +261,8 @@ func TestYunzhijiaT09ListPagePaginationMatchesTotalAndBeyondPageIsEmpty(t *testi
 	}
 	pages := []pageCase{
 		{0, 2, []string{"open-e", "open-a"}},
-		{2, 2, []string{"open-b", "open-c"}},
-		{4, 2, []string{"open-d"}},
+		{2, 2, []string{"open-c", "open-d"}},
+		{4, 2, []string{"open-b"}},
 	}
 	seen := make([]string, 0, len(wantOrder))
 	for _, pg := range pages {
@@ -313,6 +317,49 @@ func TestYunzhijiaT09ListPageEmptyTableReturnsZeroTotal(t *testing.T) {
 	}
 	if total != 0 || len(items) != 0 {
 		t.Fatalf("空表应 total=0 items=0，实际 total=%d items=%d", total, len(items))
+	}
+}
+
+// 回归（CP3 R2-1 / B1）：一轮同步后所有人 last_synced_at 相同，后插入的离职者
+// id 更大；若只按 last_synced_at DESC, id DESC 排序，离职者会排到在职者前面。
+// 新口径 status ASC 在前，同 status 内再按 id DESC。
+func TestYunzhijiaT09ListPageActiveBeforeInactiveWhenSameSyncTime(t *testing.T) {
+	ctx := context.Background()
+	repo := newYZJT06EmployeeRepo(t)
+	same := time.Date(2026, 12, 2, 8, 0, 0, 0, time.UTC)
+	// 先插入 2 个在职，再后插入 1 个离职（id 更大）。
+	yzjT09SeedEmployee(t, repo, &types.YunzhijiaEmployee{
+		OpenID: "open-act-first", Name: "同刻在职甲", Department: "占位部门",
+		Status: types.YunzhijiaEmployeeStatusActive, LastSyncedAt: same,
+	})
+	yzjT09SeedEmployee(t, repo, &types.YunzhijiaEmployee{
+		OpenID: "open-act-second", Name: "同刻在职乙", Department: "占位部门",
+		Status: types.YunzhijiaEmployeeStatusActive, LastSyncedAt: same,
+	})
+	yzjT09SeedEmployee(t, repo, &types.YunzhijiaEmployee{
+		OpenID: "open-inactive-last", Name: "同刻离职丙", Department: "占位部门",
+		Status: types.YunzhijiaEmployeeStatusInactive, LastSyncedAt: same,
+	})
+
+	items, total, err := repo.ListPage(ctx, types.YunzhijiaEmployeeListFilter{Offset: 0, Limit: 20})
+	if err != nil {
+		t.Fatalf("ListPage 失败: %v", err)
+	}
+	if total != 3 || len(items) != 3 {
+		t.Fatalf("应有 3 行，实际 total=%d items=%d", total, len(items))
+	}
+	got := yzjT09OpenIDs(items)
+	want := []string{"open-act-second", "open-act-first", "open-inactive-last"}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("同同步时间时在职应排在离职之前（同 status 内按 id 倒序），实际 %v，期望 %v", got, want)
+		}
+	}
+	if items[0].ID <= items[1].ID {
+		t.Fatalf("同 status 同时间应按 id 倒序，实际 id=%d,%d", items[0].ID, items[1].ID)
+	}
+	if items[2].Status != types.YunzhijiaEmployeeStatusInactive {
+		t.Fatalf("最后一行应为离职行，实际 status=%s", items[2].Status)
 	}
 }
 
