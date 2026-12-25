@@ -110,14 +110,37 @@ test('U2 allowedTypes / remaining slots are customerMode-gated and match the bac
 })
 
 test('U3 needs-text prompt is customer-gated, always rendered and present in six locales (AC-1b)', () => {
+  // CP3 L2：失败附件不计入提示条件（与 customerSelectedTotal 同口径），仅 1 个失败附件且无文字时不显示提示。
   assert.match(
     inputField,
-    /v-if="customerMode && !query\.trim\(\) && !composerLocked && \(uploadedImages\.length \+ uploadedAttachments\.length\) > 0"[\s\S]*?class="attachment-needs-text" role="status"/,
+    /v-if="customerMode && !query\.trim\(\) && !composerLocked && \(uploadedImages\.length \+ uploadedAttachments\.filter\(item => item\.status !== 'failed'\)\.length\) > 0"[\s\S]*?class="attachment-needs-text" role="status"/,
   )
+  assert.doesNotMatch(inputField, /\(uploadedImages\.length \+ uploadedAttachments\.length\) > 0"[\s\S]*?class="attachment-needs-text"/)
   assert.match(inputField, /\{\{ \$t\('input\.attachmentNeedsText'\) \}\}/)
   for (const { lang, source } of locales) {
     assert.match(source, /attachmentNeedsText["']?\s*:/, `${lang} must define input.attachmentNeedsText`)
   }
+})
+
+test('U4 CP3 R-1 customer drop is left to platform global handler; R-2 line watch clears only on real line change', () => {
+  // R-1：客户页拖拽由 platform/index.vue 的 handleGlobalDrop 统一接收，Input-field 的 onDrop 在 preventDefault 后直接返回。
+  assert.match(
+    inputField,
+    /const onDrop = \(e: DragEvent\) => \{\s*e\.preventDefault\(\);\s*(?:\/\/[^\n]*\n\s*)*if \(props\.customerMode\) \{\s*return;\s*\}\s*const files = e\.dataTransfer\?\.files;/,
+  )
+  // 管理员路径仍在 onDrop 里处理落下的文件。
+  assert.match(inputField, /const onDrop = \(e: DragEvent\) => \{[\s\S]*?handleDroppedFiles\(Array\.from\(files\)\)/)
+  // R-2：切助手清空改监听 productLineStore.currentLineId（与 chat/index.vue 切产线 watch 同口径），旧值 undefined/空串/相等不清。
+  assert.match(
+    inputField,
+    /watch\(\(\) => productLineStore\.value\?\.currentLineId, \(lineId, prevLineId\) => \{\s*if \(!props\.customerMode\) return;\s*if \(prevLineId === undefined \|\| prevLineId === '' \|\| lineId === prevLineId\) return;\s*clearPendingUploads\(\);/,
+  )
+  // 旧 selectedAgentId watch 不再承担客户版清空（首次异步对齐误清的根因）。
+  const agentWatchStart = inputField.indexOf('watch([selectedAgentId, agentKnowledgeBases, agentKBSelectionMode]')
+  assert.ok(agentWatchStart >= 0, 'selectedAgentId watch not found')
+  const agentWatchEnd = inputField.indexOf('}, { immediate: true });', agentWatchStart)
+  assert.ok(agentWatchEnd > agentWatchStart, 'selectedAgentId watch end not found')
+  assert.doesNotMatch(inputField.slice(agentWatchStart, agentWatchEnd), /clearPendingUploads/)
 })
 
 test('M9 session switching locks send and stop so nothing lands in the old session', () => {
