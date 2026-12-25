@@ -104,7 +104,7 @@ const isImageFile = (file: File) => {
 
 const CUSTOMER_MAX_TOTAL_ATTACHMENTS = 5;
 
-// 客户版已选数量：图片 + 未失败的附件（失败的附件发送时会被跳过，不占名额）。
+// 客户版已选数量：图片 + 非失败附件；存在失败附件时发送会被拦截，需先移除。
 const customerSelectedTotal = () =>
   uploadedImages.value.length +
   uploadedAttachments.value.filter(item => item.status !== 'failed').length;
@@ -284,11 +284,6 @@ watch([selectedAgentId, agentKnowledgeBases, agentKBSelectionMode], ([newAgentId
     if (!isImageUploadEnabledByAgent.value && uploadedImages.value.length > 0) {
       uploadedImages.value.forEach(img => URL.revokeObjectURL(img.preview));
       uploadedImages.value = [];
-    }
-    // 客户版切助手（产线）：未发的图片/附件属于旧助手，旧 id 非空且变化时清空；
-    // 首次异步对齐（old 为 undefined）不清掉用户刚选的文件。
-    if (props.customerMode && typeof oldAgentId === 'string' && oldAgentId !== '' && newAgentId !== oldAgentId) {
-      clearPendingUploads();
     }
   }
 }, { immediate: true });
@@ -2546,6 +2541,16 @@ const clearPendingUploads = () => {
   uploadedAttachments.value = [];
 }
 
+// 客户版切助手（产线）：未发的图片/附件属于旧助手，切到另一条产线时清空。
+// 口径与 chat/index.vue 的切产线 watch 一致：旧值为 undefined（首次观测）或
+// 空串（冷启动 agents 到达后的自动对齐）时不清，避免误清用户刚选的文件；
+// 其余旧值非空且确实变化时清空。
+watch(() => productLineStore.value?.currentLineId, (lineId, prevLineId) => {
+  if (!props.customerMode) return;
+  if (prevLineId === undefined || prevLineId === '' || lineId === prevLineId) return;
+  clearPendingUploads();
+});
+
 const steerShortcutLabel = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘ Enter' : 'Alt+Enter';
 const firstQueuedSteer = computed(() => props.queuedSteers.find(item =>
   item.delivery === 'after' && !item.pending && !item.promoting && !item.failed));
@@ -2628,6 +2633,11 @@ const onPaste = (e: ClipboardEvent) => {
 
 const onDrop = (e: DragEvent) => {
   e.preventDefault();
+  // 客户页（新对话页 / 聊天页）由 platform/index.vue 的全局拖拽 handleGlobalDrop 统一接收，
+  // 输入框自身的 @drop 不再处理，避免同一批文件被重复加入。
+  if (props.customerMode) {
+    return;
+  }
   const files = e.dataTransfer?.files;
   if (!files || files.length === 0) return;
   handleDroppedFiles(Array.from(files));
