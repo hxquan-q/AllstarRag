@@ -2957,7 +2957,7 @@ defineExpose({
 
       <!-- 客户版只选文件未输入文字时的常显提示：不依赖点击发送按钮 -->
       <div
-        v-if="customerMode && !query.trim() && !composerLocked && (uploadedImages.length + uploadedAttachments.length) > 0"
+        v-if="customerMode && !query.trim() && !composerLocked && (uploadedImages.length + uploadedAttachments.filter(item => item.status !== 'failed').length) > 0"
         class="attachment-needs-text" role="status">
         {{ $t('input.attachmentNeedsText') }}
       </div>
