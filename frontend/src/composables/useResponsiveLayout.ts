@@ -184,7 +184,7 @@ export function useResponsiveLayout(): ResponsiveLayoutState {
   }
 
   // data-customer 可能在组件挂载后才切换（登录/退出），变了要重新决定是否写视口变量。
-  const customerObserver = new MutationObserver(syncViewportVars)
+  const customerObserver = new MutationObserver(onViewportChange)
   customerObserver.observe(root, { attributes: true, attributeFilter: ['data-customer'] })
 
   window.addEventListener('resize', onViewportChange)
