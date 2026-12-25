@@ -3374,6 +3374,7 @@ export default {
     kbDisabledByAgent: '現在のエージェントによりナレッジベースが無効になっています',
     modelLockedByAgent: '現在のエージェントによりモデル選択がロックされています',
     imageUploadDisabledByAgent: 'このエージェントでは画像アップロードが有効になっていません',
+    attachmentNeedsText: '送信する前にテキストを入力してください（添付ファイルのみでは送信できません）',
     goToAgentSettings: 'エージェント設定に移動'
   },
   createChat: {

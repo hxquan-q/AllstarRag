@@ -6482,6 +6482,7 @@ export default {
     kbDisabledByAgent: 'Knowledge base is disabled by the current agent',
     modelLockedByAgent: 'Model selection is locked by the current agent',
     imageUploadDisabledByAgent: 'Image upload is not enabled for this agent',
+    attachmentNeedsText: 'Сначала введите текст, затем отправьте (вложения нельзя отправить без текста)',
     goToAgentSettings: 'Go to agent settings',
     messages: {
       enterContent: 'Сначала введите содержимое!',

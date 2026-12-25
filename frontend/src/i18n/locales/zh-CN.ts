@@ -6483,6 +6483,7 @@ export default {
     kbDisabledByAgent: '当前智能体已禁用知识库功能',
     modelLockedByAgent: '当前智能体已锁定模型配置',
     imageUploadDisabledByAgent: '当前智能体未启用图片上传',
+    attachmentNeedsText: '请先输入文字再发送（附件不能单独发送）',
     goToAgentSettings: '去设置智能体',
     messages: {
       enterContent: '请先输入内容!',

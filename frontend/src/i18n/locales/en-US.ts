@@ -3374,6 +3374,7 @@ export default {
     kbDisabledByAgent: 'Knowledge base is disabled by the current agent',
     modelLockedByAgent: 'Model selection is locked by the current agent',
     imageUploadDisabledByAgent: 'Image upload is not enabled for this agent',
+    attachmentNeedsText: 'Please enter text before sending (attachments cannot be sent alone)',
     goToAgentSettings: 'Go to agent settings'
   },
   createChat: {

@@ -35,6 +35,13 @@ const props = defineProps<{
   sessionId?: string;
   agentId?: string;
   agentSourceTenantId?: string;
+  // 当前智能体允许的格式（如 jpg, pdf）；非空时按它与静态支持清单的交集收窄
+  allowedTypes?: string[];
+  // 客户版合计名额模式：超限时改提示「图片和附件合计最多 5 个」
+  customerMode?: boolean;
+  // 客户版动态名额回调：返回合计口径下还能再选几个（已选图片 + 非失败附件计入）；
+  // 传入时替代 maxFiles 的内部计数，管理端不传。
+  remainingSlots?: () => number;
 }>();
 
 const emit = defineEmits<{
@@ -75,9 +82,26 @@ onMounted(async () => {
   }
 });
 
-const maxFiles = computed(() => props.maxFiles || 5);
+const maxFiles = computed(() => props.maxFiles ?? 5);
 const maxSizeMB = computed(() => props.maxSize || MAX_FILE_SIZE_MB);
 const maxSize = computed(() => maxSizeMB.value * 1024 * 1024); // Convert MB to bytes
+
+// 把扩展名统一成「点 + 小写」，与后端 containsFileType 口径一致（不互认 jpg/jpeg）。
+const normalizeExt = (raw: string) => '.' + String(raw ?? '').trim().toLowerCase().replace(/^\./, '');
+
+const allowedTypeSet = computed(() => {
+  const raw = props.allowedTypes;
+  if (!raw || raw.length === 0) return null;
+  const wanted = new Set(raw.map(normalizeExt).filter(item => item !== '.'));
+  const supported = new Set(supportedTypes.value.map(normalizeExt));
+  return new Set([...supported].filter(item => wanted.has(item)));
+});
+
+// 未传 allowedTypes（管理端）时保持原来的全量支持清单。
+const acceptTypes = computed(() => {
+  const set = allowedTypeSet.value;
+  return set ? [...set] : supportedTypes.value;
+});
 
 const triggerFileSelect = () => {
   if (props.disabled) return;
@@ -97,20 +121,28 @@ const addFiles = async (files: File[]) => {
   
   for (const file of files) {
     // Check max files limit
-    if (attachments.value.length >= maxFiles.value) {
-      MessagePlugin.warning(t('chat.attachmentTooMany', { max: maxFiles.value }));
+    const limitReached = props.remainingSlots
+      ? props.remainingSlots() <= 0
+      : attachments.value.length >= maxFiles.value;
+    if (limitReached) {
+      if (props.customerMode) {
+        MessagePlugin.warning(t('chat.attachmentTotalTooMany', { max: maxFiles.value }));
+      } else {
+        MessagePlugin.warning(t('chat.attachmentTooMany', { max: maxFiles.value }));
+      }
       break;
     }
-    
+
     // Check file size
     if (file.size > maxSize.value) {
       MessagePlugin.warning(t('chat.attachmentTooLarge', { name: file.name, max: maxSizeMB.value }));
       continue;
     }
-    
+
     // Check file type
-    const ext = '.' + file.name.split('.').pop()?.toLowerCase();
-    if (!supportedTypes.value.includes(ext)) {
+    const ext = normalizeExt(file.name.split('.').pop() ?? '');
+    const typeAllowed = allowedTypeSet.value ? allowedTypeSet.value.has(ext) : supportedTypes.value.includes(ext);
+    if (ext === '.' || !typeAllowed) {
       MessagePlugin.warning(t('chat.attachmentTypeNotSupported', { name: file.name }));
       continue;
     }
@@ -250,7 +282,7 @@ defineExpose({
     <input
       ref="fileInputRef"
       type="file"
-      :accept="supportedTypes.join(',')"
+      :accept="acceptTypes.join(',')"
       multiple
       style="display: none"
       @change="handleFileSelect"
