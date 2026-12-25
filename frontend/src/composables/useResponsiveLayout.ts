@@ -107,7 +107,6 @@ export function useResponsiveLayout(): ResponsiveLayoutState {
   const visualViewport = window.visualViewport ?? null
   let widthQuery: MediaQueryList | null = null
   let coarseQuery: MediaQueryList | null = null
-  let editableFocused = false
   let viewportOffset = 0
 
   /** 客户移动态写视口变量；其他情况（含管理端）移除。 */
@@ -148,8 +147,9 @@ export function useResponsiveLayout(): ResponsiveLayoutState {
       ? widthQuery.matches
       : resolveIsMobileLayout(window.innerWidth)
     // 只在客户移动态且可编辑元素聚焦时计算上移量，失焦一律归零（不信任 iOS 残留值）。
+    // 直接读 document.activeElement，避免某实例在焦点出现后才挂载时用旧状态覆盖正确值。
     const isCustomer = root.dataset.customer === 'true'
-    const hasEditableFocus = editableFocused && isEditableElement(document.activeElement)
+    const hasEditableFocus = isEditableElement(document.activeElement)
     viewportOffset =
       isMobileLayout.value && isCustomer && hasEditableFocus
         ? readVisualViewportOffset(visualViewport) / zoom
@@ -157,10 +157,8 @@ export function useResponsiveLayout(): ResponsiveLayoutState {
     syncViewportVars()
   }
 
-  function onFocusChange(event: FocusEvent) {
-    // focusin 按目标判断是否为可编辑元素；focusout 直接视为失焦，偏移归零。
-    editableFocused =
-      event.type === 'focusin' ? isEditableElement(event.target as Element | null) : false
+  function onFocusChange() {
+    // 焦点变化本身不保证触发 visualViewport 事件；只借它重算，状态以 activeElement 为准。
     measure()
   }
 
