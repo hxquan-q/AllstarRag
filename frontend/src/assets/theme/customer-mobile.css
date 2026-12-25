@@ -22,6 +22,9 @@ html[data-customer="true"] {
     html[data-customer="true"] .main {
         min-width: 0;
         height: var(--app-visual-viewport-height, 100%);
+        /* iOS 键盘弹出时可视视口被上推，外壳跟着上移同样的距离，避免露出大片空白。 */
+        position: relative;
+        top: var(--app-visual-viewport-offset, 0px);
     }
 
     html[data-customer="true"] .chat.customer-shell {
