@@ -132,7 +132,7 @@ test('sample questions and manual input both go through Input-field.triggerSend'
   assert.match(creatChat, /<div v-else ref="sqContainerRef" class="suggested-questions-container">/)
 })
 
-test('customer composer keeps only the line selector and send button', () => {
+test('customer composer keeps the line selector, upload entries and send button', () => {
   // R3-2：客户分支必须整体包裹，0/1 条产线（或 agents 未加载）时也不能掉进
   // 下方管理员 v-else 工具栏；产线数条件只控制客户分支内部的 LineSelector。
   assert.match(inputField, /<template v-if="customerMode">/)
@@ -140,7 +140,11 @@ test('customer composer keeps only the line selector and send button', () => {
   // AC-13：下拉拿全量列表，不做 3 条切片。
   assert.match(inputField, /:lines="productLineStore\?\.lines \?\? \[\]"/)
   assert.match(inputField, /<template v-else>\s*<!-- Agent 模式切换按钮 -->/)
-  assert.match(inputField, /<AttachmentUpload v-if="!customerMode"/)
+  // 客户版可上传（T01）：AttachmentUpload 客户/管理员共用，图片/附件按钮在客户分支内。
+  assert.doesNotMatch(inputField, /<AttachmentUpload v-if="!customerMode"/)
+  assert.match(inputField, /<AttachmentUpload ref="attachmentUploadRef"/)
+  assert.match(inputField, /class="control-btn image-upload-btn"/)
+  assert.match(inputField, /class="control-btn attachment-upload-btn"/)
   assert.match(inputField, /<MorphIcon v-if="customerMode" class="send-btn__morph"/)
   // 客户模式不创建/读取管理员侧的智能体与知识库控件。
   assert.doesNotMatch(inputField, /customerMode[\s\S]{0,200}AgentSelector\s+v-if/)

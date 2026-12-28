@@ -102,10 +102,19 @@ const isImageFile = (file: File) => {
   return ['.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp'].some(ext => fileName.endsWith(ext));
 };
 
+const CUSTOMER_MAX_TOTAL_ATTACHMENTS = 5;
+
+// 客户版已选数量：图片 + 非失败附件；存在失败附件时发送会被拦截，需先移除。
+const customerSelectedTotal = () =>
+  uploadedImages.value.length +
+  uploadedAttachments.value.filter(item => item.status !== 'failed').length;
+
+// 客户版还能再加几个：图片 + 附件合计 5 个；传给 AttachmentUpload 作为动态名额回调。
+const customerRemainingSlots = () =>
+  Math.max(0, CUSTOMER_MAX_TOTAL_ATTACHMENTS - customerSelectedTotal());
+
 const handleDroppedFiles = (files: File[]) => {
   if (!files.length) return;
-  // 客户版没有上传入口，拖拽也不应该偷偷上传文件。
-  if (props.customerMode) return;
 
   const imageFiles = files.filter(isImageFile);
   const attachmentFiles = files.filter(file => !isImageFile(file));
@@ -138,13 +147,17 @@ const handleImageSelect = (event: Event) => {
 };
 
 const addImageFiles = (files: File[]) => {
-  // 客户版没有图片上传入口，任何路径都不加入预览（M8）。
-  if (props.customerMode) return;
   if (!isImageUploadEnabledByAgent.value) return;
   const allowed = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'];
   const maxSize = 10 * 1024 * 1024;
   for (const file of files) {
-    if (uploadedImages.value.length >= 5) {
+    // 客户版按图片+附件合计 5 个限制；管理员仍按图片各自 5 个。
+    if (props.customerMode) {
+      if (customerSelectedTotal() >= CUSTOMER_MAX_TOTAL_ATTACHMENTS) {
+        MessagePlugin.warning(t('chat.attachmentTotalTooMany', { max: CUSTOMER_MAX_TOTAL_ATTACHMENTS }));
+        break;
+      }
+    } else if (uploadedImages.value.length >= 5) {
       MessagePlugin.warning(t('chat.imageTooMany'));
       break;
     }
@@ -2288,8 +2301,8 @@ const createSession = async (
     service_id: item.serviceId,
     skill_name: item.skillName,
   }));
-  const imageFiles = props.customerMode ? [] : uploadedImages.value.map(img => img.file);
-  const attachmentFiles = props.customerMode ? [] : uploadedAttachments.value;
+  const imageFiles = uploadedImages.value.map(img => img.file);
+  const attachmentFiles = uploadedAttachments.value;
 
   emit('send-msg', val, selectedModelId.value, mentionedItems, imageFiles, attachmentFiles, options);
   // 走到这里说明校验都过了、消息已经发出，客户版给一个短暂的对勾反馈。
@@ -2528,6 +2541,16 @@ const clearPendingUploads = () => {
   uploadedAttachments.value = [];
 }
 
+// 客户版切助手（产线）：未发的图片/附件属于旧助手，切到另一条产线时清空。
+// 口径与 chat/index.vue 的切产线 watch 一致：旧值为 undefined（首次观测）或
+// 空串（冷启动 agents 到达后的自动对齐）时不清，避免误清用户刚选的文件；
+// 其余旧值非空且确实变化时清空。
+watch(() => productLineStore.value?.currentLineId, (lineId, prevLineId) => {
+  if (!props.customerMode) return;
+  if (prevLineId === undefined || prevLineId === '' || lineId === prevLineId) return;
+  clearPendingUploads();
+});
+
 const steerShortcutLabel = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘ Enter' : 'Alt+Enter';
 const firstQueuedSteer = computed(() => props.queuedSteers.find(item =>
   item.delivery === 'after' && !item.pending && !item.promoting && !item.failed));
@@ -2593,8 +2616,6 @@ const onKeydown = (val: string, event: { e: KeyboardEvent }) => {
 }
 
 const onPaste = (e: ClipboardEvent) => {
-  // 客户版没有图片上传入口，粘贴截图也不应该偷偷加入附件（M8）。
-  if (props.customerMode) return;
   const items = e.clipboardData?.items;
   if (!items) return;
   const imageFiles: File[] = [];
@@ -2612,6 +2633,11 @@ const onPaste = (e: ClipboardEvent) => {
 
 const onDrop = (e: DragEvent) => {
   e.preventDefault();
+  // 客户页（新对话页 / 聊天页）由 platform/index.vue 的全局拖拽 handleGlobalDrop 统一接收，
+  // 输入框自身的 @drop 不再处理，避免同一批文件被重复加入。
+  if (props.customerMode) {
+    return;
+  }
   const files = e.dataTransfer?.files;
   if (!files || files.length === 0) return;
   handleDroppedFiles(Array.from(files));
@@ -2884,15 +2910,19 @@ defineExpose({
     </div>
     <div class="rich-input-container" data-guide="chat-input">
       <!-- 图片预览区域 -->
-      <div v-if="!customerMode && uploadedImages.length > 0" class="image-preview-bar">
+      <div v-if="uploadedImages.length > 0" class="image-preview-bar">
         <div v-for="(img, idx) in uploadedImages" :key="idx" class="image-preview-item">
           <img :src="img.preview" class="image-preview-thumb" />
           <span class="image-preview-remove" @click="removeImage(idx)">×</span>
         </div>
       </div>
 
-      <!-- 附件列表区域 (由 AttachmentUpload 组件渲染)；客户版没有文件上传入口 -->
-      <AttachmentUpload v-if="!customerMode" ref="attachmentUploadRef" :max-files="5"
+      <!-- 附件列表区域 (由 AttachmentUpload 组件渲染)；客户版与管理员共用，客户版格式按智能体收窄 -->
+      <AttachmentUpload ref="attachmentUploadRef"
+        :max-files="5"
+        :customer-mode="customerMode"
+        :remaining-slots="customerMode ? customerRemainingSlots : undefined"
+        :allowed-types="customerMode ? agentSupportedFileTypes : undefined"
         :session-id="sessionId" :agent-id="selectedAgentId"
         :agent-source-tenant-id="settingsStore.selectedAgentSourceTenantId ?? undefined"
         @update:files="uploadedAttachments = $event" />
@@ -2925,6 +2955,13 @@ defineExpose({
         @keydown="onKeydown" @input="onInput" @compositionstart="onCompositionStart" @compositionend="onCompositionEnd"
         @paste="onPaste" />
 
+      <!-- 客户版只选文件未输入文字时的常显提示：不依赖点击发送按钮 -->
+      <div
+        v-if="customerMode && !query.trim() && !composerLocked && (uploadedImages.length + uploadedAttachments.filter(item => item.status !== 'failed').length) > 0"
+        class="attachment-needs-text" role="status">
+        {{ $t('input.attachmentNeedsText') }}
+      </div>
+
       <!-- 控制栏按文档流排列，换行时自动撑开容器 -->
       <div class="control-bar" :class="{ 'is-embedded': embeddedMode }">
         <!-- 左侧控制按钮 -->
@@ -2942,6 +2979,40 @@ defineExpose({
             :lines="productLineStore?.lines ?? []"
             @update:model-value="productLineStore?.selectLine($event)"
           />
+          <!-- 客户版图片/附件入口：与产线选择器同组，窄屏不换行 -->
+          <t-tooltip v-if="showImageUploadButton" placement="top" theme="light"
+            :popupProps="{ overlayClassName: 'input-field-tooltip' }">
+            <template #content>
+              <span>{{ $t('chat.imageUploadTooltip') }}</span>
+            </template>
+            <div class="control-btn image-upload-btn" :class="{ 'active': uploadedImages.length > 0 }"
+              @click.stop="triggerImageUpload()">
+              <svg width="18" height="18" viewBox="0 0 1024 1024" fill="currentColor" class="control-icon">
+                <path
+                  d="M896 128H128c-35.3 0-64 28.7-64 64v640c0 35.3 28.7 64 64 64h768c35.3 0 64-28.7 64-64V192c0-35.3-28.7-64-64-64zM128 832V192h768l0.1 640H128z" />
+                <path d="M352 448a96 96 0 1 0 0-192 96 96 0 0 0 0 192z" />
+                <path d="M128 768l224-288 160 160 192-256L896 640v128H128z" />
+              </svg>
+              <span v-if="uploadedImages.length > 0" class="image-count">{{ uploadedImages.length }}</span>
+            </div>
+          </t-tooltip>
+          <t-tooltip placement="top" theme="light" :popupProps="{ overlayClassName: 'input-field-tooltip' }">
+            <template #content>
+              <span>{{ uploadedAttachments.length > 0 ? $t('chat.attachmentWithCount', {
+                count: uploadedAttachments.length
+              }) : $t('chat.attachmentUploadTooltip') }}</span>
+            </template>
+            <div class="control-btn attachment-upload-btn" :class="{ 'active': uploadedAttachments.length > 0 }"
+              @click.stop="attachmentUploadRef?.triggerFileSelect()">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+                stroke-linecap="round" stroke-linejoin="round" class="control-icon">
+                <path
+                  d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" />
+              </svg>
+              <span v-if="uploadedAttachments.length > 0" class="attachment-count">{{ uploadedAttachments.length
+              }}</span>
+            </div>
+          </t-tooltip>
           </template>
           <template v-else>
           <!-- Agent 模式切换按钮 -->
@@ -3851,6 +3922,14 @@ const getImgSrc = (url: string) => {
     justify-content: center;
     line-height: 1;
   }
+}
+
+/* 客户版只选文件未输入文字时的行内提示 */
+.attachment-needs-text {
+  padding: 4px 12px 2px;
+  font-size: var(--app-text-sm);
+  line-height: 1.4;
+  color: var(--td-warning-color);
 }
 
 .image-preview-bar {

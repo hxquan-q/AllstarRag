@@ -320,15 +320,36 @@ test('Input-field applies mobile styles only for customer mode on narrow screens
   assert.match(inputField, /const isCustomerMobile = computed\(\(\) => props\.customerMode && isMobileLayout\.value\)/)
   assert.match(inputField, /'is-mobile': isCustomerMobile/)
 
-  // 客户分支契约不变：只有产线选择器与发送按钮，管理员分支仍保留附件等入口。
+  // 客户分支契约：产线选择器 + 图片/附件上传入口 + 发送按钮；管理员分支仍保留附件等入口。
   assert.match(inputField, /<template v-if="customerMode">/)
   assert.match(inputField, /<MorphIcon v-if="customerMode" class="send-btn__morph"/)
-  assert.match(inputField, /<AttachmentUpload v-if="!customerMode"/)
+  assert.match(inputField, /<AttachmentUpload ref="attachmentUploadRef"/)
+  assert.doesNotMatch(inputField, /<AttachmentUpload v-if="!customerMode"/)
+  assert.match(inputField, /:allowed-types="customerMode \? agentSupportedFileTypes : undefined"/)
 })
 
 // ---------------------------------------------------------------------------
 // 5. 设置：移动全屏 + 二级导航；桌面/管理端结构不变
 // ---------------------------------------------------------------------------
+
+test('T02: customer mobile upload buttons, horizontal preview bars and drawer width override (AC-8 / §5)', () => {
+  // 控制栏/左组不换行（仅客户移动态），产线让出两按钮，按钮 44×44 不收缩。
+  assert.match(mobileCss, /html\[data-customer="true"\] \.answers-input\.is-mobile \.control-bar,\s*html\[data-customer="true"\] \.answers-input\.is-mobile \.control-left \{\s*flex-wrap: nowrap;/)
+  assert.match(mobileCss, /html\[data-customer="true"\] \.answers-input\.is-mobile \.control-btn\.image-upload-btn,\s*html\[data-customer="true"\] \.answers-input\.is-mobile \.control-btn\.attachment-upload-btn \{\s*width: 44px;\s*height: 44px;\s*flex-shrink: 0;/)
+  // 预览条单行横向滚动（选满 5 个不挤掉输入框）。
+  assert.match(mobileCss, /html\[data-customer="true"\] \.rich-input-container \.image-preview-bar,\s*html\[data-customer="true"\] \.rich-input-container \.attachment-upload \.attachment-preview-bar \{\s*flex-wrap: nowrap;\s*overflow-x: auto;/)
+  // 附件预览抽屉满宽 + 隐藏拖宽手柄（全部位于 1023px 媒体查询内）。
+  const drawer = ruleBlocks(mobileCss, '.t-drawer.chat-attachment-preview-drawer .t-drawer__content-wrapper')
+  assert.ok(drawer.some((block) => /width: 100% !important;/.test(block.body)), 'drawer full-width rule missing')
+  assert.match(mobileCss, /html\[data-customer="true"\] \.chat-attachment-drawer-resize-handle \{\s*display: none;/)
+  for (const selector of ['.t-drawer.chat-attachment-preview-drawer .t-drawer__content-wrapper', '.chat-attachment-drawer-resize-handle']) {
+    const blocks = ruleBlocks(mobileCss, selector)
+    assert.ok(blocks.length > 0, `selector missing: ${selector}`)
+    for (const block of blocks) {
+      assert.equal(block.parentPrelude, '@media (max-width: 1023px)', `${selector} must live inside <=1023 media`)
+    }
+  }
+})
 
 test('SettingsModalShell keeps the desktop structure when mobileLayout=false (AC-14 / AC-21 / C6)', () => {
   assert.match(shell, /mobileLayout\?: boolean/)

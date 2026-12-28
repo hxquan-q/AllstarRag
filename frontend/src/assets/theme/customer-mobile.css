@@ -22,6 +22,9 @@ html[data-customer="true"] {
     html[data-customer="true"] .main {
         min-width: 0;
         height: var(--app-visual-viewport-height, 100%);
+        /* iOS 键盘弹出时可视视口被上推，外壳跟着上移同样的距离，避免露出大片空白。 */
+        position: relative;
+        top: var(--app-visual-viewport-offset, 0px);
     }
 
     html[data-customer="true"] .chat.customer-shell {
@@ -617,5 +620,59 @@ html[data-customer="true"] {
 @media (max-width: 1023px) {
     html[data-customer="true"] .dialogue-wrap.customer-shell {
         min-height: 0;
+    }
+}
+
+/* —— T01（customer-upload-attachments）：客户移动态上传入口与附件预览 ——
+ * 只作用于 html[data-customer="true"] + ≤1023，管理端与桌面零命中。
+ * 控制栏整排不换行、产线让出两按钮（各 44px）；预览条单行横滚；
+ * 附件预览抽屉满宽并隐藏拖宽手柄（不改抽屉组件）。
+ */
+@media (max-width: 1023px) {
+    html[data-customer="true"] .answers-input.is-mobile .control-bar,
+    html[data-customer="true"] .answers-input.is-mobile .control-left {
+        flex-wrap: nowrap;
+    }
+
+    html[data-customer="true"] .answers-input.is-mobile .control-right {
+        flex-shrink: 0;
+    }
+
+    html[data-customer="true"] .answers-input.is-mobile .rich-input-container .line-selector {
+        max-width: calc(100% - 104px);
+        min-width: 0;
+        flex-shrink: 1;
+    }
+
+    html[data-customer="true"] .answers-input.is-mobile .control-btn.image-upload-btn,
+    html[data-customer="true"] .answers-input.is-mobile .control-btn.attachment-upload-btn {
+        width: 44px;
+        height: 44px;
+        flex-shrink: 0;
+    }
+
+    html[data-customer="true"] .rich-input-container .image-preview-bar,
+    html[data-customer="true"] .rich-input-container .attachment-upload .attachment-preview-bar {
+        flex-wrap: nowrap;
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+    }
+
+    html[data-customer="true"] .rich-input-container .image-preview-item,
+    html[data-customer="true"] .rich-input-container .attachment-preview-item {
+        flex-shrink: 0;
+    }
+
+    /* TDesign 把抽屉宽度写成行内 width（默认 654，最小 480），这里覆盖成满宽。 */
+    html[data-customer="true"] .t-drawer.chat-attachment-preview-drawer .t-drawer__content-wrapper,
+    html[data-customer="true"] .t-drawer.chat-attachment-preview-drawer .t-drawer__content {
+        width: 100% !important;
+        max-width: 100%;
+        min-width: 0;
+    }
+
+    html[data-customer="true"] .chat-attachment-drawer-resize-overlay,
+    html[data-customer="true"] .chat-attachment-drawer-resize-handle {
+        display: none;
     }
 }

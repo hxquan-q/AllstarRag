@@ -11,6 +11,7 @@ import test from 'node:test'
  */
 
 const inputField = readFileSync(new URL('../Input-field.vue', import.meta.url), 'utf8')
+const attachmentUpload = readFileSync(new URL('../AttachmentUpload.vue', import.meta.url), 'utf8')
 const menuVue = readFileSync(new URL('../menu.vue', import.meta.url), 'utf8')
 const userMenu = readFileSync(new URL('../UserMenu.vue', import.meta.url), 'utf8')
 const chatView = readFileSync(new URL('../../views/chat/index.vue', import.meta.url), 'utf8')
@@ -23,28 +24,123 @@ const locales = ['zh-CN', 'zh-TW', 'en-US', 'ja-JP', 'ko-KR', 'ru-RU'].map((lang
   source: readFileSync(new URL(`../../i18n/locales/${lang}.ts`, import.meta.url), 'utf8'),
 }))
 
-test('M7 customer send drops hidden KB / file / MCP selections', () => {
-  // 发送与 steer 两条路径都按客户模式清空提及与附件。
+test('M7 customer send drops hidden KB / file / MCP selections but carries uploads', () => {
+  // 客户版上传（AC-2）：发送时不再按 customerMode 清空图片/附件，走既有临时文档链路。
+  assert.doesNotMatch(inputField, /const imageFiles = props\.customerMode \? \[\]/)
+  assert.doesNotMatch(inputField, /const attachmentFiles = props\.customerMode \? \[\]/)
+  assert.match(inputField, /const imageFiles = uploadedImages\.value\.map\(img => img\.file\)/)
+  assert.match(inputField, /const attachmentFiles = uploadedAttachments\.value/)
+  // 隐藏的 @ 提及仍清空（M7 原意保留）。
   assert.match(inputField, /const mentionSource = props\.customerMode \? \[\] : allSelectedItems\.value/)
-  assert.match(inputField, /const imageFiles = props\.customerMode \? \[\] : uploadedImages\.value\.map/)
-  assert.match(inputField, /const attachmentFiles = props\.customerMode \? \[\] : uploadedAttachments\.value/)
   assert.match(
     inputField,
     /const steerMentions: MentionRequestItem\[\] = \(props\.embeddedMode \|\| props\.customerMode \? \[\]/,
   )
 })
 
-test('M8 customer blocks paste, drag-drop, @ mentions and image upload / preview', () => {
-  // 拖拽
-  assert.match(inputField, /const handleDroppedFiles = \(files: File\[\]\) => \{[\s\S]*?if \(props\.customerMode\) return;/)
-  // 粘贴图片
-  assert.match(inputField, /const onPaste = \(e: ClipboardEvent\) => \{[\s\S]*?if \(props\.customerMode\) return;/)
-  // @ 提及
+test('M8 customer allows paste, drag-drop and image upload / preview while keeping @ mentions disabled', () => {
+  // 客户版上传（AC-1 / AC-2）：拖拽/粘贴/图片入队不再因 customerMode 直接拦截。
+  assert.doesNotMatch(inputField, /const handleDroppedFiles = \(files: File\[\]\) => \{[\s\S]*?if \(props\.customerMode\) return;/)
+  assert.doesNotMatch(inputField, /const onPaste = \(e: ClipboardEvent\) => \{[\s\S]*?if \(props\.customerMode\) return;/)
+  assert.doesNotMatch(inputField, /const addImageFiles = \(files: File\[\]\) => \{[\s\S]*?if \(props\.customerMode\) return;/)
+  assert.match(inputField, /const handleDroppedFiles = \(files: File\[\]\) => \{[\s\S]*?const imageFiles = files\.filter\(isImageFile\)/)
+  assert.match(inputField, /const addImageFiles = \(files: File\[\]\) => \{[\s\S]*?if \(!isImageUploadEnabledByAgent\.value\) return;/)
+  // 图片预览条与 AttachmentUpload 客户/管理员共用（AC-2）。
+  assert.match(inputField, /v-if="uploadedImages\.length > 0" class="image-preview-bar"/)
+  assert.doesNotMatch(inputField, /<AttachmentUpload v-if="!customerMode"/)
+  assert.match(inputField, /<AttachmentUpload ref="attachmentUploadRef"/)
+  // @ 提及仍禁用（客户版无知识库/文件/MCP/技能入口）。
   assert.match(inputField, /const isMentionDisabled = computed\(\(\) => \{[\s\S]*?if \(props\.customerMode\) return true;/)
-  // 图片入队与预览条
-  assert.match(inputField, /const addImageFiles = \(files: File\[\]\) => \{[\s\S]*?if \(props\.customerMode\) return;/)
-  assert.match(inputField, /v-if="!customerMode && uploadedImages\.length > 0"/)
-  assert.match(inputField, /<AttachmentUpload v-if="!customerMode"/)
+  // @ 标签行仍不对客户渲染；管理员分支入口条件保留。
+  assert.match(inputField, /v-if="!customerMode && \(\$slots\.chips \|\| \(!embeddedMode && allSelectedItems\.length > 0\)\)" class="selected-tags-inline"/)
+})
+
+test('U1 upload entries live inside the customer branch while admin toolbar stays intact (AC-1 / C6)', () => {
+  // 客户分支（v-if="customerMode"）与管理员分支（v-else）各有一对图片/附件按钮。
+  const customerBranch = inputField.slice(
+    inputField.indexOf('<template v-if="customerMode">'),
+    inputField.indexOf('<template v-else>', inputField.indexOf('<template v-if="customerMode">')),
+  )
+  assert.ok(customerBranch.length > 0, 'customer branch not found')
+  assert.match(customerBranch, /<LineSelector\s+v-if="\(productLineStore\?\.lines\.length \?\? 0\) > 1"/)
+  assert.match(customerBranch, /v-if="showImageUploadButton"[\s\S]*?class="control-btn image-upload-btn"/)
+  assert.match(customerBranch, /class="control-btn attachment-upload-btn"[\s\S]*?attachmentUploadRef\?\.triggerFileSelect\(\)/)
+  // 图片按钮沿用 showImageUploadButton（image_upload_enabled === true）；附件按钮对客户常显。
+  assert.match(inputField, /const showImageUploadButton = computed\(\(\) => isImageUploadEnabledByAgent\.value\)/)
+  assert.doesNotMatch(customerBranch, /AgentSelector|showModelSelector|kb-btn|atButtonRef/)
+  // 管理员分支未动：仍保留各自上传按钮与其余工具栏入口。
+  const adminBranch = inputField.slice(
+    inputField.indexOf('<template v-else>', inputField.indexOf('<template v-if="customerMode">')),
+    inputField.indexOf('<template v-if="!customerMode">'),
+  )
+  assert.ok(adminBranch.length > 0, 'admin branch not found')
+  assert.match(adminBranch, /v-if="showImageUploadButton"[\s\S]*?class="control-btn image-upload-btn"/)
+  assert.match(adminBranch, /class="control-btn attachment-upload-btn"/)
+  assert.match(adminBranch, /class="control-btn kb-btn"/)
+  // 两分支各一处，合计两处按钮（客户分支不重复渲染管理员分支）。
+  assert.equal((inputField.match(/class="control-btn image-upload-btn"/g) ?? []).length, 2)
+  assert.equal((inputField.match(/class="control-btn attachment-upload-btn"/g) ?? []).length, 2)
+})
+
+test('U2 allowedTypes / remaining slots are customerMode-gated and match the backend exact rule (AC-2 / AC-3)', () => {
+  // 客户传 agent 允许类型；管理端传 undefined（C6 零变化）。
+  assert.match(inputField, /:customer-mode="customerMode"/)
+  assert.match(inputField, /:remaining-slots="customerMode \? customerRemainingSlots : undefined"/)
+  assert.match(inputField, /:allowed-types="customerMode \? agentSupportedFileTypes : undefined"/)
+  // 合计 5 个：客户图片入队按合计校验，提示 attachmentTotalTooMany。
+  assert.match(inputField, /const CUSTOMER_MAX_TOTAL_ATTACHMENTS = 5;/)
+  assert.match(
+    inputField,
+    /if \(props\.customerMode\) \{\s*if \(customerSelectedTotal\(\) >= CUSTOMER_MAX_TOTAL_ATTACHMENTS\) \{\s*MessagePlugin\.warning\(t\('chat\.attachmentTotalTooMany'/,
+  )
+  // AttachmentUpload 口径：normalizeExt 去点+小写+精确匹配（不做 jpg/jpeg 互认）；maxFiles 用 ?? 5。
+  assert.match(attachmentUpload, /const maxFiles = computed\(\(\) => props\.maxFiles \?\? 5\)/)
+  assert.match(attachmentUpload, /const normalizeExt = \(raw: string\) => '\.' \+ String\(raw \?\? ''\)\.trim\(\)\.toLowerCase\(\)\.replace\(\/\^\\\.\/, ''\)/)
+  assert.match(attachmentUpload, /const allowedTypeSet = computed\(\(\) => \{[\s\S]*?props\.allowedTypes[\s\S]*?supportedTypes\.value\.map\(normalizeExt\)/)
+  assert.match(attachmentUpload, /const typeAllowed = allowedTypeSet\.value \? allowedTypeSet\.value\.has\(ext\) : supportedTypes\.value\.includes\(ext\)/)
+  assert.match(attachmentUpload, /:accept="acceptTypes\.join\(','\)"/)
+  // 客户版超限文案用 attachmentTotalTooMany（不能弹 attachmentTooMany 误导剩余名额）。
+  assert.match(
+    attachmentUpload,
+    /if \(props\.customerMode\) \{\s*MessagePlugin\.warning\(t\('chat\.attachmentTotalTooMany', \{ max: maxFiles\.value \}\)\)/,
+  )
+  // 不支持格式即时提示、不加入列表。
+  assert.match(attachmentUpload, /MessagePlugin\.warning\(t\('chat\.attachmentTypeNotSupported', \{ name: file\.name \}\)\);\s*continue;/)
+  assert.match(attachmentUpload, /if \(ext === '\.' \|\| !typeAllowed\) \{\s*MessagePlugin\.warning\(t\('chat\.attachmentTypeNotSupported'/)
+})
+
+test('U3 needs-text prompt is customer-gated, always rendered and present in six locales (AC-1b)', () => {
+  // CP3 L2：失败附件不计入提示条件（与 customerSelectedTotal 同口径），仅 1 个失败附件且无文字时不显示提示。
+  assert.match(
+    inputField,
+    /v-if="customerMode && !query\.trim\(\) && !composerLocked && \(uploadedImages\.length \+ uploadedAttachments\.filter\(item => item\.status !== 'failed'\)\.length\) > 0"[\s\S]*?class="attachment-needs-text" role="status"/,
+  )
+  assert.doesNotMatch(inputField, /\(uploadedImages\.length \+ uploadedAttachments\.length\) > 0"[\s\S]*?class="attachment-needs-text"/)
+  assert.match(inputField, /\{\{ \$t\('input\.attachmentNeedsText'\) \}\}/)
+  for (const { lang, source } of locales) {
+    assert.match(source, /attachmentNeedsText["']?\s*:/, `${lang} must define input.attachmentNeedsText`)
+  }
+})
+
+test('U4 CP3 R-1 customer drop is left to platform global handler; R-2 line watch clears only on real line change', () => {
+  // R-1：客户页拖拽由 platform/index.vue 的 handleGlobalDrop 统一接收，Input-field 的 onDrop 在 preventDefault 后直接返回。
+  assert.match(
+    inputField,
+    /const onDrop = \(e: DragEvent\) => \{\s*e\.preventDefault\(\);\s*(?:\/\/[^\n]*\n\s*)*if \(props\.customerMode\) \{\s*return;\s*\}\s*const files = e\.dataTransfer\?\.files;/,
+  )
+  // 管理员路径仍在 onDrop 里处理落下的文件。
+  assert.match(inputField, /const onDrop = \(e: DragEvent\) => \{[\s\S]*?handleDroppedFiles\(Array\.from\(files\)\)/)
+  // R-2：切助手清空改监听 productLineStore.currentLineId（与 chat/index.vue 切产线 watch 同口径），旧值 undefined/空串/相等不清。
+  assert.match(
+    inputField,
+    /watch\(\(\) => productLineStore\.value\?\.currentLineId, \(lineId, prevLineId\) => \{\s*if \(!props\.customerMode\) return;\s*if \(prevLineId === undefined \|\| prevLineId === '' \|\| lineId === prevLineId\) return;\s*clearPendingUploads\(\);/,
+  )
+  // 旧 selectedAgentId watch 不再承担客户版清空（首次异步对齐误清的根因）。
+  const agentWatchStart = inputField.indexOf('watch([selectedAgentId, agentKnowledgeBases, agentKBSelectionMode]')
+  assert.ok(agentWatchStart >= 0, 'selectedAgentId watch not found')
+  const agentWatchEnd = inputField.indexOf('}, { immediate: true });', agentWatchStart)
+  assert.ok(agentWatchEnd > agentWatchStart, 'selectedAgentId watch end not found')
+  assert.doesNotMatch(inputField.slice(agentWatchStart, agentWatchEnd), /clearPendingUploads/)
 })
 
 test('M9 session switching locks send and stop so nothing lands in the old session', () => {

@@ -6483,6 +6483,7 @@ export default {
     kbDisabledByAgent: '當前智慧代理已停用知識庫功能',
     modelLockedByAgent: '當前智慧代理已鎖定模型設定',
     imageUploadDisabledByAgent: '當前智慧代理未啟用圖片上傳',
+    attachmentNeedsText: '請先輸入文字再傳送（附件不能單獨傳送）',
     goToAgentSettings: '去設定智慧代理',
     messages: {
       enterContent: '請先輸入內容!',

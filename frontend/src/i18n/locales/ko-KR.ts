@@ -6482,6 +6482,7 @@ export default {
     kbDisabledByAgent: '현재 에이전트가 지식베이스 기능을 비활성화했습니다.',
     modelLockedByAgent: '현재 에이전트는 모델 구성을 잠갔습니다.',
     imageUploadDisabledByAgent: '현재 에이전트에서 이미지 업로드가 활성화되지 않았습니다',
+    attachmentNeedsText: '보내기 전에 텍스트를 입력해주세요 (첨부 파일만으로는 보낼 수 없습니다)',
     goToAgentSettings: '에이전트 설정으로 이동',
     messages: {
       enterContent: '먼저 내용을 입력해주세요!',
