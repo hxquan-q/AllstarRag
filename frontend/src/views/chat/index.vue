@@ -1680,15 +1680,21 @@ const attachSteerFollowUp = async (completedAssistantId) => {
 const sendMsg = async (value, modelId = '', mentionedItems = [], imageFiles = [], attachmentFiles = [], options = {}) => {
     // 会话切换淡出窗口内 session_id 还是旧会话，直接丢弃这次发送（M9）。
     if (sessionSwitching.value) return;
+    // 发起时的会话与切换序号：在首个 await 之前固定，等会话详情期间可能已切到别的会话（M2）。
+    const attemptSessionId = session_id.value;
+    const attemptSwitchSeq = sessionSwitchSeq;
     if (!props.embeddedMode && !currentSession.value) {
-        await loadSessionAndHydrate(session_id.value);
+        await loadSessionAndHydrate(attemptSessionId);
+        // 先比对归属再看 currentSession：B 的详情还没回来时 currentSession 为空，顺序反了会无声退出。
+        if (session_id.value !== attemptSessionId || sessionSwitchSeq !== attemptSwitchSeq) {
+            MessagePlugin.warning(t('chat.sendAbortedBySessionSwitch'));
+            return;
+        }
         if (!currentSession.value) return;
     }
     if (composerLocked.value) return
-    // 本次发送的序号与发起时会话：用于失败后校验是否仍可恢复草稿。
+    // 本次发送的序号：用于失败后校验是否仍可恢复草稿（被锁住的点击不占序号）。
     const attemptId = ++sendSeq;
-    const attemptSessionId = session_id.value;
-    const attemptSwitchSeq = sessionSwitchSeq;
     // 仍属本次尝试：会话未变、未被新发送取代、中间没有切换过会话（A→B→A 也算变）。
     const isCurrentAttempt = () => session_id.value === attemptSessionId
         && sendSeq === attemptId
@@ -1719,8 +1725,11 @@ const sendMsg = async (value, modelId = '', mentionedItems = [], imageFiles = []
                 dataURI = await fileToBase64(file);
             } catch (e) {
                 console.error('[Image] Failed to read images:', e);
-                loading.value = false;
-                isReplying.value = false;
+                // 只剩仍属本次尝试时才复位界面，避免切会话后改掉对方加载态（M3）。
+                if (isCurrentAttempt()) {
+                    loading.value = false;
+                    isReplying.value = false;
+                }
                 return;
             }
             userImages.push({ url: dataURI });
