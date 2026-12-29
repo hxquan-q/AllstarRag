@@ -284,6 +284,7 @@ import { rewindPrefillText, rewindBlockedByOutgoingWork, canReplaceRewindTranscr
 import { getSuggestedQuestions } from "@/api/agent/index";
 import { questionOriginFromSuggestion } from '@/utils/questionOrigin';
 import { deleteTemporaryAttachment, uploadTemporaryAttachment } from '@/api/chat/temporary-attachments';
+import { uploadLocalAttachments } from './localAttachmentUpload';
 import { useStream } from '../../api/chat/streame'
 import { listSteerSession, promoteSteerSession, removeSteerSession, steerSession } from '@/api/chat/steer';
 import { persistedAssistantId, previewSteerMessage, discardSteerPreview, reconcileSteerMessageId } from '@/utils/steerStreamFork';
@@ -815,6 +816,8 @@ let sessionSwitchSeq = 0;
 // 会话切换的淡出窗口（约 120ms）内 session_id 还指向旧会话，
 // 这段时间禁止发送/停止，避免请求打到旧会话（M9）。
 const sessionSwitching = ref(false);
+// 递增发送序号：迟到的失败回调只有仍是最新一次发送时才允许恢复草稿（AC-5）。
+let sendSeq = 0;
 
 function motionTokenMs(token) {
     if (typeof window === 'undefined') return 0;
@@ -1682,6 +1685,9 @@ const sendMsg = async (value, modelId = '', mentionedItems = [], imageFiles = []
         if (!currentSession.value) return;
     }
     if (composerLocked.value) return
+    // 本次发送的序号与发起时会话：用于失败后校验是否仍可恢复草稿。
+    const attemptId = ++sendSeq;
+    const attemptSessionId = session_id.value;
     const reasoningEffort = props.embeddedMode ? undefined : (useSettingsStoreInstance.reasoningEffortOverride || undefined);
     stopStream();
     prepareForNewOutgoingMessage();
@@ -1734,25 +1740,30 @@ const sendMsg = async (value, modelId = '', mentionedItems = [], imageFiles = []
     // upload/parse flow before starting the first stream.
     const localAttachments = (attachmentFiles || []).filter(attachment => !attachment.documentId);
     if (!props.embeddedMode && localAttachments.length > 0) {
-        try {
-            // Only upload to obtain a document ID; parsing continues in the
-            // background and is awaited by the backend (shown on the timeline).
-            await Promise.all(localAttachments.map(async (attachment) => {
-                attachment.status = 'uploading';
+        const uploadResult = await uploadLocalAttachments({
+            attachments: localAttachments,
+            upload: async (file) => {
                 const upload = await uploadTemporaryAttachment(
-                    session_id.value, attachment.file, selectedAgentId, selectedAgentSourceTenantId, 'auto'
+                    attemptSessionId, file, selectedAgentId, selectedAgentSourceTenantId, 'auto'
                 );
-                attachment.documentId = upload.data.id;
-                attachment.status = upload.data.status;
-            }));
-        } catch (error) {
-            console.error('[Attachment] Temporary document upload failed:', error);
-            await Promise.all(localAttachments
-                .filter(attachment => attachment.documentId)
-                .map(attachment => deleteTemporaryAttachment(session_id.value, attachment.documentId).catch(() => undefined)));
-            MessagePlugin.error(error?.message || t('chat.attachmentParseFailed'));
+                return { documentId: upload.data.id, status: upload.data.status };
+            },
+            // 失败清理与本次尝试绑定发起时的会话，避免会话切换后删错会话的临时文档。
+            remove: documentId => deleteTemporaryAttachment(attemptSessionId, documentId),
+            uploadedImageDocumentIds: imageAttachmentIds,
+        });
+        if (!uploadResult.ok) {
+            console.error('[Attachment] Temporary document upload failed:', uploadResult.error);
+            MessagePlugin.error(uploadResult.error?.message || t('chat.attachmentParseFailed'));
             loading.value = false;
             isReplying.value = false;
+            // 仅客户版恢复草稿，且必须仍是同会话、同一次发送（未被新发送或切会话取代）。
+            if (isCustomer.value
+                && session_id.value === attemptSessionId
+                && sendSeq === attemptId
+                && inputFieldRef.value?.restoreDraft) {
+                inputFieldRef.value.restoreDraft({ value, imageFiles, attachments: localAttachments });
+            }
             return;
         }
     }

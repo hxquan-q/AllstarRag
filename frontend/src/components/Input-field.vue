@@ -2874,6 +2874,34 @@ defineExpose({
    */
   prefill(text: string) {
     query.value = text;
+  },
+  /**
+   * 本地上传失败后把原稿放回输入框。文字与文件分开判断：输入框已有新文字
+   * 就不覆盖文字，已有新选图片/附件就不覆盖文件；没有新文件时把原图片和
+   * 附件放回（附件由 restoreLocal 以待上传态加入，不自动上传）。
+   */
+  restoreDraft(draft: { value: string; imageFiles: File[]; attachments: AttachmentFile[] }) {
+    const hasNewText = query.value.trim().length > 0;
+    if (!hasNewText && draft.value) {
+      query.value = draft.value;
+    }
+    // 输入框已有新选图片或附件时不覆盖；没有新文件才把原图片和附件放回。
+    const hasNewFiles = uploadedImages.value.length > 0 || uploadedAttachments.value.length > 0;
+    if (!hasNewFiles) {
+      if (draft.imageFiles?.length) {
+        addImageFiles(draft.imageFiles);
+      }
+      const attachmentFiles = (draft.attachments || [])
+        .map(attachment => attachment?.file)
+        .filter((file): file is File => Boolean(file));
+      if (attachmentFiles.length) {
+        attachmentUploadRef.value?.restoreLocal(attachmentFiles);
+      }
+    }
+    return {
+      textRestored: !hasNewText && Boolean(draft.value),
+      filesRestored: !hasNewFiles,
+    };
   }
 });
 

@@ -169,6 +169,44 @@ const addFiles = async (files: File[]) => {
   }
 };
 
+// 本地附件上传失败后把原文件放回列表：仍按既有名额/大小/格式校验，但一律
+// 保持待上传态 'local'，即使已绑定会话也不自动上传（重试时由发送链路再传）。
+const restoreLocal = (files: File[]) => {
+  for (const file of files) {
+    const limitReached = props.remainingSlots
+      ? props.remainingSlots() <= 0
+      : attachments.value.length >= maxFiles.value;
+    if (limitReached) {
+      if (props.customerMode) {
+        MessagePlugin.warning(t('chat.attachmentTotalTooMany', { max: maxFiles.value }));
+      } else {
+        MessagePlugin.warning(t('chat.attachmentTooMany', { max: maxFiles.value }));
+      }
+      break;
+    }
+    if (file.size > maxSize.value) {
+      MessagePlugin.warning(t('chat.attachmentTooLarge', { name: file.name, max: maxSizeMB.value }));
+      continue;
+    }
+    const ext = normalizeExt(file.name.split('.').pop() ?? '');
+    const typeAllowed = allowedTypeSet.value ? allowedTypeSet.value.has(ext) : supportedTypes.value.includes(ext);
+    if (ext === '.' || !typeAllowed) {
+      MessagePlugin.warning(t('chat.attachmentTypeNotSupported', { name: file.name }));
+      continue;
+    }
+    attachments.value.push({
+      file,
+      id: `${Date.now()}-${Math.random()}`,
+      name: file.name,
+      size: file.size,
+      type: file.type || ext,
+      status: 'local',
+      progress: 0,
+    });
+    emitFiles();
+  }
+};
+
 const emitFiles = () => emit('update:files', [...attachments.value]);
 
 const uploadAttachment = async (attachment: AttachmentFile) => {
@@ -267,6 +305,7 @@ defineExpose({
   attachments,
   triggerFileSelect,
   addFiles,
+  restoreLocal,
   clear: () => {
     pollTimers.forEach(timer => clearTimeout(timer));
     pollTimers.clear();
