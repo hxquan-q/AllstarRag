@@ -306,10 +306,18 @@ async function createNewSession(value: string, modelId: string, mentionedItems: 
         } else {
             console.error('[createChat] Failed to create session');
             MessagePlugin.error(t('createChat.messages.createFailed'));
+            // 客户版创建会话失败：把发送时已清空的文字、图片和附件放回输入框；管理员路径不变（C6）。
+            if (isCustomer.value && inputFieldRef.value?.restoreDraft) {
+                inputFieldRef.value.restoreDraft({ value, imageFiles, attachments: attachmentFiles });
+            }
         }
     } catch (error) {
         console.error('[createChat] Create session error:', error);
         MessagePlugin.error(t('createChat.messages.createError'));
+        // 客户版创建会话失败：把发送时已清空的文字、图片和附件放回输入框；管理员路径不变（C6）。
+        if (isCustomer.value && inputFieldRef.value?.restoreDraft) {
+            inputFieldRef.value.restoreDraft({ value, imageFiles, attachments: attachmentFiles });
+        }
     }
 }
 
