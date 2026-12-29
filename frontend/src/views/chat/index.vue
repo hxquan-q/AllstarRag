@@ -1764,11 +1764,11 @@ const sendMsg = async (value, modelId = '', mentionedItems = [], imageFiles = []
             preexistingDocumentIds,
         });
         if (!uploadResult.ok) {
-            // 临时文档已由 helper 清理；提示、复位和恢复只在仍属本次尝试时做，
-            // 避免切到别的会话后把对方的加载态/提示改掉，或 A→B→A 倒灌旧草稿。
+            // 临时文档已由 helper 清理。失败提示无论是否仍属本次尝试都弹，让用户知道消息没发出去；
+            // 复位和恢复只在仍属本次尝试时做，避免切到别的会话后把对方的加载态改掉，或 A→B→A 倒灌旧草稿。
             console.error('[Attachment] Temporary document upload failed:', uploadResult.error);
-            if (!isCurrentAttempt()) return;
             MessagePlugin.error(uploadResult.error?.message || t('chat.attachmentParseFailed'));
+            if (!isCurrentAttempt()) return;
             loading.value = false;
             isReplying.value = false;
             // 仅客户版恢复草稿（管理员路径不变，C6）。
@@ -1779,13 +1779,16 @@ const sendMsg = async (value, modelId = '', mentionedItems = [], imageFiles = []
         }
     }
     if (!isCurrentAttempt()) {
-        // 上传成功期间已切会话或被新发送取代：删掉本次产生的临时文档，不往别的会话发消息。
+        // 上传成功期间已切会话或被新发送取代：删掉本次产生的临时文档（含发送前已带 documentId 的附件），
+        // 不往别的会话发消息；输入框已清空，提示用户这次消息没有发出去。
         const producedIds = [
             ...localAttachments.map(attachment => attachment.documentId).filter(Boolean),
+            ...preexistingDocumentIds,
             ...imageAttachmentIds,
         ];
         await Promise.all([...new Set(producedIds)].map(documentId =>
             deleteTemporaryAttachment(attemptSessionId, documentId).catch(() => undefined)));
+        MessagePlugin.warning(t('chat.sendAbortedBySessionSwitch'));
         return;
     }
 

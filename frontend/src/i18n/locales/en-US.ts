@@ -4642,6 +4642,7 @@ export default {
     attachmentReady: 'Ready',
     attachmentUploadFailed: 'Attachment upload failed',
     attachmentParseFailed: 'Attachment parsing failed',
+    sendAbortedBySessionSwitch: 'You switched sessions, so your message was not sent',
     attachmentStillProcessing: 'Attachment {name} is still being parsed'
   },
   tenant: {

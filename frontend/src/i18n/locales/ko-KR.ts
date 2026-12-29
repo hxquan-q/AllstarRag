@@ -5410,6 +5410,7 @@ export default {
     attachmentReady: '준비됨',
     attachmentUploadFailed: '첨부 파일 업로드 실패',
     attachmentParseFailed: '첨부 파일 분석 실패',
+    sendAbortedBySessionSwitch: '세션이 전환되어 방금 보낸 메시지가 전송되지 않았습니다',
     attachmentStillProcessing: '첨부 파일 {name}을(를) 아직 분석 중입니다'
   },
   knowledgeEditor: {
