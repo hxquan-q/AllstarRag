@@ -4,13 +4,17 @@ import { uploadLocalAttachments } from './localAttachmentUpload'
 
 // T02 红阶段：契约由测试先行固定（T01 实现 localAttachmentUpload.ts 对齐）：
 // uploadLocalAttachments({
-//   attachments, upload(file, attachment) => Promise<{ documentId: string }>,
-//   remove(documentId) => Promise<void>, uploadedImageDocumentIds?: string[]
+//   attachments, upload(file, attachment) => Promise<{ documentId: string, status: string }>,
+//   remove(documentId) => Promise<void>, uploadedImageDocumentIds?: string[],
+//   preexistingDocumentIds?: string[]
 // }) => Promise<{ ok: boolean }>
-// 内部 Promise.allSettled；全部成功返回 { ok: true } 且附件各自写入 documentId；
-// 任一失败：清理本轮所有已成功临时文档（附件 + uploadedImageDocumentIds），
+// 内部 Promise.allSettled；全部成功返回 { ok: true }，附件各自写入 documentId 并把
+// upload 返回的 status 写回附件；任一失败：清理本轮所有已成功临时文档
+// （附件 + uploadedImageDocumentIds + preexistingDocumentIds），同一 id 只删一次，
 // 把传入的每个附件还原为 status='local'、documentId 清空，返回 { ok: false, ... }；
 // remove 失败只吞掉/console.error，不影响返回结果。
+// CP3-FIX R1（F7/F2）：status 改为必填并断言成功分支写回；新增 preexistingDocumentIds
+// 参数断言——失败时并入清理 Set 去重，成功时不删。
 
 function makeAttachment(id: string, name: string) {
   return {
@@ -24,7 +28,7 @@ function makeAttachment(id: string, name: string) {
   }
 }
 
-function deferredUpload(docId: string, status: 'completed' | 'failed' = 'completed') {
+function deferredUpload(docId: string, status: string = 'completed') {
   return { documentId: docId, status }
 }
 
@@ -151,4 +155,73 @@ test('删除接口报错不影响返回结果，附件仍还原为 local', async
   assert.equal(attachments[0].documentId, undefined)
   assert.equal(attachments[1].status, 'local')
   assert.equal(attachments[1].documentId, undefined)
+})
+
+test('全部成功：upload 返回的 status 写回各自附件（F7）', async () => {
+  const attachments = [makeAttachment('a1', 'a.pdf'), makeAttachment('a2', 'b.pdf')]
+  const removed: string[] = []
+
+  const result = await uploadLocalAttachments({
+    attachments,
+    upload: async (_file, attachment) =>
+      deferredUpload(`doc-${attachment.id}`, attachment.id === 'a1' ? 'ready' : 'uploaded'),
+    remove: async (documentId) => {
+      removed.push(documentId)
+    },
+  })
+
+  assert.equal(result.ok, true)
+  assert.equal(attachments[0].documentId, 'doc-a1')
+  assert.equal(attachments[0].status, 'ready')
+  assert.equal(attachments[1].documentId, 'doc-a2')
+  assert.equal(attachments[1].status, 'uploaded')
+  assert.deepEqual(removed, [])
+})
+
+test('失败：preexistingDocumentIds 与本轮成功附件、图片文档合并去重后一起清理（F2）', async () => {
+  const attachments = [makeAttachment('a1', 'a.pdf'), makeAttachment('a2', 'b.pdf')]
+  const removed: string[] = []
+
+  const result = await uploadLocalAttachments({
+    attachments,
+    uploadedImageDocumentIds: ['img-doc-1'],
+    preexistingDocumentIds: ['pre-old-1', 'pre-old-2', 'img-doc-1', 'doc-a2'],
+    upload: async (_file, attachment) => {
+      if (attachment.id === 'a1') {
+        throw new Error('A upload failed')
+      }
+      return deferredUpload('doc-a2')
+    },
+    remove: async (documentId) => {
+      removed.push(documentId)
+    },
+  })
+
+  assert.equal(result.ok, false)
+  assert.equal(removed.length, 4, '同一 id 只删一次，应恰好删除 4 个不同 id')
+  assert.deepEqual([...removed].sort(), ['doc-a2', 'img-doc-1', 'pre-old-1', 'pre-old-2'])
+  assert.equal(attachments[0].status, 'local')
+  assert.equal(attachments[0].documentId, undefined)
+  assert.equal(attachments[1].status, 'local')
+  assert.equal(attachments[1].documentId, undefined)
+})
+
+test('全部成功：preexistingDocumentIds 不被删除（F2）', async () => {
+  const attachments = [makeAttachment('a1', 'a.pdf')]
+  const removed: string[] = []
+
+  const result = await uploadLocalAttachments({
+    attachments,
+    uploadedImageDocumentIds: ['img-doc-1'],
+    preexistingDocumentIds: ['pre-old-1', 'pre-old-2'],
+    upload: async (_file, attachment) => deferredUpload(`doc-${attachment.id}`, 'ready'),
+    remove: async (documentId) => {
+      removed.push(documentId)
+    },
+  })
+
+  assert.equal(result.ok, true)
+  assert.equal(attachments[0].documentId, 'doc-a1')
+  assert.equal(attachments[0].status, 'ready')
+  assert.deepEqual(removed, [], '成功分支不应删除任何临时文档（含预存文档）')
 })
