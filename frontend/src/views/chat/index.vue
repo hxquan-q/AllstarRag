@@ -1688,6 +1688,11 @@ const sendMsg = async (value, modelId = '', mentionedItems = [], imageFiles = []
     // 本次发送的序号与发起时会话：用于失败后校验是否仍可恢复草稿。
     const attemptId = ++sendSeq;
     const attemptSessionId = session_id.value;
+    const attemptSwitchSeq = sessionSwitchSeq;
+    // 仍属本次尝试：会话未变、未被新发送取代、中间没有切换过会话（A→B→A 也算变）。
+    const isCurrentAttempt = () => session_id.value === attemptSessionId
+        && sendSeq === attemptId
+        && sessionSwitchSeq === attemptSwitchSeq;
     const reasoningEffort = props.embeddedMode ? undefined : (useSettingsStoreInstance.reasoningEffortOverride || undefined);
     stopStream();
     prepareForNewOutgoingMessage();
@@ -1725,7 +1730,7 @@ const sendMsg = async (value, modelId = '', mentionedItems = [], imageFiles = []
             }
             try {
                 const upload = await uploadTemporaryAttachment(
-                    session_id.value, file, selectedAgentId, selectedAgentSourceTenantId, 'auto'
+                    attemptSessionId, file, selectedAgentId, selectedAgentSourceTenantId, 'auto'
                 );
                 imageAttachmentIds.push(upload.data.id);
             } catch (e) {
@@ -1739,6 +1744,11 @@ const sendMsg = async (value, modelId = '', mentionedItems = [], imageFiles = []
     // navigates here, move those local files through the same asynchronous
     // upload/parse flow before starting the first stream.
     const localAttachments = (attachmentFiles || []).filter(attachment => !attachment.documentId);
+    // 发送前已带 documentId 的附件（会话内自动上传成功）：本轮附件失败时一并清理，
+    // 恢复时仍以全部 attachmentFiles 放回输入框（由 restoreLocal 重新构造成待上传态）。
+    const preexistingDocumentIds = (attachmentFiles || [])
+        .map(attachment => attachment.documentId)
+        .filter(Boolean);
     if (!props.embeddedMode && localAttachments.length > 0) {
         const uploadResult = await uploadLocalAttachments({
             attachments: localAttachments,
@@ -1751,21 +1761,32 @@ const sendMsg = async (value, modelId = '', mentionedItems = [], imageFiles = []
             // 失败清理与本次尝试绑定发起时的会话，避免会话切换后删错会话的临时文档。
             remove: documentId => deleteTemporaryAttachment(attemptSessionId, documentId),
             uploadedImageDocumentIds: imageAttachmentIds,
+            preexistingDocumentIds,
         });
         if (!uploadResult.ok) {
+            // 临时文档已由 helper 清理；提示、复位和恢复只在仍属本次尝试时做，
+            // 避免切到别的会话后把对方的加载态/提示改掉，或 A→B→A 倒灌旧草稿。
             console.error('[Attachment] Temporary document upload failed:', uploadResult.error);
+            if (!isCurrentAttempt()) return;
             MessagePlugin.error(uploadResult.error?.message || t('chat.attachmentParseFailed'));
             loading.value = false;
             isReplying.value = false;
-            // 仅客户版恢复草稿，且必须仍是同会话、同一次发送（未被新发送或切会话取代）。
-            if (isCustomer.value
-                && session_id.value === attemptSessionId
-                && sendSeq === attemptId
-                && inputFieldRef.value?.restoreDraft) {
-                inputFieldRef.value.restoreDraft({ value, imageFiles, attachments: localAttachments });
+            // 仅客户版恢复草稿（管理员路径不变，C6）。
+            if (isCustomer.value && inputFieldRef.value) {
+                inputFieldRef.value.restoreDraft({ value, imageFiles, attachments: attachmentFiles || [] });
             }
             return;
         }
+    }
+    if (!isCurrentAttempt()) {
+        // 上传成功期间已切会话或被新发送取代：删掉本次产生的临时文档，不往别的会话发消息。
+        const producedIds = [
+            ...localAttachments.map(attachment => attachment.documentId).filter(Boolean),
+            ...imageAttachmentIds,
+        ];
+        await Promise.all([...new Set(producedIds)].map(documentId =>
+            deleteTemporaryAttachment(attemptSessionId, documentId).catch(() => undefined)));
+        return;
     }
 
     // Send any successfully uploaded attachment (parsing may still be running);

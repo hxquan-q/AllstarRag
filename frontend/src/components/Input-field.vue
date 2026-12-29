@@ -146,8 +146,9 @@ const handleImageSelect = (event: Event) => {
   input.value = '';
 };
 
-const addImageFiles = (files: File[]) => {
-  if (!isImageUploadEnabledByAgent.value) return;
+// 把文件加入图片预览区。skipPolicy 仅供 restoreDraft 恢复草稿使用：原件发送前已校验过，
+// 不按当前格式/大小策略重新丢弃；名额上限与预览仍照常处理。
+const pushImageFiles = (files: File[], skipPolicy: boolean) => {
   const allowed = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'];
   const maxSize = 10 * 1024 * 1024;
   for (const file of files) {
@@ -161,16 +162,23 @@ const addImageFiles = (files: File[]) => {
       MessagePlugin.warning(t('chat.imageTooMany'));
       break;
     }
-    if (!allowed.includes(file.type)) {
-      MessagePlugin.warning(t('chat.imageTypeSizeError'));
-      continue;
-    }
-    if (file.size > maxSize) {
-      MessagePlugin.warning(t('chat.imageTypeSizeError'));
-      continue;
+    if (!skipPolicy) {
+      if (!allowed.includes(file.type)) {
+        MessagePlugin.warning(t('chat.imageTypeSizeError'));
+        continue;
+      }
+      if (file.size > maxSize) {
+        MessagePlugin.warning(t('chat.imageTypeSizeError'));
+        continue;
+      }
     }
     uploadedImages.value.push({ file, preview: URL.createObjectURL(file) });
   }
+};
+
+const addImageFiles = (files: File[]) => {
+  if (!isImageUploadEnabledByAgent.value) return;
+  pushImageFiles(files, false);
 };
 
 const removeImage = (index: number) => {
@@ -2887,21 +2895,15 @@ defineExpose({
     }
     // 输入框已有新选图片或附件时不覆盖；没有新文件才把原图片和附件放回。
     const hasNewFiles = uploadedImages.value.length > 0 || uploadedAttachments.value.length > 0;
-    if (!hasNewFiles) {
-      if (draft.imageFiles?.length) {
-        addImageFiles(draft.imageFiles);
-      }
-      const attachmentFiles = (draft.attachments || [])
-        .map(attachment => attachment?.file)
-        .filter((file): file is File => Boolean(file));
-      if (attachmentFiles.length) {
-        attachmentUploadRef.value?.restoreLocal(attachmentFiles);
-      }
+    if (hasNewFiles) return;
+    if (draft.imageFiles.length) {
+      // 恢复图片不按当前图片开关/格式/大小策略重新丢弃（原件发送前已校验），名额与预览照常。
+      pushImageFiles(draft.imageFiles, true);
     }
-    return {
-      textRestored: !hasNewText && Boolean(draft.value),
-      filesRestored: !hasNewFiles,
-    };
+    const attachmentFiles = draft.attachments.map(attachment => attachment.file);
+    if (attachmentFiles.length) {
+      attachmentUploadRef.value?.restoreLocal(attachmentFiles);
+    }
   }
 });
 
