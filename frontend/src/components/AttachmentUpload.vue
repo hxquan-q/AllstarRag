@@ -116,9 +116,10 @@ const handleFileSelect = async (event: Event) => {
   input.value = ''; // Reset input
 };
 
-const addFiles = async (files: File[]) => {
-  if (props.disabled) return;
-  
+// 公共加入流程：名额上限总要检查；大小与格式只在 checkPolicy 时校验（新选文件校验，
+// 恢复草稿不按当前策略丢弃原文件，最终校验留给重试发送时）。
+// autoUpload 为 true 且已绑定会话时新选文件立即上传；恢复草稿一律待上传态 'local'。
+const addFileList = (files: File[], options: { autoUpload: boolean; checkPolicy: boolean }) => {
   for (const file of files) {
     // Check max files limit
     const limitReached = props.remainingSlots
@@ -133,27 +134,30 @@ const addFiles = async (files: File[]) => {
       break;
     }
 
-    // Check file size
-    if (file.size > maxSize.value) {
-      MessagePlugin.warning(t('chat.attachmentTooLarge', { name: file.name, max: maxSizeMB.value }));
-      continue;
+    const ext = normalizeExt(file.name.split('.').pop() ?? '');
+    if (options.checkPolicy) {
+      // Check file size
+      if (file.size > maxSize.value) {
+        MessagePlugin.warning(t('chat.attachmentTooLarge', { name: file.name, max: maxSizeMB.value }));
+        continue;
+      }
+
+      // Check file type
+      const typeAllowed = allowedTypeSet.value ? allowedTypeSet.value.has(ext) : supportedTypes.value.includes(ext);
+      if (ext === '.' || !typeAllowed) {
+        MessagePlugin.warning(t('chat.attachmentTypeNotSupported', { name: file.name }));
+        continue;
+      }
     }
 
-    // Check file type
-    const ext = normalizeExt(file.name.split('.').pop() ?? '');
-    const typeAllowed = allowedTypeSet.value ? allowedTypeSet.value.has(ext) : supportedTypes.value.includes(ext);
-    if (ext === '.' || !typeAllowed) {
-      MessagePlugin.warning(t('chat.attachmentTypeNotSupported', { name: file.name }));
-      continue;
-    }
-    
+    const shouldUpload = options.autoUpload && Boolean(props.sessionId);
     const attachment: AttachmentFile = {
       file,
       id: `${Date.now()}-${Math.random()}`,
       name: file.name,
       size: file.size,
       type: file.type || ext,
-      status: props.sessionId ? 'uploading' : 'local',
+      status: shouldUpload ? 'uploading' : 'local',
       progress: 0,
     };
 
@@ -162,11 +166,22 @@ const addFiles = async (files: File[]) => {
     // Keep using that proxy in async upload/poll callbacks; mutating the raw
     // object above does not trigger the attachment status UI to re-render.
     const reactiveAttachment = attachments.value[attachments.value.length - 1];
-    emit('update:files', [...attachments.value]);
-    if (props.sessionId) {
+    emitFiles();
+    if (shouldUpload) {
       void uploadAttachment(reactiveAttachment);
     }
   }
+};
+
+const addFiles = async (files: File[]) => {
+  if (props.disabled) return;
+  addFileList(files, { autoUpload: true, checkPolicy: true });
+};
+
+// 本地附件上传失败后把原文件放回列表：只检查名额上限，不按当前格式/大小策略
+// 重新校验丢弃原文件，且一律保持待上传态 'local'（即使已绑定会话也不自动上传）。
+const restoreLocal = (files: File[]) => {
+  addFileList(files, { autoUpload: false, checkPolicy: false });
 };
 
 const emitFiles = () => emit('update:files', [...attachments.value]);
@@ -267,6 +282,7 @@ defineExpose({
   attachments,
   triggerFileSelect,
   addFiles,
+  restoreLocal,
   clear: () => {
     pollTimers.forEach(timer => clearTimeout(timer));
     pollTimers.clear();

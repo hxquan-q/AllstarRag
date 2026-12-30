@@ -5412,6 +5412,7 @@ export default {
     attachmentReady: '解析完成',
     attachmentUploadFailed: '附件上传失败',
     attachmentParseFailed: '附件解析失败',
+    sendAbortedBySessionSwitch: '已切换会话，刚才的消息没有发送',
     attachmentStillProcessing: '附件 {name} 仍在解析，请稍候'
   },
   knowledgeEditor: {

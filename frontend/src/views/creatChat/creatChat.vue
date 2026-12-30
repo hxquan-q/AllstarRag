@@ -64,7 +64,7 @@
                     <button v-if="selectedProjectDir" type="button" class="project-dir-bar__clear"
                         :aria-label="$t('createChat.clearProject')" @click="clearProjectDir">×</button>
                 </div>
-                <InputField ref="inputFieldRef" :customer-mode="isCustomer" @send-msg="sendMsg"></InputField>
+                <InputField ref="inputFieldRef" :customer-mode="isCustomer" :composer-locked="isCustomer && creatingSession" @send-msg="sendMsg"></InputField>
             </div>
         </div>
         <!-- 免责声明固定在页面最底部居中（仅客户版） -->
@@ -258,6 +258,8 @@ onMounted(() => {
 });
 
 const inputFieldRef = ref();
+// 客户版创建会话在途时锁住发送：避免第二条发出去抢恢复/连建两个会话（管理员不锁，C6）。
+const creatingSession = ref(false);
 
 // The suggestion's source rides with this send to the new session's first
 // request, so the agent searches it before answering.
@@ -299,6 +301,7 @@ async function createNewSession(value: string, modelId: string, mentionedItems: 
         if (lineId) sessionData.product_line = lineId;
     }
 
+    creatingSession.value = true;
     try {
         const res = await createSessions(withOptionalProjectDir(sessionData, selectedProjectDir.value));
         if (res.data && res.data.id) {
@@ -306,10 +309,20 @@ async function createNewSession(value: string, modelId: string, mentionedItems: 
         } else {
             console.error('[createChat] Failed to create session');
             MessagePlugin.error(t('createChat.messages.createFailed'));
+            // 客户版创建会话失败：把发送时已清空的文字、图片和附件放回输入框；管理员路径不变（C6）。
+            if (isCustomer.value && inputFieldRef.value) {
+                inputFieldRef.value.restoreDraft({ value, imageFiles, attachments: attachmentFiles });
+            }
         }
     } catch (error) {
         console.error('[createChat] Create session error:', error);
         MessagePlugin.error(t('createChat.messages.createError'));
+        // 客户版创建会话失败：把发送时已清空的文字、图片和附件放回输入框；管理员路径不变（C6）。
+        if (isCustomer.value && inputFieldRef.value) {
+            inputFieldRef.value.restoreDraft({ value, imageFiles, attachments: attachmentFiles });
+        }
+    } finally {
+        creatingSession.value = false;
     }
 }
 

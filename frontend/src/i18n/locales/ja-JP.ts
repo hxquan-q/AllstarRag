@@ -4642,6 +4642,7 @@ export default {
     attachmentReady: '解析完了',
     attachmentUploadFailed: '添付ファイルのアップロードに失敗しました',
     attachmentParseFailed: '添付ファイルの解析に失敗しました',
+    sendAbortedBySessionSwitch: 'セッションを切り替えたため、メッセージは送信されませんでした',
     attachmentStillProcessing: '添付ファイル{name}は解析中です'
   },
   tenant: {

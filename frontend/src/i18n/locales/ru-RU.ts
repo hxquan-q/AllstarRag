@@ -5410,6 +5410,7 @@ export default {
     attachmentReady: 'Готово',
     attachmentUploadFailed: 'Не удалось загрузить вложение',
     attachmentParseFailed: 'Не удалось обработать вложение',
+    sendAbortedBySessionSwitch: 'Вы переключили сессию, поэтому сообщение не отправлено',
     attachmentStillProcessing: 'Вложение {name} ещё обрабатывается'
   },
   knowledgeEditor: {
